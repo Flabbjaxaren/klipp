@@ -7,13 +7,25 @@
         <item quantity="other">%d rader</item>
     </plurals>
     <string name="captiontracks_empty">Tomt</string>
+    <string name="captiontracks_hidden">Dolt</string>
     <string name="captiontracks_new">Nytt spår</string>
     <string name="captiontracks_new_name">Undertexter %d</string>
     <string name="captiontracks_rename">Byt namn</string>
     <string name="captiontracks_rename_title">Undertextspårets namn</string>
     <string name="captiontracks_save">Spara</string>
-    <string name="captiontracks_visible">Visa detta spår i bild och export</string>
-    <string name="captiontracks_visible_hint">Att välja vilket spår du redigerar ändrar inte detta</string>
+    <string name="captiontracks_show">Visa %1$s i bild och export</string>
+    <string name="captiontracks_hide">Dölj %1$s i bild och export</string>
+    <string name="captiontracks_more">Mer för %1$s</string>
+    <string name="captiontracks_expanded">Öppet</string>
+    <string name="captiontracks_collapsed">Stängt</string>
+    <string name="captiontracks_manage">Hantera spår</string>
+    <string name="captiontracks_delete">Radera</string>
+    <string name="captiontracks_delete_title">Radera ”%1$s”?</string>
+    <string name="captiontracks_delete_empty_body">Spåret är tomt. Ångra tar tillbaka det.</string>
+    <plurals name="captiontracks_delete_body">
+        <item quantity="one">%d rad raderas med spåret. Ångra tar tillbaka allt.</item>
+        <item quantity="other">%d rader raderas med spåret. Ångra tar tillbaka allt.</item>
+    </plurals>
     <string name="captiontracks_empty_track">Spåret är tomt.</string>
     <plurals name="captiontracks_remove_empty">
         <item quantity="one">Ta bort %d tomt spår</item>
@@ -25,6 +37,7 @@
     </plurals>
     <string name="captiontracks_target">Nya rader hamnar på</string>
     <string name="captiontracks_target_new">Ett nytt spår skapas: %1$s</string>
+    <string name="captiontracks_line_moved">Det finns inte plats där på det här spåret. Den nya raden flyttades till närmaste lediga plats.</string>
     <string name="captiontracks_style_row">Stil: %1$s</string>
     <string name="captiontracks_list">Rader på %1$s</string>
 
@@ -92,4 +105,6 @@
         <item quantity="one">Visa %1$d till (%2$d kvar)</item>
         <item quantity="other">Visa %1$d till (%2$d kvar)</item>
     </plurals>
+    <string name="captiontracks_busy">Spåret redigeras. Stäng Skriv och försök igen. Inga undertexter har ersatts.</string>
+    <string name="captiontracks_hidden_hint">Spåret är dolt i förhandsvisningen och vid export.</string>
 </resources>

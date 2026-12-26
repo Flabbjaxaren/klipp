@@ -434,6 +434,8 @@ interface PropsBackend {
      * A caption's text. [session] = the editor that typed it (one editing session): a later save from the same session
      * replaces the step its earlier one made, so a session is one undo step (unless something else was done between).
      */
+    /** Runs after earlier changes to captions have reached the editor. */
+    fun afterCaptionEdits(done: () -> Unit) = done()
     fun setCaptionText(id: Long, text: String, session: Any? = null) {}
     /** The stopwatch: turn animation on (keyframe at the playhead) or off (all keyframes removed, the value at the playhead stays). */
     fun toggleAnimation(id: Long, key: String, at: Float) {}
@@ -485,7 +487,22 @@ interface PropsBackend {
     /** New caption at [at]; [onAdded] receives its id. */
     /** A caption at [at]: with [text] (else the default words) on [track] (else the first visible caption track). */
     fun addCaption(at: Float, text: String? = null, track: Long? = null, seconds: Float? = null, onAdded: (Long) -> Unit = {}) {}
+    /**
+     * A line written in Write saved at [slot] on [track], or – null – on a new track named [newTrackName]: one undo step,
+     * all or nothing. A [track] that is gone is a refusal, never another track. [done] is always called, once: with the
+     * caption and its track when they show, or null, null when nothing was saved (the reason is shown).
+     */
+    fun saveWrittenCaption(slot: CaptionSlot, text: String, track: Long?, newTrackName: String, done: (Long?, Long?) -> Unit) {
+        if (track != null) addCaption(slot.start, text, track, slot.length) { done(it, track) }
+        else newCaptionTrack(newTrackName) { made -> addCaption(slot.start, text, made, slot.length) { done(it, made) } }
+    }
+    /** Caption [id] in two at [at], its words divided between the parts as [captionSplitTexts] says. One undo step. */
     fun splitCaption(id: Long, at: Float) {}
+    /** The texts [splitCaption] gives the two parts of [c] cut at [at] (what the timeline shows while the finger is down). */
+    fun captionSplitTexts(c: UiCaption, at: Float): Pair<String, String> =
+        captionSplitText(c.text, c.start.toDouble(), c.end.toDouble(), at.toDouble())
+    /** [a] and [b] get each other's text; times and sound stay. One undo step, all or nothing (see [replaceCaptionTexts]). */
+    fun swapCaptionTexts(a: UiCaption, b: UiCaption, done: (Boolean) -> Unit = {}) { replaceCaptionTexts(captionSwapEdits(a, b), done) }
     /** Caption [id] joined with [next], the one after it on its track: both texts, from the first's start to the last's end. One undo step. */
     fun mergeCaptions(id: Long, next: Long) {}
     /**
@@ -502,6 +519,8 @@ interface PropsBackend {
     fun newCaptionTrack(name: String, onMade: (Long) -> Unit = {}) {}
     /** Delete caption tracks – one undo step. */
     fun deleteCaptionTracks(ids: List<Long>) {}
+    fun deleteCaptionTrack(id: Long, expectedName: String, expectedCount: Int) {}
+    fun duplicateCaption(id: Long) {}
     /** The sequence is portrait (taller than wide): the platforms' safe zones apply (they are shown and offered only then). */
     val portrait: Boolean get() = false
     /** Fit a caption track's placement to a platform's safe area; the message to show. */
@@ -794,9 +813,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var captions by mutableStateOf(listOf<UiCaption>())
     /**
      * Typing in a panel over the timeline (a caption's or a title's text, the keyboard up): the transport and the edit
-     * page's tool row step aside, so the field lies above the keyboard with the picture in view.
+     * page's tool row step aside, so the field lies above the keyboard with the picture in view. Follows from the
+     * keyboard and what is open (see WriteMotion): there is no copy of it to fall behind.
      */
-    var typingInPanel by mutableStateOf(false)
+    val typingInPanel: Boolean get() = writeMotion.typingInPanel
     // Transient space required above a lowered editor panel, including its seek strip.
     internal var placementView by mutableStateOf<PlacementView?>(null)
     var panelReserve by mutableStateOf<Float?>(null)
@@ -814,6 +834,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
      * hidden caption track). Without any captions it disappears entirely; captions are added from Add › Captions.
      */
     val showCaptionLane: Boolean get() = hasCaptionLane && captions.isNotEmpty()
+    /** The TXT lane is opened with a double tap on its header, as a track: taller, with room to read (the timeline and Write). */
+    var captionLaneOpen by mutableStateOf(false)
     /** Captions are visible (some caption track is on). */
     var captionsOn by mutableStateOf(true)
     /** Show/hide the captions (the eye on the TXT lane). */
@@ -825,6 +847,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var freshCaption by mutableStateOf<Long?>(null)
     /** The caption track the overview's style applies to, when there are several (see captionStyleTrack). */
     var captionTrack by mutableStateOf<Long?>(null)
+    /** Caption [id] was selected in the timeline: its track is the one being edited. Whether the track shows is left alone. */
+    internal fun followCaptionTrack(id: Long) { captions.firstOrNull { it.id == id }?.let { captionTrack = it.track } }
     /** Counts the caption files imported (the captions sheet goes on to the new track, [captionTrack]). */
     var captionImports by mutableIntStateOf(0)
     /**
@@ -845,8 +869,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var timelineLeftPx by mutableStateOf<Float?>(null)
     /** Add › Title being made: the text typed first, then its look (kept if the sheet closes; cleared when added). */
     val titleDraft = TitleDraft()
-    /** Add › Captions › Write: the line being typed (kept if the sheet closes). */
+    /** The new caption being typed, not saved yet (kept if the sheet closes; one for the sheet and for Write). */
     var captionDraft by mutableStateOf("")
+    /** Write over the timeline: what it shows, where it goes back to, and the captions sheet as it was left. */
+    internal val captionWrite = CaptionWriteState()
+    /** Write's move as the keyboard comes and goes. */
+    internal val writeMotion = WriteMotion(this)
     /** A row of steps that replaced the dock's actions (back closes it first, see Back.kt). */
     var dockRow by mutableStateOf(DockRow.NONE)
     /** The edit page shows the timeline or the sequence's transcript. */
@@ -1026,6 +1054,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var magnet: Boolean
         get() = simple || magnetSetting
         set(v) { magnetSetting = v }
+    /** Snapping in Write as simple mode has it: Write's alone, the simple timeline snaps whatever it is. */
+    private var simpleWriteMagnet by mutableStateOf(true)
+    /** Snapping in Write: in the advanced mode the timeline's own toggle ([magnet]), in simple mode one of its own. */
+    var writeMagnet: Boolean
+        get() = if (simple) simpleWriteMagnet else magnetSetting
+        set(v) { if (simple) simpleWriteMagnet = v else magnetSetting = v }
     /** The magnetic timeline as the advanced mode has it (Settings → Experimental, the ⋯ menu). */
     private var magneticSetting by mutableStateOf(false)
     /**
@@ -1168,6 +1202,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         if (caps.size == 1 && clipIds.isEmpty() && !(add && (multi.isNotEmpty() || selected != null))) {
             multiCaptions = emptySet(); multi = emptySet(); selected = null; selectedTransition = null
             selectedCaption = caps.first()
+            followCaptionTrack(caps.first())
             return
         }
         multiCaptions = caps

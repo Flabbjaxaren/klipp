@@ -3,6 +3,7 @@ package se.gendut.klipp
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,7 +15,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -34,7 +38,50 @@ data class Placement(
     val clipId: Long? = null,
     val recording: Boolean = false,
     val voice: VoiceOverUi? = null,
-)
+    /** Write is open on this strip: its captions take the caption lane's gestures. Off for a new line, a dialog, the keyboard. */
+    val captionEditing: Boolean = false,
+    /** Saves what is typed and not saved yet: called before a caption is touched. Without it texts are neither split nor swapped. */
+    val flushCaption: (() -> Unit)? = null,
+    /** A finger held still on a caption's block in Write: its id. Neither the playhead nor the selection is changed by it. */
+    val onCaptionHold: ((Long) -> Unit)? = null,
+) {
+    internal val editsCaptions: Boolean get() = captionEditing && task == PanelTask.CAPTION && !recording
+    /** The strip at the foot of the Write page (also while its captions are locked): it goes on down behind undo and redo. */
+    internal val inWrite: Boolean get() = task == PanelTask.CAPTION && flushCaption != null
+    /** Whether anything snaps here right now – the playhead, a caption moved, trimmed or cut: in Write its own magnet decides. */
+    internal val snaps: Boolean get() = if (inWrite) editor.writeMagnet else editor.magnet
+}
+
+/**
+ * What there is to snap to in Write: only what its strip is about – the start, the markers drawn on it and the captions
+ * of the chosen track, never a clip or another track. [moving]: the caption being dragged or trimmed: not its own edges,
+ * but the playhead – unless that stands on one of them (or on its last frame, where a trim leaves it), which would hold
+ * the edge where it is.
+ */
+internal fun writeSnapPoints(p: Placement, moving: UiCaption? = null): List<Float> {
+    val state = p.editor
+    val out = ArrayList<Float>()
+    out += 0f
+    out += state.markers
+    for (c in state.captions) if (c.id != moving?.id && (p.captionTrack == null || c.track == p.captionTrack)) {
+        out += c.start
+        // (the playhead stands on frames: at an end between two it went back into the caption, where no new line can start)
+        out += if (moving == null) captionFree(c.end) else c.end
+    }
+    if (moving != null) {
+        val at = state.playhead
+        val own = kotlin.math.abs(at - moving.start) < FRAME / 2 || at > moving.end - FRAME * 1.5f && at < moving.end + FRAME / 2
+        if (!own) out += at
+    }
+    return out
+}
+
+/** The caption a screen reader's "more actions" is for: the one at the playhead on [track], or else the open one. */
+internal fun captionForActions(state: EditorState, track: Long?): UiCaption? {
+    val here = state.captions.filter { track == null || it.track == track }
+    return here.firstOrNull { state.playhead >= it.start - 1e-4f && state.playhead < it.end - 1e-4f }
+        ?: here.firstOrNull { it.id == state.selectedCaption }
+}
 
 internal val LocalPlacementHost = compositionLocalOf { false }
 internal data class PlacementView(val placement: Placement, val bottom: androidx.compose.ui.unit.Dp)
@@ -207,12 +254,16 @@ internal fun PlacementHeaders(p: Placement, width: androidx.compose.ui.unit.Dp, 
                               captions: androidx.compose.ui.unit.Dp, heights: List<Float>, target: Int?) {
     val state = p.editor
     val d = LocalDensity.current
-    Column(Modifier.width(width).fillMaxHeight().background(K.Surface)) {
-        Box(Modifier.fillMaxWidth().height(ruler), contentAlignment = androidx.compose.ui.Alignment.Center) {
-            androidx.compose.material3.Icon(if (p.task == PanelTask.VOICE) Ic.Mic else Ic.Sliders, null,
-                tint = K.OnSurfaceVar, modifier = Modifier.size(18.dp))
+    // (in Write the ground under the rows is the page's own, beside the lanes' too)
+    Box(Modifier.width(width).fillMaxHeight()) {
+    Column(Modifier.fillMaxSize().background(if (p.inWrite) K.Bg else K.Surface)) {
+        Box(Modifier.fillMaxWidth().height(ruler).background(K.Surface), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            // (Write has its magnet here instead, see below)
+            if (!p.inWrite) androidx.compose.material3.Icon(if (p.task == PanelTask.VOICE) Ic.Mic else Ic.Sliders, null,
+                tint = K.OnSurfaceVar, modifier = Modifier.size(18.dp).testTag("placementCorner"))
         }
-        if (captions.value > 0) Box(Modifier.height(captions).fillMaxWidth().background(K.Primary.copy(alpha = .13f)),
+        // Write always shows a tall lane, independently of the timeline.
+        if (captions.value > 0) Box(Modifier.height(captions).fillMaxWidth().background(K.Surface).background(K.Primary.copy(alpha = .13f)).testTag("captionLaneHead"),
             contentAlignment = androidx.compose.ui.Alignment.Center) {
             androidx.compose.material3.Text("TXT", color = K.Primary, fontSize = 12.sp)
         }
@@ -241,15 +292,62 @@ internal fun PlacementHeaders(p: Placement, width: androidx.compose.ui.unit.Dp, 
             }
         }
     }
+    if (p.inWrite) WriteMagnet(state, ruler)
+    }
+}
+
+/**
+ * Snapping on or off, in Write's corner beside the ruler: the timeline's own toggle, lower – in simple mode, whose
+ * timeline has none, Write's alone (see [EditorState.writeMagnet]). It is seen in the corner
+ * ([ruler] high) and pressed down over the TXT beneath too, which takes no touches: 48 dp for the finger.
+ */
+@Composable
+private fun WriteMagnet(state: EditorState, ruler: androidx.compose.ui.unit.Dp) {
+    val haptics = rememberHaptics()
+    val toaster = LocalToaster.current
+    val label = stringResource(R.string.app_magnetic_snapping)
+    val on = state.writeMagnet
+    val bg by androidx.compose.animation.animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "writeMagnet")
+    Box(
+        Modifier.fillMaxWidth().height(48.dp)
+            .combinedClickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null,
+                role = Role.Switch, onLongClick = longHelp(label, HelpTexts.of("mode:magnet"))) { haptics.press(); toggleWriteSnapping(state, toaster) }
+            .semantics { contentDescription = label; toggleableState = androidx.compose.ui.state.ToggleableState(on) }
+            .testTag("write:magnet"),
+        contentAlignment = androidx.compose.ui.Alignment.TopCenter,
+    ) {
+        Box(Modifier.height(ruler), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Box(Modifier.size(44.dp, 24.dp).background(bg, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+                contentAlignment = androidx.compose.ui.Alignment.Center) {
+                androidx.compose.material3.Icon(Ic.Magnet, null, tint = if (on) K.OnPrimary else K.OnSurfaceVar, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
 }
 
 internal val playheadSnapReach = 14.dp
 
-// One gesture surface above the real clips: seek only, never cut, move or select.
+// One gesture surface above the real clips: seek only, never cut, move or select. [pass]: a touch left, untouched, to the
+// timeline beneath (a caption while Write is open). [below]: from here down (px) lies the empty ground under the rows, where
+// the timeline itself is dragged as in the editor: it slides under a locked playhead, or past one that stays, and runs on
+// when let go ([glide], px a second). [stop] ends such a run, and says whether there was one. [onSnap]: in Write, the point
+// the playhead is held on right now; null when it lets go and when the gesture is over.
 @Composable
-internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, modifier: Modifier) {
+internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, modifier: Modifier,
+                            below: () -> Float = { Float.MAX_VALUE }, glide: (Float) -> Unit = {}, stop: () -> Boolean = { false },
+                            onSnap: (Float?) -> Unit = {},
+                            pass: AwaitPointerEventScope.(PointerInputChange) -> Boolean = { false }) {
     val state = p.editor
-    val end = remember(state.clips, state.captions) { state.projectEnd }
+    val passes by rememberUpdatedState(pass)
+    val ground by rememberUpdatedState(below)
+    val runOn by rememberUpdatedState(glide)
+    val halt by rememberUpdatedState(stop)
+    // (the chosen track changes without the gestures starting anew)
+    val placement by rememberUpdatedState(p)
+    val snapped by rememberUpdatedState(onSnap)
+    val more = stringResource(R.string.write13_gest_caption_actions)
+    // (in Write also the first free frame after a last caption that ends between two)
+    val end = remember(state.clips, state.captions, p.inWrite, projectFps) { state.projectEnd.let { if (p.inWrite) maxOf(it, captionFree(it)) else it } }
     val current by rememberUpdatedState(scroll)
     val pixels by rememberUpdatedState(scale)
     val desc = stringResource(R.string.placement_seek)
@@ -264,11 +362,21 @@ internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, mod
         val limit = max(end, state.playhead)
         progressBarRangeInfo = ProgressBarRangeInfo(state.playhead.coerceIn(0f, limit), 0f..limit)
         setProgress { seek(it); true }
+        // (the held finger's menu, for who can't hold a finger on a drawn block)
+        val hold = p.onCaptionHold
+        if (hold != null && p.editsCaptions) captionForActions(state, p.captionTrack)?.let { c ->
+            customActions = listOf(CustomAccessibilityAction(more) { hold(c.id); true })
+        }
     }
     Box(modifier.testTag("placementStrip").then(semantics).pointerInput(state, p.recording, end) {
         awaitEachGesture {
             val down = awaitFirstDown()
+            if (passes(this, down)) return@awaitEachGesture
             down.consume()
+            val stopped = halt()
+            val free = !p.recording && down.position.y >= ground()
+            val velocity = VelocityTracker()
+            velocity.addPosition(down.uptimeMillis, down.position)
             // (a finger held still wanders, and rolls as it lifts: see FingerLeash)
             val leash = FingerLeash.of(this)
             leash.start(down.position.x, down.uptimeMillis)
@@ -276,20 +384,26 @@ internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, mod
             val origin = current()
             var moved = false
             var pinch = false
-            val points = state.snapCandidates(includePlayhead = false)
+            val inWrite = placement.inWrite
+            // (in Write a marker past the end, where the playhead can't go, is nothing to snap to)
+            val points = if (inWrite) max(end, old).let { last -> writeSnapPoints(placement).filter { it <= last + 1e-3f } }
+                else state.snapCandidates(includePlayhead = false)
             val reach = playheadSnapReach.toPx() / pixels
             var held: Float? = null
+            fun show(point: Float?) { if (inWrite) snapped(point) }
             // PlaybackSync owns the scrub still until the player confirms its replacement.
             fun place(raw: Float) {
                 if (p.recording || (p.voice?.phase ?: 0) != 0) return
-                val point = if (state.magnet) state.stickySnap(raw, points, reach, held)?.second else null
+                val point = if (placement.snaps) state.stickySnap(raw, points, reach, held)?.second else null
                 if (point != null && point != held) haptics.tick()
+                if (point != held) show(point)
                 held = point
                 seek(point ?: raw)
             }
-            while (true) {
+            try { while (true) {
                 val event = awaitPointerEvent()
                 if (!p.recording && event.changes.size > 1) {
+                    if (!pinch) show(null)
                     pinch = true
                     val a = event.changes[0]
                     val b = event.changes[1]
@@ -312,13 +426,20 @@ internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, mod
                 if (ch.isConsumed) break
                 val delta = ch.position.x - down.position.x
                 if (!p.recording && kotlin.math.abs(delta) > viewConfiguration.touchSlop) moved = true
+                velocity.addPosition(ch.uptimeMillis, ch.position)
                 if (moved) {
                     val x = if (ch.pressed) leash.at(ch.position.x, ch.uptimeMillis) else leash.lift(ch.uptimeMillis)
-                    place(if (state.centerPlayhead) old - (x - down.position.x) / pixels else (origin + x) / pixels)
-                } else if (!ch.pressed && !p.recording) place((origin + ch.position.x) / pixels)
+                    if (free && !state.centerPlayhead) state.timelineScroll.floatValue = (origin - (x - down.position.x)).coerceAtLeast(0f)
+                    else place(if (state.centerPlayhead) old - (x - down.position.x) / pixels else (origin + x) / pixels)
+                    // (caught on an edit point, or let go after a rest, it stays there)
+                    if (free && !ch.pressed && held == null && !leash.resting(ch.uptimeMillis)) runOn(-velocity.calculateVelocity().x)
+                } else if (!ch.pressed && !p.recording) {
+                    // (a touch that only stopped the run doesn't also send the playhead there)
+                    if (!stopped) place((origin + ch.position.x) / pixels) else if (state.centerPlayhead) seek(state.playhead)
+                }
                 ch.consume()
                 if (!ch.pressed) break
-            }
+            } } finally { show(null) }
         }
     })
 }

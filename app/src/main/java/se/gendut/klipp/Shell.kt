@@ -3,10 +3,16 @@ package se.gendut.klipp
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -379,6 +385,20 @@ internal fun TransportTime(state: EditorState, modifier: Modifier = Modifier, ce
     }
 }
 
+private fun saySnapping(on: Boolean, toaster: Toaster?) { toaster?.show(Str.t(if (on) R.string.app_snapping_on else R.string.app_snapping_off)) }
+
+/** Snapping on or off over the timeline. */
+internal fun toggleSnapping(state: EditorState, toaster: Toaster?) {
+    state.magnet = !state.magnet
+    saySnapping(state.magnet, toaster)
+}
+
+/** Snapping on or off in Write: the timeline's setting too in the advanced mode, Write's alone in simple mode. */
+internal fun toggleWriteSnapping(state: EditorState, toaster: Toaster?) {
+    state.writeMagnet = !state.writeMagnet
+    saySnapping(state.writeMagnet, toaster)
+}
+
 /** A toggle in the timeline's row of tools: the accent's container when on. */
 @Composable
 private fun HeaderToggle(icon: ImageVector, desc: String, on: Boolean, tag: String, onClick: () -> Unit) {
@@ -425,14 +445,26 @@ internal fun EditPage(
     // reaches up over the transport)
     val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val rowGoing by remember(state) { androidx.compose.runtime.derivedStateOf { state.sideTransport > 0f } }
-    val toolRow = placing == null && !state.typingInPanel && !rowGoing
+    // (for Write in portrait the row goes and comes with the keyboard, see WriteMotion)
+    val motion = state.writeMotion
+    val rowShown = placing == null && (if (motion.on) !motion.rowsGone else !state.typingInPanel)
+    val toolRow = rowShown && !rowGoing
     Column(Modifier.fillMaxSize().then(if (toolRow) Modifier else Modifier.clip(sheetShape)).background(K.Surface, sheetShape)) {
       // the row's room: on a narrow phone the tool shows its icon only (its name is in its menu and read out)
       // (typing in a panel over the timeline: the row steps aside, the panel's text field gets its room)
       // (the clip sheet in a portrait project takes the row's place, the picture growing over it: see App.kt)
-      if (placing == null && !state.typingInPanel) BoxWithConstraints(Modifier.fillMaxWidth().collapseBy { state.sideTransport }) {
+      if (rowShown) BoxWithConstraints(Modifier.stepAside({ motion.fraction() }) { motion.rowPx = it }.fillMaxWidth().collapseBy { state.sideTransport }) {
         val narrow = maxWidth < 400.dp
-        if (inTranscript) Row(
+        // (a new line too: the timeline's tools came for a moment as the keyboard was on its way; leaving asks about it)
+        if (state.captionWriteShown && (state.captionWrite.draft == null || motion.on)) {
+            // Keep the five destinations in reach without taking any height from the timeline.
+            CaptionStyleHead(CaptionsPart.WRITE, { part ->
+                if (part != CaptionsPart.WRITE) {
+                    if (state.captionWrite.unfinished == null) state.captionWrite.back = part
+                    closeCaptionWrite(state)
+                }
+            }, null)
+        } else if (inTranscript) Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -496,10 +528,7 @@ internal fun EditPage(
                 state.editView = EditView.TRANSCRIPT
             }
             // (simple mode always snaps; linked selection stays on – shown there only if the project has it off, so it can be turned on)
-            if (!state.simple) HeaderToggle(Ic.Magnet, stringResource(R.string.app_magnetic_snapping), state.magnet, "mode:magnet") {
-                state.magnet = !state.magnet
-                toaster.show(Str.t(if (state.magnet) R.string.app_snapping_on else R.string.app_snapping_off))
-            }
+            if (!state.simple) HeaderToggle(Ic.Magnet, stringResource(R.string.app_magnetic_snapping), state.magnet, "mode:magnet") { toggleSnapping(state, toaster) }
             if (!state.simple || !state.linkedSelection) HeaderToggle(Ic.Link, stringResource(R.string.app_linked_selection), state.linkedSelection, "mode:link") {
                 val on = !state.linkedSelection
                 state.linkedSelection = on
@@ -589,11 +618,14 @@ internal fun EditPage(
         }
       }
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            // (behind Write the timeline isn't laid out anew for every frame of the keyboard's way)
+            val behindHeld = remember { IntArray(1) }
+            val behind = if (motion.on && placing == null) Modifier.writeSettled(motion, behindHeld) { true } else Modifier
             // (the transcript ends above the dock: none of its words or buttons lie under the floating bar)
             if (inTranscript) transcript!!(Modifier.fillMaxSize().padding(bottom = bar))
             // simple mode: the film as one strip of clips (SimpleStrip.kt) – the same clips, edits and undo steps
-            else if (state.simple && placing == null) SimpleStrip(state, Modifier.fillMaxSize().padding(bottom = bar))
-            else Timeline(state, tool, Modifier.fillMaxSize().padding(bottom = placing?.bottom ?: 0.dp), placing?.placement)
+            else if (state.simple && placing == null) SimpleStrip(state, behind.fillMaxSize().padding(bottom = bar))
+            else Timeline(state, tool, behind.fillMaxSize().padding(bottom = placing?.bottom ?: 0.dp), placing?.placement)
             // (simple mode's strip has no render chip: it lay over its Advanced button and the playhead time)
             if (placing == null && overlays && !inTranscript) {
                 // (the chip first: a card that reaches up to it lies over it, not under)
@@ -611,7 +643,7 @@ internal fun EditPage(
                 CutBar(state, Modifier.align(Alignment.BottomCenter).padding(bottom = barPad, start = 12.dp, end = 12.dp))
             }
             // first-run tips about the gestures, only when nothing is selected
-            val nothingSelected = state.selected == null && !state.groupSelected && state.selectedTransition == null && state.selectedCut == null && state.selectedCaption == null
+            val nothingSelected = state.selected == null && !state.groupSelected && state.selectedTransition == null && state.selectedCut == null && state.selectedCaption == null && !state.captionWriteShown
             // (two video clips that meet without a transition: the tip about the + on the edit point comes first)
             val bareCut by remember(state) { androidx.compose.runtime.derivedStateOf { state.hasBareVideoCut() } }
             val cutReady = tips && bareCut
@@ -632,15 +664,27 @@ internal fun EditPage(
                 }
             }
             androidx.compose.animation.AnimatedVisibility(
-                visible = state.editingCaption && state.selectedCaption != null,
-                enter = slideInVertically(spring(0.75f, 420f)) { it } + fadeIn(),
-                exit = slideOutVertically(spring(1f, 500f)) { it } + fadeOut(),
+                visible = state.captionWriteShown,
+                // Opaque and in place from the first frame – never two timelines through each other – with the content
+                // coming to rest in a short move. Done takes it away at once; only a pull slides on out.
+                enter = EnterTransition.None,
+                exit = if (state.captionWrite.pulled) slideOutVertically(tween(WRITE_PULLED_MS)) { it } else ExitTransition.None,
                 modifier = Modifier.fillMaxSize(),
             ) {
-                val haptics = rememberHaptics()
-                Box(Modifier.fillMaxSize().pullDownToClose { haptics.tick(); state.editingCaption = false }
-                    .background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).pointerInput(Unit) {}) {
-                    CaptionInspector(state)
+                val settle = transition.animateFloat({ tween(WRITE_SETTLE_MS, easing = LinearOutSlowInEasing) }, label = "writeSettle") { if (it == EnterExitState.PreEnter) 1f else 0f }
+                // (Done: gone with the next frame, whenever the visibility gets round to clearing up – nothing left over the
+                // timeline takes its touches. Hidden but still open, as the project is read anew, it stays.)
+                val write = state.captionWrite
+                if (state.captionWriteShown || write.open || write.pulled) androidx.compose.runtime.key(write.round) {
+                    val haptics = rememberHaptics()
+                    val held = remember { IntArray(1) }
+                    // (pulled down it closes as Done does; with a line not saved it goes back up – Cancel, Next and Done are there)
+                    Box(Modifier.fillMaxSize().pullDownToClose(canClose = { state.captionWrite.canPullDown(state.captionDraft) }) {
+                        haptics.tick(); state.captionWrite.pulled = true; closeCaptionWrite(state)
+                    }.background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Bg).pointerInput(Unit) {}) {
+                        Box(Modifier.graphicsLayer { translationY = settle.value * WRITE_SETTLE.dp.toPx() }
+                            .writeSettled(motion, held) { state.captionWriteShown }) { CaptionInspector(state) }
+                    }
                 }
             }
         }
@@ -892,7 +936,7 @@ internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolT
         page == 1 -> if (colorDock?.content != null) DockKind.COLOR else DockKind.NONE
         page == 2 -> DockKind.AUDIO
         state.inspecting && state.selected != null -> DockKind.NONE
-        state.editingCaption && state.selectedCaption != null -> DockKind.NONE
+        state.captionWriteShown -> DockKind.NONE
         state.selected != null -> DockKind.CLIP
         state.groupSelected -> DockKind.MULTI
         state.selectedCaption != null && state.props != null && state.captions.any { it.id == state.selectedCaption } -> DockKind.CAPTION
@@ -903,9 +947,17 @@ internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolT
     }
     // a row of steps belongs to what was selected: another kind of dock starts without it
     LaunchedEffect(kind) { state.dockRow = DockRow.NONE }
+    // (to and from Write at once: the dock faded away over Write's own timeline)
+    val wrote = remember { booleanArrayOf(false) }
+    val write = state.captionWriteShown
+    val cut = write || wrote[0]
+    androidx.compose.runtime.SideEffect { wrote[0] = write }
     AnimatedContent(
         kind, modifier,
-        transitionSpec = { (fadeIn() + scaleIn(spring(0.6f, 500f), initialScale = 0.94f)) togetherWith fadeOut() },
+        transitionSpec = {
+            if (cut) EnterTransition.None togetherWith ExitTransition.None
+            else (fadeIn() + scaleIn(spring(0.6f, 500f), initialScale = 0.94f)) togetherWith fadeOut()
+        },
         label = "dock",
     ) { k ->
         if (k == DockKind.NONE) Spacer(Modifier.fillMaxWidth().height(72.dp))
@@ -1341,7 +1393,7 @@ internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Mo
     val haptics = rememberHaptics()
     val pageNow by rememberUpdatedState(pageOf)
     val page by remember { derivedStateOf { pageNow().roundToInt() } }
-    val sheet = state.inspecting && state.selected != null || state.editingCaption && state.selectedCaption != null
+    val sheet = state.inspecting && state.selected != null || state.captionWriteShown
     val sel = state.clips.firstOrNull { it.id == state.selected }
     val cap = state.selectedCaption?.let { id -> state.captions.firstOrNull { it.id == id } }
     val text = when {
@@ -1365,7 +1417,8 @@ internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Mo
     if (text != null) last[0] = text
     AnimatedVisibility(
         text != null, modifier,
-        enter = fadeIn() + scaleIn(spring(0.6f, 500f), initialScale = 0.9f), exit = fadeOut() + scaleOut(targetScale = 0.9f),
+        enter = fadeIn() + scaleIn(spring(0.6f, 500f), initialScale = 0.9f),
+        exit = if (state.captionWriteShown) ExitTransition.None else fadeOut() + scaleOut(targetScale = 0.9f),
     ) {
         // the chip is 32 dp high; its cross is pressed over 44 (the area reaches a little past the chip's end and edges)
         Box(Modifier.padding(bottom = 2.dp).height(44.dp)) {

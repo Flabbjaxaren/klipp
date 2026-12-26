@@ -193,7 +193,20 @@ private fun SimpleCaptionsEntry(onClick: () -> Unit) {
 @Composable
 internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
     val backend = state.props ?: return
-    var part by remember { mutableStateOf(firstCaptionsPart(state)) }
+    val write = state.captionWrite
+    // (back from Write: the part it was opened from, its search and scroll as they were left)
+    var part by remember { mutableStateOf(write.openSheet() ?: firstCaptionsPart(state)) }
+    // over the editor the Write tab is Write itself, over the timeline with the picture in view; where the edit page isn't
+    // under the sheet, the sheet writes on its own
+    val hosted = LocalPlacementHost.current
+    val go: (CaptionsPart) -> Unit = { p ->
+        if (p == CaptionsPart.WRITE && hosted) {
+            openCaptionWriteHere(state, part)
+            onDismiss()
+        } else {
+            part = p
+        }
+    }
     // the style shows in the picture's captions: the sheet is as high as the style's controls only, with a low head (its
     // tabs and Done on one row), and the picture fits itself into the room above it – a portrait picture's captions,
     // at its bottom, were under the sheet
@@ -218,14 +231,15 @@ internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
         low = part == CaptionsPart.WRITE || (part == CaptionsPart.STYLE && !style),
         placement = if (part == CaptionsPart.WRITE) Placement(state, PanelTask.CAPTION,
             captionTrack = captionEditTrack(state, backend.captionTracks)) else null,
-        top = { CaptionTabs(state, part) { part = it } },
+        top = { CaptionTabs(state, part, go) },
+        scroll = write.scroll(part),
         bottom = if (part == CaptionsPart.WRITE) ({ CaptionWriteButton(state, backend) }) else null,
         pinned = if (style) CAPTION_STYLE_SHEET else null,
-        head = if (style || (part == CaptionsPart.WRITE && !lowScreen)) ({ close -> CaptionStyleHead(part, { part = it }, close) }) else null,
+        head = if (style || (part == CaptionsPart.WRITE && !lowScreen)) ({ close -> CaptionStyleHead(part, go, close) }) else null,
         // (the picture goes back to its height as the sheet starts to leave, not after it has gone)
         onClosing = { state.pinnedSheet = null; state.sheetOverTimeline = false },
         overTimeline = over, timelineLeft = if (over) state.timelineLeftPx else null,
     ) {
-        CaptionsPartContent(state, backend, part, { part = it }, onDismiss)
+        CaptionsPartContent(state, backend, part, go, onDismiss)
     }
 }

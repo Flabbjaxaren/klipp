@@ -38,6 +38,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
@@ -116,6 +124,7 @@ internal val MODES = listOf(R.string.app_mode_edit, R.string.app_mode_color, R.s
 internal val MODE_ICONS = listOf(Ic.Edit, Ic.Color_, Ic.Audio)
 /** The program monitor is never smaller than this in portrait. */
 private val MIN_MONITOR_H = 120.dp
+private val EDIT_DOCK_SPACE = 84.dp
 internal val LocalMonitorDivider = androidx.compose.runtime.compositionLocalOf { false }
 
 internal fun monitorKey(project: String?, aspect: Float): String {
@@ -464,7 +473,8 @@ private fun KlippAppContent(
     // (the test build's bridge sets the timeline look's LUT as the Look panel does)
     if (BuildConfig.TEST_HOOKS) LaunchedEffect(grade) { McpBridge.timelineLook = grade }
     if (BuildConfig.TEST_HOOKS) LaunchedEffect(playback) { McpBridge.playbackRef = playback }
-    LaunchedEffect(controller) { controller?.onCaptionsImported = { id -> state.captionTrack = id; state.captionImports++ } }
+    // (a file, or the automatic captions, which can take minutes: Write opened meanwhile keeps the track it is on)
+    LaunchedEffect(controller) { controller?.onCaptionsImported = { id -> if (!state.captionWriteShown) state.captionTrack = id; state.captionImports++ } }
     LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*")) } }
     // (a caption track saved as .srt: the place the user picks goes to the controller, which keeps the file waiting on
     // disk – also when the app was made again while the picker was open, B10)
@@ -474,7 +484,8 @@ private fun KlippAppContent(
     LaunchedEffect(controller) { controller?.captionSaver = { name -> srtSaver.launch(name) } }
     // nothing selected: properties close; a clip is selected: the caption is deselected (one selection at a time)
     LaunchedEffect(state.selected) { if (state.selected == null) state.inspecting = false else state.selectedCaption = null }
-    LaunchedEffect(state.selectedCaption) { if (state.selectedCaption == null) state.editingCaption = false }
+    // no caption selected: its editor closes – unless Write is on a gap or a new line (see CaptionWriteUi.kt)
+    CaptionWriteKeeper(state, controller?.snapshotProject)
     var exportAsk by remember { mutableStateOf(false) }
     val notifyPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
     // an export that ended while no screen watched (cut off with the process, ended with the app left or closed): a
@@ -1357,10 +1368,31 @@ private fun KlippAppContent(
         }
     }
 
-    // typing in a panel over the timeline: the rows above it step aside (see EditorState.typingInPanel)
+    // typing in a panel over the timeline: the rows above it step aside (see EditorState.typingInPanel). Everything the
+    // keyboard decides goes through Write's motion: nothing else here looks at the keyboard's insets
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-    val imeUp = androidx.compose.foundation.layout.WindowInsets.isImeVisible
-    LaunchedEffect(imeUp, state.editingCaption, state.inspecting) { state.typingInPanel = imeUp && (state.editingCaption || state.inspecting) }
+    val imeSeen = rememberUpdatedState(WindowInsets.isImeVisible)
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    val imeGoal = WindowInsets.imeAnimationTarget
+    val imeNow = WindowInsets.ime
+    val pageInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val insetDensity = LocalDensity.current
+    val insetView = androidx.compose.ui.platform.LocalView.current
+    val motion = state.writeMotion
+    val windowShape = androidx.compose.ui.platform.LocalConfiguration.current.let { Triple(it.orientation, it.screenWidthDp, it.screenHeightDp) }
+    FollowKeyboard(motion, windowShape, remember(imeNow, imeGoal, pageInsets, insetDensity, insetView) {
+        KeyboardInsets(
+            now = { imeNow.getBottom(insetDensity) },
+            goal = { imeGoal.getBottom(insetDensity) },
+            seen = { imeSeen.value },
+            // (seen without taking room. One on its way out can be seen too, but the system no longer calls it visible)
+            floating = {
+                imeSeen.value && imeGoal.getBottom(insetDensity) == 0 && androidx.core.view.ViewCompat.getRootWindowInsets(insetView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            },
+            under = { pageInsets.getBottom(insetDensity) },
+        )
+    })
     val timelineLook = remember(grade) { { lookOf(grade) } }
     CompositionLocalProvider(LocalGradeState provides gs,
         LocalTimelineLook provides timelineLook,
@@ -1438,19 +1470,32 @@ private fun KlippAppContent(
         var colorMonitorH by remember(shapeKey) { mutableStateOf(AppPrefs.monitorHeightFor(context, colorKey).takeIf { it > 0f }?.dp) }
         val onColor by remember { derivedStateOf { page.value.roundToInt() == 1 } }
         var draggingMonitor by remember(shapeKey, landscape) { mutableStateOf(false) }
+        val monitorTop = remember { mutableStateOf(0.dp) }
+        val transportH = remember { mutableStateOf(50.dp) }
+        val sheetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        // (set here, before anything below reads it: set after the composition, a phone just turned was laid out once with
+        // the keyboard's room taken from the page)
+        val motionPage = onEdit && !landscape && !fullscreen
+        if (motion.page != motionPage) motion.page = motionPage
+        // Leave room for the whole Write panel, even with a custom preview height. The dock
+        // overlays the bottom of the strip, where a swipe can pan without touching a caption.
+        val writing = onEdit && state.captionWriteShown && !landscape
+        // (the bars' room as it is without the keyboard: some phones make their bar higher with it)
+        val writeFoot = if (motion.on) motion.under(windowShape, pageInsets.getBottom(density)) else null
+        val writeMonitorMax = if (!writing) maxHeight else
+            (windowH - monitorTop.value - (writeFoot?.let { with(density) { it.toDp() } } ?: sheetBottom) - transportH.value - EDIT_ROW_H - EDIT_DOCK_SPACE - writePanelMin(state.simple).dp - 8.dp).coerceAtLeast(MIN_MONITOR_H)
         // the picture changes height when the page is passed (smoothly), follows the finger at once while dragged
-        val monitorH by androidx.compose.animation.core.animateDpAsState(
-            if (state.graphExpanded && onEdit && state.inspecting) MIN_MONITOR_H
-            else (if (onColor) colorMonitorH else null) ?: userMonitorH ?: defaultMonitorH,
+        // (while a caption is typed it is smaller: that follows the keyboard, see WriteMotion)
+        val monitorTarget = if (state.graphExpanded && onEdit && state.inspecting) MIN_MONITOR_H
+            else if (writing) minOf(userMonitorH ?: defaultMonitorH, maxHeight * 0.26f, writeMonitorMax)
+            else (if (onColor) colorMonitorH else null) ?: userMonitorH ?: defaultMonitorH
+        val monitorAnim = androidx.compose.animation.core.animateDpAsState(monitorTarget,
             if (draggingMonitor) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(220), label = "monitorH")
         // a sheet pinned to its content's height (the caption style, see DockSheet): the picture fits itself into the room
         // above it – what the sheet changes shows there, and a portrait picture's lower part was under the sheet. Its
         // height as set stays; it comes back as the sheet goes
         // (where the picture starts and how high the transport is are measured, and read only while a sheet is pinned:
-        // read always, every move of the picture composed the whole editor once more)
-        val monitorTop = remember { mutableStateOf(0.dp) }
-        val transportH = remember { mutableStateOf(50.dp) }
-        val sheetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        // read always, every move of the picture composed the whole editor once more: monitorTop and transportH above)
         val roomBelowTop by rememberUpdatedState(maxHeight - sheetBottom - 8.dp)
         val sheetRoom by remember { derivedStateOf { (state.pinnedSheet ?: state.panelReserve)?.let { (roomBelowTop - monitorTop.value - it.dp).coerceAtLeast(MIN_MONITOR_H) } } }
         val lastSheetRoom = remember { arrayOf(maxHeight) }
@@ -1550,7 +1595,8 @@ private fun KlippAppContent(
                         if (side > 0.dp && sideShown() > 0f) SideTransport(state, side,
                             Modifier.matchParentSize().padding(start = 8.dp, end = 8.dp, top = 4.dp).graphicsLayer { alpha = sideShown() })
                     }
-                    if (!state.typingInPanel) Transport(state, transportMod)
+                    // (a caption being typed keeps the playback in reach; sideways there is no height for it)
+                    if (!state.typingInPanel || (state.editingCaption && !landscape)) Transport(state, transportMod)
                 }
             }
         }
@@ -1589,7 +1635,7 @@ private fun KlippAppContent(
                         ) {
                             // the bar (72 dp and the 12 dp under it) lies over the page's bottom in portrait – not in
                             // landscape, where it is under the picture, nor over the source viewer, which hides it
-                            val bar = if (landscape || (i == 0 && sourceMedia != null)) 0.dp else 84.dp
+                            val bar = if (landscape || (i == 0 && sourceMedia != null)) 0.dp else EDIT_DOCK_SPACE
                             CompositionLocalProvider(LocalBarSpace provides bar) {
                                 when (i) {
                                     0 -> EditPage(
@@ -1627,14 +1673,14 @@ private fun KlippAppContent(
         }
 
         val topBar: @Composable () -> Unit = {
-            TopBar(
+            if (!(motion.on && motion.rowsGone)) Box(Modifier.stepAside({ motion.fraction() }) { motion.barPx = it }) { TopBar(
                 { page.value }, { goTo(it) },
                 onProjects = { if (controller != null) showProjects = true else toaster.show(Str.t(R.string.app_prototype_mode)) },
                 onExport = ::export,
                 // simple mode: the project's name and length instead of the workspaces, and Save video in words
                 simple = if (!state.simple) null else (controller?.currentName ?: "") to
                     "${SimpleStripModel.clock(state.projectEnd)} · ${pluralStringResource(R.plurals.simple_clip_count, SimpleStripModel.storyline(state).size, SimpleStripModel.storyline(state).size)}",
-            )
+            ) }
         }
 
         if (fullscreen) {
@@ -1674,13 +1720,20 @@ private fun KlippAppContent(
                 }
             }
         } else {
-        Column(Modifier.fillMaxSize().safeArea()) {
+        Column(Modifier.fillMaxSize().safeArea(foot = writeFoot)) {
             topBar()
             val limits = previewLimits(windowW, windowH, windowH - monitorTop.value - sheetBottom,
                 transportH.value, picShape, inspectingClip, !state.simple && controller != null,
                 hasSequence && sourceMedia == null)
-            val maxMonitorH = limits.max
-            val setH = monitorH.coerceIn(MIN_MONITOR_H, maxMonitorH)
+            val maxMonitorH = if (writing) minOf(limits.max, writeMonitorMax) else limits.max
+            // (with Write open the way there is read in layout only: the editor isn't composed again for each frame)
+            val setH = (if (writing) monitorTarget else monitorAnim.value).coerceIn(MIN_MONITOR_H, limits.max)
+            val typeH = minOf(userMonitorH ?: defaultMonitorH, (windowH * 0.17f).coerceAtLeast(MIN_MONITOR_H)).coerceIn(MIN_MONITOR_H, limits.max)
+            androidx.compose.runtime.SideEffect {
+                // (Write closed: the picture is still on its way to the height it has without Write)
+                motion.picture = with(density) { WritePicture(setH.toPx(), monitorTarget.coerceIn(MIN_MONITOR_H, limits.max).toPx(), typeH.toPx()) }
+                motion.animated = { with(density) { monitorAnim.value.coerceIn(MIN_MONITOR_H, limits.max).toPx() } }
+            }
             // (fitted above a pinned sheet: towards the room there, as far as the sheet has come)
             // Keep the fitted height through the exit as well, including the space for playback.
             val fitRoom = lastSheetRoom[0]
@@ -1703,16 +1756,24 @@ private fun KlippAppContent(
             androidx.compose.runtime.SideEffect { state.sideTransport = gone }
             val transportUnder = room != null && minOf(setH, fitHeight) + transportH.value > room + 8.dp + 1.dp
             val transportShown by androidx.compose.animation.core.animateFloatAsState(if (transportUnder) 0f else 1f, androidx.compose.animation.core.tween(160), label = "transportShown")
-            TopArea(fill = false, side = side, sideShown = { sideF }, monitorMod = Modifier.fillMaxWidth().height(shownH + (transportH.value + EDIT_ROW_H) * sideF)
-                .onGloballyPositioned { c -> with(density) { c.positionInRoot().y.toDp() }.let { if (abs(it.value - monitorTop.value.value) > 0.5f) monitorTop.value = it } },
+            val pictureH = shownH + (transportH.value + EDIT_ROW_H) * sideF
+            TopArea(fill = false, side = side, sideShown = { sideF }, monitorMod = Modifier.fillMaxWidth()
+                .layout { m, c ->
+                    val p = m.measure(Constraints.fixed(c.maxWidth, c.constrainHeight((pictureH.toPx().roundToInt() + motion.monitorShift()).coerceAtLeast(0))))
+                    layout(p.width, p.height) { p.place(0, 0) }
+                }
+                // (where it starts under the whole top bar, also while the bar steps aside)
+                .onGloballyPositioned { c -> with(density) { (c.positionInRoot().y + motion.barPx - steppedHeight(motion.barPx, motion.fraction())).toDp() }.let { if (abs(it.value - monitorTop.value.value) > 0.5f) monitorTop.value = it } },
                 // (collapsed from outside: its own height is still measured whole)
                 transportMod = Modifier.collapseBy { sideF }.onSizeChanged { with(density) { it.height.toDp() }.let { h -> if (abs(h.value - transportH.value.value) > 0.5f) transportH.value = h } }
                     .graphicsLayer { alpha = transportShown }
                     .then(if (transportUnder) Modifier.pointerInput(Unit) {
                         awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
                     }.semantics { hideFromAccessibility() } else Modifier))
-            val showDivider = sourceMedia == null && !state.typingInPanel && !state.graphExpanded
-            if (showDivider) androidx.compose.runtime.key(shapeKey, onColor) { MonitorHandle(
+            val showDivider = sourceMedia == null && (if (motion.on) !motion.rowsGone else !state.typingInPanel) && !state.graphExpanded
+            // (away for another reason than the keyboard, it is no part of Write's move)
+            if (!showDivider && !motion.rowsGone) androidx.compose.runtime.SideEffect { motion.dividerPx = 0 }
+            if (showDivider) androidx.compose.runtime.key(shapeKey, onColor) { Box(Modifier.stepAside({ motion.fraction() }) { motion.dividerPx = it }) { MonitorHandle(
                 inspecting = state.inspecting && state.selected != null && onEdit,
                 onDrag = { dy ->
                     draggingMonitor = true
@@ -1730,7 +1791,7 @@ private fun KlippAppContent(
                     if (onColor) { colorMonitorH = null; AppPrefs.setMonitorHeightFor(context, colorKey, 0f) }
                     else { userMonitorH = null; AppPrefs.setMonitorHeightFor(context, shapeKey, 0f) }
                 },
-            ) }
+            ) } }
             CompositionLocalProvider(LocalMonitorDivider provides showDivider) {
                 Pages(Modifier.weight(1f).fillMaxWidth())
             }

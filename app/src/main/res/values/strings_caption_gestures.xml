@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Timeline.kt: the caption lane's gestures -->
+    <string name="capgesture_split">Split</string>
+    <string name="capgesture_split_off">No split</string>
+    <string name="capgesture_split_short">Too short to split</string>
+    <string name="capgesture_split_word">A single word can\'t be split</string>
+    <string name="capgesture_swap">Swap text</string>
+
+    <!-- ProjectController.kt: undo steps -->
+    <string name="capgesture_undo_split">Split caption</string>
+    <string name="capgesture_undo_swap">Swap caption texts</string>
+</resources>

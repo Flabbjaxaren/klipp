@@ -193,9 +193,7 @@
     <string name="captionui_set_at_playhead">Sätt vid spelhuvudet:</string>
     <string name="captionui_start_short">Start</string>
     <string name="captionui_end_short">Slut</string>
-    <string name="captionui_edge_at_start">Spelhuvudet står på undertextens start – flytta det dit undertexten ska börja eller sluta.</string>
-    <string name="captionui_edge_at_end">Spelhuvudet står på undertextens slut – flytta det dit undertexten ska börja eller sluta.</string>
-    <string name="captionui_edge_already">Spelhuvudet står redan där.</string>
+    <string name="captionui_edge_at_start">Svep nedåt på textklippet för att dela</string>
     <string name="captionui_edge_after_end">Spelhuvudet ligger efter undertextens slut – flytta det in i undertexten för att sätta starten.</string>
     <string name="captionui_edge_before_start">Spelhuvudet ligger före undertextens start – flytta det in i eller efter undertexten för att sätta slutet.</string>
     <string name="captionui_edge_too_short">Undertexten skulle bli kortare än en ruta.</string>
@@ -207,7 +205,7 @@
     <string name="titleui_caption_track_count">%1$s · %2$d</string>
     <string name="titleui_captions_shown_all">Visas (alla spår)</string>
     <string name="titleui_captions_hidden_all">Dolda (alla spår)</string>
-    <string name="titleui_replace_auto_title">Ersätta de automatiska undertexterna?</string>
+    <string name="titleui_replace_auto_title">Ersätta undertexterna på spåret?</string>
     <string name="titleui_replace_auto_body">De %1$d undertexterna i ”%2$s” ersätts, även ändringar du har gjort i dem. Ångra tar tillbaka dem.</string>
     <string name="titleui_replace">Ersätt</string>
     <string name="titleui_tab_content">Innehåll</string>

@@ -1780,6 +1780,7 @@ private fun CaptionTile(state: EditorState, cap: UiCaption, pps: Float, sidePx: 
     fun select() {
         state.clearSelection()
         state.selectedCaption = cap.id
+        state.captionTrack = cap.track
     }
     Box(
         Modifier.offset { IntOffset((sidePx + s0 * pps).roundToInt(), y.roundToPx()) }

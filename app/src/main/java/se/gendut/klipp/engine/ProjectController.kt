@@ -5048,6 +5048,10 @@ class ProjectController(
     /** The last save of a caption editing session: (session, caption, the undo step it made). */
     private var captionTextStep: Triple<Any, Long, Long>? = null
 
+    override fun afterCaptionEdits(done: () -> Unit) {
+        scope.launch { editLock.withLock { Unit }; done() }
+    }
+
     override fun setCaptionText(id: Long, text: String, session: Any?) {
         scope.launch { editLock.withLock {
             // the same session saving again, and its step still the latest: that step is replaced (undone and made
@@ -5082,9 +5086,23 @@ class ProjectController(
     override fun trimCaption(id: Long, inEdge: Boolean, dt: Float) {
         val f = frames(dt).takeIf { it != 0L } ?: return
         scope.launch { editLock.withLock {
-            engine.tryExec("captions.trim", JSONObject().put("caption", id).put("edge", if (inEdge) "in" else "out").put("deltaFrames", f)).onFailure { onMessage(friendly(it.message)) }
+            val before = captionsShown(id)
+            engine.tryExec("captions.trim", JSONObject().put("caption", id).put("edge", if (inEdge) "in" else "out").put("deltaFrames", f))
+                .onSuccess { carryWords(before, setOf(id)) }
+                .onFailure { onMessage(friendly(it.message)) }
             refresh()
         } }
+    }
+
+    /** The captions [ids] as the snapshot has them, on shown and hidden tracks. */
+    private fun captionsShown(vararg ids: Long): List<CaptionSnap> =
+        snapshot.sequence?.let { q -> (q.captions + q.hiddenCaptions).filter { it.id in ids } }.orEmpty()
+
+    /** An edit made the captions [after] of [before]: the words keep the times they are spoken at. Call before [refresh]. */
+    private suspend fun carryWords(before: List<CaptionSnap>, after: Set<Long>) {
+        if (before.isEmpty() || before.any { wordTimes.starts(it) == null }) return
+        val q = runCatching { engine.snapshot() }.getOrNull()?.sequence ?: return
+        wordTimes = wordTimes.carried(before, (q.captions + q.hiddenCaptions).filter { it.id in after })
     }
 
     override fun addCaption(at: Float, text: String?, track: Long?, seconds: Float?, onAdded: (Long) -> Unit) {
@@ -5092,51 +5110,130 @@ class ProjectController(
             val current = if (snapshot.sequence == null) newProvisionalSequence() else snapshot
             // the given track, else the first visible one (the engine creates one if there is none)
             val track = track?.takeIf { t -> current.sequence?.captionTracks?.any { it.id == t } == true } ?: current.sequence?.captionTracks?.firstOrNull { it.enabled }?.id
-            // in whole frames (see "frames" above): the engine floors seconds, so a playhead at a caption's end (5.2 s as
-            // the Float 5.1999998) went in a frame early, inside that caption – and the engine refused the line
-            val (time, len) = captionAddTiming(at, (seconds ?: se.gendut.klipp.AppPrefs.captionSeconds(context)).toDouble(), current.fps)
-            val p = JSONObject().put("time", time).put("text", text?.takeIf { it.isNotBlank() } ?: Str.t(R.string.projectcontroller_new_caption)).put("durationSeconds", len)
-            track?.let { p.put("track", it) }
-            engine.tryExec("captions.add", p)
+            engine.tryExec("captions.add", captionParams(at, text, track, seconds, current.fps))
                 .onSuccess { r -> refresh(); onAdded(r.optLong("caption")) }
-                .onFailure { onMessage(if (it.message?.contains("covers") == true) Str.t(R.string.projectcontroller_caption_exists) else friendly(it.message)); refresh() }
+                .onFailure { onMessage(captionRefusal(it.message)); refresh() }
         } }
     }
 
+    /** What captions.add takes for a line at [at], see [addCaption]. */
+    private fun captionParams(at: Float, text: String?, track: Long?, seconds: Float?, fps: Double): JSONObject {
+        // in whole frames (see "frames" above): the engine floors seconds, so a playhead at a caption's end (5.2 s as
+        // the Float 5.1999998) went in a frame early, inside that caption – and the engine refused the line
+        val (time, len) = captionAddTiming(at, (seconds ?: se.gendut.klipp.AppPrefs.captionSeconds(context)).toDouble(), fps)
+        val p = JSONObject().put("time", time).put("text", text?.takeIf { it.isNotBlank() } ?: Str.t(R.string.projectcontroller_new_caption)).put("durationSeconds", len)
+        track?.let { p.put("track", it) }
+        return p
+    }
+
+    private fun captionRefusal(m: String?) = if (m?.contains("covers") == true) Str.t(R.string.projectcontroller_caption_exists) else friendly(m)
+
+    override fun saveWrittenCaption(slot: se.gendut.klipp.CaptionSlot, text: String, track: Long?, newTrackName: String, done: (Long?, Long?) -> Unit) {
+        // the project the line was written in (null while another one is being opened: the epoch is already the new
+        // one's, but the timeline shown – and the slot – are still the old one's)
+        val epoch = projectEpoch.takeIf { snapshotOf == currentId }
+        scope.launch {
+            var saved: Pair<Long, Long>? = null
+            try {
+                editLock.toTheEnd {
+                    if (epoch != projectEpoch || !slot.ok || text.isBlank()) { onMessage(Str.t(R.string.capfind_changed)); return@toTheEnd }
+                    saved = writeCaptionLocked(slot, text, track, newTrackName)
+                    refresh()
+                }
+            } finally {
+                done(saved?.first, saved?.second)
+            }
+        }
+    }
+
+    /** [saveWrittenCaption]'s step: the caption and its track, or null – nothing changed, and why is said. The caller holds [editLock]. */
+    private suspend fun writeCaptionLocked(slot: se.gendut.klipp.CaptionSlot, text: String, track: Long?, newTrackName: String): Pair<Long, Long>? {
+        // (the engine's own state, not the one shown: it tells whether the track is still there and what to go back to)
+        val before = try { engine.snapshot() } catch (e: Exception) { onMessage(friendly(e.message)); return null }
+        if (track != null && before.sequence?.captionTracks?.any { it.id == track } != true) { onMessage(Str.t(R.string.capfind_changed)); return null }
+        val format = openFormat
+        return try {
+            group(Str.t(R.string.projectcontroller_new_caption)) {
+                val fps = (if (before.sequence == null) newProvisionalSequence() else before).fps
+                val on = track ?: engine.exec("captions.newTrack", JSONObject().put("name", newTrackName)).getLong("track")
+                engine.exec("captions.add", captionParams(slot.start, text, on, slot.length, fps)).getLong("caption") to on
+            }
+        } catch (e: Exception) {
+            rollBackTo(before.undoIds.lastOrNull())
+            openFormat = format
+            onMessage(captionRefusal(e.message))
+            null
+        }
+    }
+
+    /** The engine for a caption edit of several calls, its undo step named [label] (see [captionStep]). */
+    private fun captionEngine(label: Int) = object : CaptionStepEngine {
+        override suspend fun top(): Result<Long?> = runCatching { engine.snapshot().undoIds.lastOrNull() }
+        override suspend fun begin(): Result<*> = engine.tryExec("klipp.beginGroup", JSONObject())
+        override suspend fun end(): Result<*> = engine.tryExec("klipp.endGroup", JSONObject().put("label", Str.t(label)))
+        // (the engine's answer names the new captions, the right parts – the left one keeps its id)
+        override suspend fun split(id: Long, frame: Long): Result<Long?> =
+            engine.tryExec("captions.split", JSONObject().put("caption", id).put("frame", frame)).map { r -> r.optJSONArray("captions")?.optLong(0) }
+        override suspend fun setText(id: Long, text: String): Result<*> =
+            engine.tryExec("captions.setText", JSONObject().put("caption", id).put("text", text))
+        override suspend fun undo(): Result<*> = engine.tryExec("edit.undo", JSONObject())
+        override suspend fun clearRedo() { engine.tryExec("klipp.clearRedo", JSONObject()) }
+    }
+
     override fun splitCaption(id: Long, at: Float) {
-        scope.launch { editLock.withLock {
-            engine.tryExec("captions.split", JSONObject().put("caption", id).put("frame", Math.round(at * snapshot.fps))).onFailure { onMessage(friendly(it.message)) }
+        scope.launch { editLock.toTheEnd {
+            val before = captionsShown(id)
+            val frame = Math.round(at * snapshot.fps)
+            val whole = before.firstOrNull()
+            // (asked here too: the caption may have gone or changed while this waited for the lock)
+            if (whole == null) { onMessage(Str.t(R.string.capfind_changed)); return@toTheEnd }
+            if (!se.gendut.klipp.captionCanSplit(whole.text)) { onMessage(Str.t(R.string.capgesture_split_word)); return@toTheEnd }
+            // (the engine leaves the whole text in both parts: each gets its own words, in the same undo step)
+            val texts = se.gendut.klipp.captionSplitText(whole.text, whole.start, whole.end, frame / snapshot.fps.coerceAtLeast(1.0), wordTimes.starts(whole))
+            val e = captionEngine(R.string.capgesture_undo_split)
+            captionStep(e) { splitWithTexts(e, id, frame, texts) }
+                .onSuccess { right -> carryWords(before, setOf(id, right)) }
+                .onFailure { onMessage(friendly(it.message)) }
             refresh()
         } }
     }
 
+    override fun captionSplitTexts(c: se.gendut.klipp.UiCaption, at: Float): Pair<String, String> =
+        se.gendut.klipp.captionSplitText(c.text, c.start.toDouble(), c.end.toDouble(), at.toDouble(),
+            captionsShown(c.id).firstOrNull { it.text == c.text }?.let { wordTimes.starts(it) })
+
     override fun mergeCaptions(id: Long, next: Long) {
         scope.launch { editLock.withLock {
+            val before = captionsShown(id, next)
             // (the engine checks that they are neighbors on one track, and changes nothing when they aren't)
             engine.tryExec("captions.merge", JSONObject().put("captions", JSONArray().put(id).put(next)))
+                .onSuccess { if (before.size == 2) carryWords(before, setOf(id)) }
                 .onFailure { onMessage(if (it.message?.contains("next to each other") == true) Str.t(R.string.capfind_changed) else friendly(it.message)) }
             refresh()
         } }
     }
 
-    override fun replaceCaptionTexts(edits: List<se.gendut.klipp.CaptionTextEdit>, done: (Boolean) -> Unit) {
-        scope.launch { editLock.withLock {
+    override fun replaceCaptionTexts(edits: List<se.gendut.klipp.CaptionTextEdit>, done: (Boolean) -> Unit) =
+        editCaptionTexts(edits, R.string.capfind_undo_replace, done)
+
+    // (the word times aren't swapped along: the words aren't spoken where their text now stands. Swapped back, or undone,
+    // each text is where its times were made for, and has them again)
+    override fun swapCaptionTexts(a: se.gendut.klipp.UiCaption, b: se.gendut.klipp.UiCaption, done: (Boolean) -> Unit) =
+        editCaptionTexts(se.gendut.klipp.captionSwapEdits(a, b), R.string.capgesture_undo_swap, done)
+
+    /** Several captions' texts as one undo step named [label], all or nothing (see [replaceCaptionTexts]). */
+    private fun editCaptionTexts(edits: List<se.gendut.klipp.CaptionTextEdit>, label: Int, done: (Boolean) -> Unit) {
+        scope.launch { editLock.toTheEnd {
             var changed = false
             try {
                 // (the texts as the engine has them now, shown and hidden: one saved since the search isn't written over)
                 val now = runCatching { engine.snapshot() }.getOrNull()?.sequence?.let { q -> (q.captions + q.hiddenCaptions).associate { it.id to it.text } }.orEmpty()
                 if (!se.gendut.klipp.CaptionSearch.current(edits, now)) onMessage(Str.t(R.string.capfind_changed))
                 else {
-                    val top = undoTop()
-                    var failed: Throwable? = null
-                    group(Str.t(R.string.capfind_undo_replace)) {
-                        for (e in edits) {
-                            failed = engine.tryExec("captions.setText", JSONObject().put("caption", e.id).put("text", e.after)).exceptionOrNull()
-                            if (failed != null) break
-                        }
-                    }
-                    failed?.let { rollBackTo(top); onMessage(friendly(it.message)) }
-                    changed = failed == null
+                    val e = captionEngine(label)
+                    val r = captionStep(e) { setTexts(e, edits.map { it.id to it.after }) }
+                    r.onFailure { onMessage(friendly(it.message)) }
+                    changed = r.isSuccess
                 }
                 refresh()
             } finally {
@@ -5234,14 +5331,70 @@ class ProjectController(
         } }
     }
 
-    /** Delete caption tracks (empty ones, from the overview) – one undo step. */
-    override fun deleteCaptionTracks(ids: List<Long>) {
+    override fun duplicateCaption(id: Long) {
+        val epoch = projectEpoch.takeIf { snapshotOf == currentId } ?: return
+        val source = captionsShown(id).singleOrNull() ?: return
+        scope.launch { editLock.toTheEnd {
+            val current = state.captions.find { it.id == id }
+            if (epoch != projectEpoch || source != captionsShown(id).singleOrNull() ||
+                snapshot.sequence?.captionTracks?.find { it.id == source.track }?.locked != false ||
+                current == null || !se.gendut.klipp.canDuplicateCaption(state, current)) {
+                onMessage(Str.t(R.string.capfind_changed))
+                return@toTheEnd
+            }
+            val params = captionParams(se.gendut.klipp.captionFree(current.end), source.text, source.track, current.end - current.start, snapshot.fps)
+            engine.tryExec("captions.add", params).onSuccess { result ->
+                if (wordTimes.starts(source) != null) {
+                    val q = runCatching { engine.snapshot() }.getOrNull()?.sequence
+                    val copyId = result.optLong("caption")
+                    q?.let { (it.captions + it.hiddenCaptions).find { c -> c.id == copyId } }
+                        ?.let { wordTimes = wordTimes.duplicated(source, it) }
+                }
+            }.onFailure { onMessage(captionRefusal(it.message)) }
+            refresh()
+        } }
+    }
+
+    override fun deleteCaptionTrack(id: Long, expectedName: String, expectedCount: Int) {
+        val track = captionTracks.find { it.id == id }
+        if (track == null || track.name != expectedName || track.count != expectedCount) {
+            onMessage(Str.t(R.string.capfind_changed))
+            return
+        }
+        removeCaptionTracks(setOf(id), onlyEmpty = false)
+    }
+
+    override fun deleteCaptionTracks(ids: List<Long>) = removeCaptionTracks(ids.toSet(), onlyEmpty = true)
+
+    private fun removeCaptionTracks(ids: Set<Long>, onlyEmpty: Boolean) {
         if (ids.isEmpty()) return
-        scope.launch { editLock.withLock {
+        val epoch = projectEpoch.takeIf { snapshotOf == currentId } ?: return
+        val revision = snapshot.editSerial
+        scope.launch { editLock.toTheEnd {
+            val tracks = captionTracks
+            val targets = snapshot.sequence?.captionTracks.orEmpty().filter { it.id in ids }
+            if (epoch != projectEpoch || revision != snapshot.editSerial || targets.size != ids.size ||
+                (onlyEmpty && targets.any { it.count != 0 })) {
+                onMessage(Str.t(R.string.capfind_changed))
+                return@toTheEnd
+            }
+            if (targets.any { it.locked }) {
+                onMessage(Str.t(R.string.projectcontroller_track_locked))
+                return@toTheEnd
+            }
+            val selected = se.gendut.klipp.captionEditTrack(state, tracks)
+            val top = snapshot.undoIds.lastOrNull()
             group(Str.t(R.string.projectcontroller_undo_delete_caption_tracks)) {
-                for (id in ids) engine.tryExec("captions.deleteTrack", JSONObject().put("track", id)).onFailure { onMessage(friendly(it.message)) }
+                for (id in ids) engine.tryExec("captions.deleteTrack", JSONObject().put("track", id))
+                    .onFailure { onMessage(friendly(it.message)) }
             }
             refresh()
+            val step = snapshot.undoIds.lastOrNull()?.takeIf { it != top } ?: return@toTheEnd
+            if (selected in ids && captionTracks.none { it.id == selected }) {
+                val next = se.gendut.klipp.captionTrackAfterRemoval(tracks.map { it.id }, selected, ids)
+                state.captionTrack = next
+                state.alsoToStep(step, { state.captionTrack = selected }, { state.captionTrack = next })
+            }
         } }
     }
 
@@ -5300,7 +5453,7 @@ class ProjectController(
         }
     }
 
-    /** A caption file is in: the track it became. */
+    /** Captions are in, from a file or an auto captions run: the track they are on. */
     var onCaptionsImported: ((Long) -> Unit)? = null
 
     /** Reads SRT/VTT: copied to the app's cache (the engine reads the file by path). */
@@ -5325,39 +5478,44 @@ class ProjectController(
     } }
 
     /**
-     * Captions from a file the app wrote itself (auto captions). A previous run with the same name
-     * is replaced (its lines removed) instead of remaining as duplicates. One undo step per command.
-     * [replace]: only these tracks (those there when the run was asked for – one that got the name or lines meanwhile stays).
+     * Captions from a file the app wrote itself (auto captions), as one undo step: into the caption track [target], whose
+     * lines they replace (see [CaptionReplace]), or into a new track called [name]. Returns the track they are on; null:
+     * not imported – another project load, an edit since [expectedRevision], or the chosen track is gone, locked or was
+     * written on since the run was asked for. Nothing is changed then, and no other track is used instead.
      * [captionWords]: the words the lines were made of (timeline seconds), for marking the spoken word. They are kept for
      * the new captions only ([CaptionWordTimes]) and never become transcript words.
      */
-    suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null, replace: Map<Long, Map<Long, String>>? = null,
-                                  captionWords: List<SpeechLine> = emptyList(), expectedRevision: Int? = null): Boolean = editLock.withLock {
-        if (expectedRevision != null && expectedRevision != revision) return@withLock false
+    internal suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null, target: CaptionReplace.Target? = null,
+                                           captionWords: List<SpeechLine> = emptyList(), expectedRevision: Int? = null): Long? = editLock.withLock {
+        if (expectedRevision != null && expectedRevision != revision) return@withLock null
         // (made in another project load – auto captions finished after another project was opened: not imported there)
-        if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock false
-        // (which tracks are replaced is told by the snapshot: an old one didn't have a line just written)
+        if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock null
+        // (whether the track may be replaced is told by the snapshot: an old one didn't have a line just written)
         if (snapshotLost) { refresh(); if (snapshotLost) throw java.io.IOException(Str.t(R.string.projectcontroller_generic_failed)) }
+        val write = state.captionWrite
+        if (target != null) {
+            if (!CaptionReplace.ready(snapshot.sequence, target)) return@withLock null
+            val open = state.selectedCaption.takeIf { state.editingCaption }
+            val draft = write.track.takeIf { write.draft != null && (state.editingCaption || write.saving) }
+            if (CaptionReplace.busy(target, open, draft, write.unfinished)) throw CaptionReplace.BeingEdited()
+            write.importing = target.id
+        }
         // (the snapshot read again however it ends: a failed step left it stale)
         try {
-            var made: Long? = null
-            group(Str.t(R.string.projectcontroller_undo_auto_captions)) {
+            val track = group(Str.t(R.string.projectcontroller_undo_auto_captions)) {
                 if (snapshot.sequence == null) newProvisionalSequence()
-                CaptionReplace.run(snapshot.sequence?.captionTracks.orEmpty().filter { CaptionStyle.shownName(it.name) == name && (replace == null || CaptionReplace.unchanged(it.id, snapshot.sequence, replace)) }, f.absolutePath, name) { id, p ->
-                    engine.exec(id, p).also { r -> if (id == "captions.import" && r.has("track")) made = r.optLong("track") }
-                }
+                CaptionReplace.run(target?.id, f.absolutePath, name) { id, p -> engine.exec(id, p) }
             }
             // the word times, by the ids and frame-snapped times the engine gave the captions – in place before the refresh
             // below shows them. (couldn't be read: the captions are in all the same, marked by the transcript)
-            val track = made
-            if (track != null && captionWords.isNotEmpty()) runCatching { engine.snapshot() }
+            if (captionWords.isNotEmpty()) runCatching { engine.snapshot() }
                 .onFailure { se.gendut.klipp.CrashReport.note("captions: could not read word markers after import") }.getOrNull()?.sequence?.let { q ->
-                wordTimes = withContext(Dispatchers.Default) { wordTimes.withTrack(track, q.captions + q.hiddenCaptions, captionWords) }
+                wordTimes = withContext(Dispatchers.Default) { wordTimes.withTrack(track, q.captions + q.hiddenCaptions, captionWords, inPlace = target != null) }
             }
+            track
         } finally {
-            refresh()
+            try { refresh() } finally { write.importing = null }
         }
-        true
     }
 
     // ------------------------------------------------------------------ text-based editing (the engine's transcript.*)

@@ -200,6 +200,9 @@ class CaptionFindMergeTest {
         rule.waitForIdle()
         // (merged before the pause that saves is over)
         rule.onNodeWithTag("captionText").performTextReplacement("Hej Bo")
+        rule.onNodeWithTag("captionDone").performClick()
+        rule.onNodeWithTag("captionWriteMore").performClick()
+        rule.waitForIdle()
         tap("captionMerge")
         rule.mainClock.advanceTimeBy(1500)
         rule.waitForIdle()
@@ -208,6 +211,12 @@ class CaptionFindMergeTest {
         assertEquals("Hej Bo\nKallelse till\nKalle", m.text)
         assertEquals(1f to 4f, m.start to m.end)
         rule.onNodeWithTag("captionText").assertTextEquals("Hej Bo\nKallelse till\nKalle")
+        rule.onNodeWithTag("captionText").performClick()
+        rule.runOnUiThread { be.st.keyboard(true) }
+        rule.onNodeWithTag("captionText").performTextReplacement("Tillfälligt")
+        rule.mainClock.advanceTimeBy(1000)
+        rule.onNodeWithTag("captionCancel").performClick()
+        assertEquals(m.text, be.st.captions.first { it.id == 1L }.text)
     }
 
     @Test fun theLastCaptionHasNoneToMergeWith() {
@@ -215,7 +224,9 @@ class CaptionFindMergeTest {
         be.st.selectedCaption = 3L; be.st.editingCaption = true
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { CaptionInspector(be.st) } } }
         rule.waitForIdle()
+        rule.onNodeWithTag("captionWriteMore").performClick()
+        rule.waitForIdle()
         rule.onNodeWithTag("captionMerge").assertIsNotEnabled()
-        rule.onNodeWithTag("captionMergeInfo").assertTextEquals(Str.t(R.string.capmerge_none))
+        rule.onNodeWithTag("captionMergeInfo", useUnmergedTree = true).assertTextEquals(Str.t(R.string.capmerge_none))
     }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Timeline.kt: the TXT header's double tap (read out by a screen reader) -->
+    <string name="textlane_raise">Gör undertextraden högre</string>
+    <string name="textlane_lower">Gör undertextraden lägre</string>
+</resources>

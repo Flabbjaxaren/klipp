@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- CaptionWriteUi.kt: Skriv, där undertexter skrivs och redigeras -->
+    <string name="caption_write_title">Skriv</string>
+    <string name="caption_write_edit">Redigera undertext</string>
+    <string name="caption_write_new">Ny undertext</string>
+    <string name="caption_write_more">Mer</string>
+    <string name="caption_write_next">Nästa</string>
+    <string name="caption_write_set_start">Sätt start</string>
+    <string name="caption_write_set_end">Sätt slut</string>
+    <string name="caption_write_add_here">Lägg till undertext här</string>
+    <string name="caption_write_gap_hint">Tryck på + för att skriva vid spelhuvudet</string>
+    <string name="caption_write_draft_hint">Ny undertext · %1$s s · Tryck på Klar för att ändra tiderna</string>
+    <string name="caption_write_occupied">Det finns ingen plats vid spelhuvudet. Lägg den nya undertexten:</string>
+    <string name="caption_write_before">Före</string>
+    <string name="caption_write_after">Efter</string>
+    <string name="caption_write_no_room_there">Ingen ledig plats där</string>
+    <string name="caption_write_no_next">Det finns ingen plats för en undertext direkt efter den här.</string>
+    <string name="caption_write_place_taken">Platsen hann bli upptagen. Undertexten flyttades till närmaste lediga plats – kontrollera tiden och spara igen.</string>
+    <string name="caption_write_unsaved_first">Spara eller avbryt den nya undertexten först.</string>
+    <string name="caption_write_unsaved_title">Spara den nya undertexten?</string>
+    <string name="caption_write_unsaved_body">Den finns inte i projektet än.</string>
+    <string name="caption_write_discard">Släng</string>
+    <string name="caption_write_stay">Fortsätt skriva</string>
+    <string name="caption_write_gestures">Svep nedåt för att dela · Dra över grannen för att byta text · Håll in för mer</string>
+    <string name="caption_write_help">Så fungerar gesterna</string>
+    <string name="caption_write_help_body">I tidslinjen här:\n\n• Svep nedåt på en undertext för att dela den.\n• Dra den över grannen för att byta text med den.\n• Dra i en kant för att ändra tiden.\n• Håll den stilla för att öppna menyn: redigera, dela vid spelhuvudet, slå ihop, duplicera eller ta bort.\n• Dra på den tomma ytan under undertexterna för att flytta dig i tiden.</string>
+    <string name="caption_write_add_near">Lägg till undertext före eller efter</string>
+    <string name="caption_write_merge_previous">Slå ihop med föregående</string>
+    <string name="caption_write_merge_previous_none">Det finns ingen undertext före den här på spåret.</string>
+    <string name="caption_write_duplicate">Duplicera</string>
+    <string name="caption_write_duplicate_none">Det finns ingen plats för en kopia direkt efter den här.</string>
+    <string name="caption_write_swap">Byt text med nästa</string>
+    <string name="caption_write_finish">Texten är inte sparad. Tryck på Klar för att försöka igen eller Avbryt för att återställa.</string>
+    <string name="caption_write_short_new">Ny</string>
+    <string name="caption_write_short_edit">Text</string>
+</resources>

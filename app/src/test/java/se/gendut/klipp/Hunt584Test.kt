@@ -149,12 +149,15 @@ class Hunt584Test {
         fun q(vararg c: se.gendut.klipp.engine.CaptionSnap) = se.gendut.klipp.engine.SequenceSnap(1920, 1080, 9.0, emptyList(), emptyList(), captions = c.toList(), captionTracks = listOf(se.gendut.klipp.engine.CaptionTrackSnap(5, "Auto", true, c.size)))
         fun cap(id: Long, text: String, start: Double = 0.0) = se.gendut.klipp.engine.CaptionSnap(id, start, 1.0, text, 5)
         val rep = se.gendut.klipp.engine.CaptionReplace
-        val then = rep.asConfirmed(q(cap(1, "a"), cap(2, "b")), "Auto")
-        assertTrue(rep.unchanged(5, q(cap(1, "a", 3.0)), then))
-        assertFalse("a new line", rep.unchanged(5, q(cap(1, "a"), cap(3, "min")), then))
-        assertFalse("a changed line", rep.unchanged(5, q(cap(1, "ändrad")), then))
-        assertFalse("an empty track filled meanwhile", rep.unchanged(5, q(cap(1, "min")), rep.asConfirmed(q(), "Auto")))
-        assertFalse("another track", rep.unchanged(6, q(), then))
+        val then = rep.asConfirmed(q(cap(1, "a"), cap(2, "b")), 5)!!
+        // An in-place replacement must preserve intervening timing edits and deletions as well as text edits.
+        assertTrue(rep.ready(q(cap(1, "a"), cap(2, "b")), then))
+        assertFalse("moved", rep.ready(q(cap(1, "a", 3.0), cap(2, "b")), then))
+        assertFalse("deleted", rep.ready(q(cap(1, "a")), then))
+        assertFalse("a new line", rep.ready(q(cap(1, "a"), cap(2, "b"), cap(3, "min")), then))
+        assertFalse("a changed line", rep.ready(q(cap(1, "ändrad"), cap(2, "b")), then))
+        assertFalse("an empty track filled meanwhile", rep.ready(q(cap(1, "min")), rep.asConfirmed(q(), 5)!!))
+        assertEquals("another track", null, rep.asConfirmed(q(), 6))
     }
 
     @Test fun flowFilesNoProjectNamesGo() {

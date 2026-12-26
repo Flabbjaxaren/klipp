@@ -50,6 +50,10 @@ class CaptionEditingTest {
         }
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { if (st.editingCaption) CaptionInspector(st) } } }
         rule.waitForIdle()
+        if (rule.onAllNodesWithTag("captionWriteTipDone").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onNodeWithTag("captionWriteTipDone").performClick()
+            rule.waitForIdle()
+        }
         return st
     }
 
@@ -128,14 +132,19 @@ class CaptionEditingTest {
         rule.onNodeWithTag("captionSetEnd").performClick()
         rule.waitForIdle()
         assertEquals(listOf("trimcaption 1 in 0.50", "trimcaption 1 out -1.00"), fake.log.filter { it.startsWith("trimcaption") })
-        // after the next caption's start (2.5): the end would go into it – not offered, and said why
+        // in the next caption (2.5–4.0): the end would go into it – not offered, and nothing is said or offered instead
         rule.runOnUiThread { st.playhead = 3.0f }
         rule.waitForIdle()
         rule.onNodeWithTag("captionSetEnd").performClick()
         rule.onNodeWithTag("captionSetStart").performClick()
         rule.waitForIdle()
         assertEquals(2, fake.log.count { it.startsWith("trimcaption") })
-        assertTrue(rule.onAllNodesWithTag("captionEdgeWhy").fetchSemanticsNodes().size == 2)
+        assertEquals(emptyList<String>(), rule.underWritesKeys())
+        assertEquals("the open caption stays", 1L, st.selectedCaption)
+        // past it: one sentence, the one that says where the playhead must go
+        rule.runOnUiThread { st.playhead = 5.0f }
+        rule.waitForIdle()
+        rule.onNodeWithTag("captionEdgeWhy").assertTextEquals(Str.t(R.string.captionui_edge_after_end))
     }
 
     /** A caption just added holds a placeholder: its editor takes the keyboard with the text selected, so typing replaces it. */
@@ -156,21 +165,18 @@ class CaptionEditingTest {
         assertEquals(null, st2.freshCaption)
     }
 
-    /**
-     * Opening a caption puts the playhead on its start: that is what is said under the buttons – it read "the playhead is
-     * before the caption's start". The same on its end. (The tests run in Swedish.)
-     */
-    @Test fun thePlayheadOnTheCaptionsOwnEdgeIsSaidAsThat() {
+    /** Opening a caption puts the playhead on its start: nothing is wrong there, and nothing is said. The same on its end. */
+    @Test fun thePlayheadOnTheCaptionsOwnEdgeSaysNothing() {
         val fake = FakeProps()
         val st = inspector(fake)
         fun note() = rule.onAllNodesWithTag("captionEdgeWhy").fetchSemanticsNodes().map { n -> n.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") { it.text } }
         // (the playhead is a Float: 0.5 s here, a hair under the start with other values)
         rule.runOnUiThread { st.playhead = 0.5f }
         rule.waitForIdle()
-        assertEquals(listOf(Str.t(R.string.captionui_edge_at_start)), note())
+        assertEquals(emptyList<String>(), note())
         rule.runOnUiThread { st.playhead = 2.0f }
         rule.waitForIdle()
-        assertEquals(listOf(Str.t(R.string.captionui_edge_at_end)), note())
+        assertEquals(emptyList<String>(), note())
         // neither button does anything there
         rule.onNodeWithTag("captionSetStart").performClick()
         rule.onNodeWithTag("captionSetEnd").performClick()
@@ -180,10 +186,14 @@ class CaptionEditingTest {
         rule.runOnUiThread { st.playhead = 1.0f }
         rule.waitForIdle()
         assertEquals(emptyList<String>(), note())
+        // before it: a real reason is still said
+        rule.runOnUiThread { st.playhead = 0.1f }
+        rule.waitForIdle()
+        assertEquals(listOf(Str.t(R.string.captionui_edge_before_start)), note())
     }
 
     /**
-     * The overview follows one track: the first with lines until another is chosen in the picker ("name · lines",
+     * The overview follows one track: the first with lines until another's row is tapped (its name, and its lines or
      * "Empty"); its lines only, its own visibility, an empty track says so. Choosing a track shows or hides nothing.
      */
     @Test fun theOverviewFollowsTheChosenTrack() {
@@ -191,21 +201,19 @@ class CaptionEditingTest {
         val st = EditorState().apply { props = fake; captions = listOf(UiCaption(1, 0.5f, 2f, "Rad", track = 10)) }
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { CaptionsTab(st, fake) {} } } } }
         rule.waitForIdle()
-        rule.onNodeWithText("Intervju.srt · 1 rad").assertExists()
+        rule.onNodeWithTag("capTrack:10").assertTextEquals("Intervju.srt", "1 rad")
         rule.onNodeWithTag("caption:row:1").assertExists()
         rule.onNodeWithTag("capStyle").assertExists()
-        // the other track: chosen in the picker – the list follows it, and it is empty
-        rule.onNodeWithTag("capTrackPicker").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Auto captions · Tomt").assertExists()
-        rule.onNodeWithTag("capTrack:11").performClick()
+        // the other track: its row opens it instead, and it is empty
+        rule.onNodeWithTag("capTrack:11").assertTextEquals("Auto captions", "Tomt")
+        rule.onNodeWithTag("capTrack:11").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(11L, st.captionTrack)
         assertEquals(0, rule.onAllNodesWithTag("caption:row:1").fetchSemanticsNodes().size)
         rule.onNodeWithTag("capTrackEmpty").assertExists()
         assertTrue("choosing shows or hides nothing", fake.log.none { it.startsWith("trackvisible") || it.startsWith("visible") })
         // this track's visibility, by itself
-        rule.onNodeWithTag("capTrackVisible").performClick()
+        rule.onNodeWithTag("capTrackEye:11").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(listOf("trackvisible 11 false"), fake.log.filter { it.startsWith("trackvisible") })
         // empty tracks are removed on request only
@@ -213,6 +221,8 @@ class CaptionEditingTest {
         rule.waitForIdle()
         assertEquals(listOf("deletetracks 11"), fake.log.filter { it.startsWith("deletetracks") })
         // renaming: offered for the track (its dialog has a text field – checked on the phones, see LayoutReachTest)
+        rule.onNodeWithTag("capTrackMore:11").performScrollTo().performClick()
+        rule.waitForIdle()
         rule.onNodeWithTag("capTrackRename").assertExists()
     }
 

@@ -2269,3 +2269,54 @@ fn the_limiter_comes_after_the_makeup() {
     c.process(&mut x, 2, 48_000);
     assert!((peak(&x[4800..]) + 12.0).abs() < 0.05, "{}", peak(&x[4800..]));
 }
+
+#[test]
+fn captions_import_into_selected_track() {
+    fn seq(b: &Bridge) -> Value {
+        serde_json::from_str::<Value>(&b.snapshot()).unwrap()["sequence"].clone()
+    }
+    let mut b = Bridge::new();
+    let path = std::env::temp_dir().join(format!("caption-target-{}.srt", std::process::id()));
+    std::fs::write(&path, "1\n00:00:00,000 --> 00:00:01,000\nHej där\n").unwrap();
+    let rejected = |b: &mut Bridge, id: Value| {
+        let r: Value = serde_json::from_str(&b.execute("captions.import", &json!({"path": path, "target": id}).to_string())).unwrap();
+        assert_eq!(r["ok"], false, "{r}");
+    };
+    rejected(&mut b, json!(1));
+    assert!(seq(&b).is_null());
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let t = ok(&mut b, "captions.newTrack", json!({"name":"Svenska", "language":"sv"}))["track"].clone();
+    ok(&mut b, "captions.setTrack", json!({"track":t, "enabled":false, "syncLock":false}));
+    ok(&mut b, "captions.setStyle", json!({"track":t, "size":41}));
+    ok(&mut b, "captions.import", json!({"path":path, "name":"Svenska"}));
+    let before = seq(&b);
+    let params = json!({"path":path,"target":t,"name":"Auto","language":"en"});
+    let r = ok(&mut b, "captions.import", params.clone());
+    assert_eq!(r["track"], t);
+    assert_eq!(r["language"], "sv");
+    let filled = seq(&b);
+    assert_eq!(filled["captionTracks"].as_array().unwrap().len(), 2);
+    assert_eq!(filled["captionTracks"][0], before["captionTracks"][0]);
+    assert_eq!(filled["captions"], before["captions"]);
+    for key in ["name","id","style","enabled","syncLock"] {
+        assert_eq!(filled["captionTracks"][1][key], before["captionTracks"][1][key]);
+    }
+    assert_eq!(filled["hiddenCaptions"][0]["text"], "Hej där");
+    std::fs::write(&path, "1\n00:00:01,000 --> 00:00:02,000\nNy text\n").unwrap();
+    ok(&mut b, "captions.import", params);
+    assert_eq!(seq(&b)["hiddenCaptions"][0]["text"], "Ny text");
+    ok(&mut b, "edit.undo", json!({}));
+    assert_eq!(seq(&b)["captionTracks"], filled["captionTracks"]);
+    for id in [json!(-1), json!("C1"), json!(1.5), json!(99999)] {
+        rejected(&mut b, id);
+    }
+    ok(&mut b, "captions.setTrack", json!({"track":t, "locked":true}));
+    rejected(&mut b, t.clone());
+    ok(&mut b, "edit.undo", json!({}));
+    std::fs::write(&path, "").unwrap();
+    rejected(&mut b, t);
+    assert_eq!(seq(&b)["hiddenCaptions"], filled["hiddenCaptions"]);
+    ok(&mut b, "edit.undo", json!({}));
+    assert_eq!(seq(&b)["captionTracks"], before["captionTracks"]);
+    std::fs::remove_file(path).unwrap();
+}

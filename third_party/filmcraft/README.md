@@ -94,3 +94,9 @@ Tests: `engine/src/multicam_tests.rs` (`unrelated_sounds_are_neither_moved_nor_t
 
 Moving the bridge to another FilmCraft commit means copying these crates again from that commit and doing the changes
 listed above once more (or dropping a crate from the patch when upstream has the change).
+
+### Import into a selected caption track
+
+- `engine/src/captions.rs` accepts an optional track id in `captions.import` as `target`.
+  Generated captions replace only the cues of this unlocked track in one edit. Ordinary file
+  imports still create a track. The bridge regression test is in `rust/src/tests.rs`.

@@ -7,13 +7,25 @@
         <item quantity="other">%d lines</item>
     </plurals>
     <string name="captiontracks_empty">Empty</string>
+    <string name="captiontracks_hidden">Hidden</string>
     <string name="captiontracks_new">New track</string>
     <string name="captiontracks_new_name">Captions %d</string>
     <string name="captiontracks_rename">Rename</string>
     <string name="captiontracks_rename_title">Name of the caption track</string>
     <string name="captiontracks_save">Save</string>
-    <string name="captiontracks_visible">Show this track in the picture and the export</string>
-    <string name="captiontracks_visible_hint">Choosing which track to edit doesn\'t change this</string>
+    <string name="captiontracks_show">Show %1$s in the picture and the export</string>
+    <string name="captiontracks_hide">Hide %1$s in the picture and the export</string>
+    <string name="captiontracks_more">More for %1$s</string>
+    <string name="captiontracks_expanded">Open</string>
+    <string name="captiontracks_collapsed">Closed</string>
+    <string name="captiontracks_manage">Manage tracks</string>
+    <string name="captiontracks_delete">Delete</string>
+    <string name="captiontracks_delete_title">Delete “%1$s”?</string>
+    <string name="captiontracks_delete_empty_body">The track is empty. Undo brings it back.</string>
+    <plurals name="captiontracks_delete_body">
+        <item quantity="one">%d line is deleted with it. Undo brings everything back.</item>
+        <item quantity="other">%d lines are deleted with it. Undo brings everything back.</item>
+    </plurals>
     <string name="captiontracks_empty_track">This track is empty.</string>
     <plurals name="captiontracks_remove_empty">
         <item quantity="one">Remove %d empty track</item>
@@ -25,6 +37,7 @@
     </plurals>
     <string name="captiontracks_target">New lines go to</string>
     <string name="captiontracks_target_new">A new track is made: %1$s</string>
+    <string name="captiontracks_line_moved">There is no room there on this track. The new line was moved to the nearest free place.</string>
     <string name="captiontracks_style_row">Style: %1$s</string>
     <string name="captiontracks_list">Lines on %1$s</string>
 
@@ -92,4 +105,6 @@
         <item quantity="one">Show %1$d more (%2$d left)</item>
         <item quantity="other">Show %1$d more (%2$d left)</item>
     </plurals>
+    <string name="captiontracks_busy">This track is being edited. Close Write and try again. No captions were replaced.</string>
+    <string name="captiontracks_hidden_hint">This track is hidden in the preview and in exports.</string>
 </resources>

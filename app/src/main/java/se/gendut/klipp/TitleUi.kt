@@ -389,9 +389,9 @@ internal fun firstCaptionsPart(state: EditorState) = if (state.captions.isNotEmp
 internal fun CaptionsPartContent(state: EditorState, backend: PropsBackend, part: CaptionsPart, onPart: (CaptionsPart) -> Unit, onEdit: () -> Unit) {
     when (part) {
         CaptionsPart.SPEECH -> {
-            (backend as? se.gendut.klipp.engine.ProjectController)?.let { AutoCaptionsCard(it) }
+            (backend as? se.gendut.klipp.engine.ProjectController)?.let { AutoCaptionsCard(state, it) }
                 ?: Text(stringResource(R.string.titleui_caps_speech_needs_project), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-            CaptionReviewRow(state, backend, onEdit)
+            CaptionReviewRow(state, backend, CaptionsPart.SPEECH, onEdit)
             // made: the captions are shown (the generation ends with them on the timeline) – also when they replaced as
             // many or fewer, which the report of a new run tells. Compared once the run is over: the captions can be on
             // the timeline a moment before it is
@@ -409,7 +409,7 @@ internal fun CaptionsPartContent(state: EditorState, backend: PropsBackend, part
         }
         CaptionsPart.WRITE -> CaptionsWrite(state, backend)
         CaptionsPart.EXISTING -> {
-            CaptionReviewRow(state, backend, onEdit)
+            CaptionReviewRow(state, backend, CaptionsPart.EXISTING, onEdit)
             CaptionsExisting(state, backend, onPart, onEdit) { onPart(CaptionsPart.STYLE) }
         }
         CaptionsPart.STYLE -> CaptionsStylePart(state, backend, onPart)
@@ -461,7 +461,13 @@ internal fun CaptionWriteButton(state: EditorState, backend: PropsBackend) {
     val tracks = backend.captionTracks
     val target = captionEditTrack(state, tracks)
     // where the line goes: at the playhead, as long as set, shortened to end where the next caption on the track starts
-    val slot = captionWriteSlot(state.captions, target, state.playhead, AppPrefs.captionSeconds(ctx).toFloat(), 0.3f)
+    val places = captionPlaces(state.captions, target, state.playhead, AppPrefs.captionSeconds(ctx))
+    val slot = places.here
+    val save = { at: CaptionSlot ->
+        haptics.confirm()
+        // the next line follows on: the playhead to this one's end, the field empty again
+        saveCaptionLine(state, backend, at, target) { id, _ -> state.captions.firstOrNull { it.id == id }?.let { state.playhead = it.end } }
+    }
     Column(Modifier.fillMaxWidth().background(K.Surface).padding(horizontal = 16.dp, vertical = 6.dp)) {
         Text(
             when (slot.problem) {
@@ -471,21 +477,9 @@ internal fun CaptionWriteButton(state: EditorState, backend: PropsBackend) {
             },
             color = if (slot.ok) K.OnSurfaceVar else K.Error, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp).testTag("captionWriteSlot"),
         )
-        AddAtPlayhead(state, Modifier.fillMaxWidth().testTag("captionWriteAdd"), enabled = state.captionDraft.isNotBlank() && slot.ok) {
-            haptics.confirm()
-            val text = state.captionDraft.trim()
-            val added = { id: Long ->
-                // the next line follows on: the playhead to this one's end, the field empty again
-                state.captions.firstOrNull { it.id == id }?.let { state.playhead = it.end }
-                state.captionDraft = ""
-            }
-            // no track yet: one with a name of its own first (not the engine's "Subtitle")
-            if (target != null) backend.addCaption(slot.start, text, target, slot.length, added)
-            else backend.newCaptionTrack(newCaptionTrackName(tracks) { Str.t(R.string.captiontracks_new_name, it) }) { id ->
-                state.captionTrack = id
-                backend.addCaption(slot.start, text, id, slot.length, added)
-            }
-        }
+        // no room at the playhead: the free places right before and after what is in the way
+        if (!slot.ok && state.captionDraft.isNotBlank()) PlaceChoices(places, save)
+        AddAtPlayhead(state, Modifier.fillMaxWidth().testTag("captionWriteAdd"), enabled = state.captionDraft.isNotBlank() && slot.ok) { save(slot) }
     }
 }
 
@@ -678,10 +672,11 @@ fun ListRow(time: String, text: String, tag: String? = null, onClick: () -> Unit
 
 /**
  * Auto captions: speech recognition on the phone (whisper.cpp, KB-Whisper for Swedish). Pick a language and an
- * audio track; the model is downloaded the first time. The result is a regular caption track that can be corrected.
+ * audio track; the model is downloaded the first time. The result is a regular caption track that can be corrected: the
+ * chosen one is filled (asked first when it has captions), or a new one is made when there is none.
  */
 @Composable
-private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectController) {
+private fun AutoCaptionsCard(state: EditorState, controller: se.gendut.klipp.engine.ProjectController) {
     val haptics = rememberHaptics()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val ac = se.gendut.klipp.engine.AutoCaptions
@@ -705,6 +700,10 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
                 for ((i, t) in tracks.withIndex()) ToggleChip(if (t.clips.isEmpty()) stringResource(R.string.titleui_track_empty, i + 1) else "A${i + 1}", track == i, { track = i }, Modifier.testTag("asr:track$i"))
             }
         }
+        val autoName = stringResource(R.string.transcribe_track_name)
+        val captionTracks = controller.captionTracks
+        val target = autoCaptionTarget(state, captionTracks)
+        CaptionTrackPicker(state, controller, captionTracks, target, stringResource(R.string.captiontracks_target), madeName = autoName)
         AutoCaptionOptions(choice, ready, { choice = it; it.save(ctx) }) { CaptionModelFile(model, ready, partial) { deleted++ } }
         val p = ac.progress
         // the progress and the result are the last things in the sheet, and can lie below its edge (a model's note or a
@@ -724,24 +723,24 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
             PillButton(stringResource(if (partial) R.string.autocaps_model_resume else R.string.titleui_download_model, model.bytes / 1_000_000), { haptics.confirm(); ac.download(ctx, model) },
                 Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:download"), icon = Ic.Download, filled = false)
         } else {
-            // a run replaces the previous automatic captions (their lines, edits included): said before, not after
-            val autoName = stringResource(R.string.transcribe_track_name)
-            val old = controller.captionTracks.filter { it.name == autoName }.sumOf { it.count }
-            var confirm by remember { mutableStateOf(false) }
-            fun start() = ac.start(ctx, controller, model, choice.language, track, choice.profile)
-            PillButton(stringResource(R.string.titleui_generate_captions), { haptics.confirm(); if (old > 0) confirm = true else start() },
-                Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:start"), icon = Ic.Subs, on = true)
-            if (confirm) androidx.compose.material3.AlertDialog(
-                onDismissRequest = { confirm = false },
-                title = { Text(stringResource(R.string.titleui_replace_auto_title)) },
-                text = { androidx.compose.foundation.layout.Column { Text(stringResource(R.string.titleui_replace_auto_body, old, autoName))
-                    // a message (an action refused, an error) shows in the dialog, not behind it
-                    MessageHost(inline = true)
-                } },
-                confirmButton = { FlatTextButton({ confirm = false; start() }, Modifier.testTag("asr:replace")) { Text(stringResource(R.string.titleui_replace)) } },
-                dismissButton = { FlatTextButton({ confirm = false }) { Text(stringResource(R.string.titleui_cancel)) } },
-                containerColor = K.SurfaceHigh,
-            )
+            // a run replaces the lines on the track (edits included): asked before, about the track the run then gets
+            var ask by remember { mutableStateOf<AutoReplace?>(null) }
+            fun start(on: Long?) = ac.start(ctx, controller, model, choice.language, track, choice.profile, target = on)
+            PillButton(stringResource(R.string.titleui_generate_captions), {
+                haptics.confirm()
+                // (as the tracks are at the tap)
+                val on = autoCaptionTarget(state, controller.captionTracks)
+                val replace = AutoReplace.of(state, controller.captionTracks, on)
+                if (replace != null) ask = replace else start(on)
+            }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:start"), icon = Ic.Subs, on = true)
+            ask?.let { asked ->
+                val newName = newCaptionTrackName(captionTracks) { Str.t(R.string.captiontracks_new_name, it) }
+                AutoReplaceDialog(asked, { ask = null },
+                    onNew = if (state.simple) ({ ask = null; makeCaptionTrack(state, controller, newName) { start(it) } }) else null,
+                ) {
+                    if (autoReplaceStands(state, controller.captionTracks, asked) { ask = it }) { ask = null; start(asked.track) }
+                }
+            }
         }
         ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("asr:msg").bringIntoViewRequester(resultShown)) }
     }

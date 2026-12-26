@@ -91,7 +91,7 @@ internal object CaptionLines {
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun CaptionStyleHead(part: CaptionsPart, onPart: (CaptionsPart) -> Unit, onDone: () -> Unit) {
+internal fun CaptionStyleHead(part: CaptionsPart, onPart: (CaptionsPart) -> Unit, onDone: (() -> Unit)?) {
     val haptics = rememberHaptics()
     Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).sideScroll(), horizontalArrangement = Arrangement.spacedBy(1.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -117,6 +117,7 @@ internal fun CaptionStyleHead(part: CaptionsPart, onPart: (CaptionsPart) -> Unit
                 }
             }
         }
+        if (onDone == null) return@Row
         Spacer(Modifier.width(8.dp))
         val src = remember { MutableInteractionSource() }
         Box(
@@ -128,28 +129,33 @@ internal fun CaptionStyleHead(part: CaptionsPart, onPart: (CaptionsPart) -> Unit
 }
 
 /**
- * The track the style applies to, as a chip: its menu has the tracks ("name · lines"), a new track and Rename.
+ * The track being edited, as a chip (the style's, and Write's): its menu has the tracks ("name · lines", and which are
+ * hidden), a new track and Rename. With no track yet it says which one is made.
  * (Simple mode edits the visible track: no chip – see captionEditTrack.)
  */
 @Composable
-internal fun CaptionTrackChip(state: EditorState, backend: PropsBackend, tracks: List<CaptionTrackUi>, current: Long, modifier: Modifier = Modifier) {
+internal fun CaptionTrackChip(state: EditorState, backend: PropsBackend, tracks: List<CaptionTrackUi>, current: Long?, modifier: Modifier = Modifier, label: String = stringResource(R.string.captionstyle_applies_to), tall: Boolean = false, onRename: ((Long) -> Unit)? = null) {
     if (state.simple) return
-    val cur = tracks.firstOrNull { it.id == current } ?: return
+    val cur = tracks.firstOrNull { it.id == current }
     val haptics = rememberHaptics()
     var open by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<CaptionTrackUi?>(null) }
-    val label = stringResource(R.string.captionstyle_applies_to)
     val newName = newCaptionTrackName(tracks) { Str.t(R.string.captiontracks_new_name, it) }
+    val name = cur?.name ?: stringResource(R.string.captiontracks_target_new, newName)
+    val hidden = cur != null && !cur.enabled
+    val says = "$label: $name" + if (hidden) ", " + stringResource(R.string.captiontracks_hidden) else ""
     Box(modifier) {
         val shape = RoundedCornerShape(17.dp)
         Box(
-            Modifier.height(44.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label, role = Role.DropdownList) { haptics.tick(); open = true }
-                .semantics { contentDescription = "$label: ${cur.name}" }.testTag("capTrackPicker"),
+            Modifier.height(if (tall) 48.dp else 44.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label, role = Role.DropdownList) { haptics.tick(); open = true }
+                .semantics { contentDescription = says }.testTag("capTrackPicker"),
             contentAlignment = Alignment.Center,
         ) {
             Row(Modifier.height(34.dp).clip(shape).border(1.dp, if (open) K.Primary else K.Outline, shape).padding(start = 12.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(cur.name, color = K.OnSurface, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (hidden) Icon(Ic.EyeOff, null, tint = K.OnSurfaceVar, modifier = Modifier.size(14.dp))
+                Text(name, color = K.OnSurface, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(Ic.ChevronDown, null, tint = K.OnSurface, modifier = Modifier.size(14.dp))
             }
         }
@@ -158,17 +164,26 @@ internal fun CaptionTrackChip(state: EditorState, backend: PropsBackend, tracks:
             for (t in tracks) {
                 val sel = t.id == current
                 Text(captionTrackLabel(t), color = if (sel) K.PrimarySoft else K.OnSurface, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); state.captionTrack = t.id; open = false }
+                    modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); open = false; selectCaptionTrack(state, t.id) }
                         .padding(horizontal = 16.dp, vertical = 12.dp).testTag("capTrack:${t.id}"))
             }
             Text("+ " + stringResource(R.string.captiontracks_new), color = K.PrimarySoft, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); open = false; backend.newCaptionTrack(newName) { id -> state.captionTrack = id } }
+                modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); open = false; makeCaptionTrack(state, backend, newName) }
                     .padding(horizontal = 16.dp, vertical = 12.dp).testTag("capTrackNew"))
-            Text(stringResource(R.string.captiontracks_rename), color = K.OnSurface, fontSize = 14.sp,
-                modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); open = false; renaming = cur }
+            if (cur != null) Text(stringResource(R.string.captiontracks_rename), color = K.OnSurface, fontSize = 14.sp,
+                modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); open = false
+                    if (onRename != null) onRename(cur.id) else renaming = cur }
                     .padding(horizontal = 16.dp, vertical = 12.dp).testTag("capTrackRename"))
+            if (tracks.isNotEmpty()) CaptionTracksManageItem {
+                open = false
+                if (state.captionWriteShown && state.captionWrite.draft == null) {
+                    if (state.captionWrite.unfinished == null) state.captionWrite.back = CaptionsPart.EXISTING
+                    closeCaptionWrite(state)
+                } else managing = true
+            }
         }
     }
+    if (managing) CaptionTracksDialog(state, backend) { managing = false }
     renaming?.let { t -> RenameTrackDialog(t.name, { renaming = null }) { backend.renameCaptionTrack(t.id, it); renaming = null } }
 }
 

@@ -156,22 +156,77 @@ internal fun CaptionModelFile(model: SpeechModel, ready: Boolean, partial: Boole
 }
 
 /**
+ * The track the automatic captions go to: the one edited ([captionEditTrack]); null = a new one is made. Simple mode has
+ * no track menu: a hidden track (advanced mode's) isn't filled there, the captions wouldn't be seen.
+ */
+internal fun autoCaptionTarget(state: EditorState, tracks: List<CaptionTrackUi>): Long? =
+    captionEditTrack(state, tracks)?.takeIf { id -> !state.simple || tracks.any { it.id == id && it.enabled } }
+
+/** What is asked about before a run takes the place of a track's captions: the track and its lines as they were asked about. */
+internal data class AutoReplace(val project: Any?, val track: Long, val name: String, val count: Int, val lines: List<UiCaption>) {
+    companion object {
+        /** null: nothing on the track (or no track) – nothing to ask. */
+        fun of(state: EditorState, tracks: List<CaptionTrackUi>, track: Long?): AutoReplace? {
+            val t = tracks.firstOrNull { it.id == track } ?: return null
+            if (t.count == 0) return null
+            return AutoReplace(state.captionWrite.project, t.id, t.name, t.count, state.captions.filter { it.track == t.id })
+        }
+    }
+}
+
+/**
+ * Replace was pressed for [asked]: true when the track still has just those lines. Otherwise nothing is replaced and it is
+ * said; [again] gets what to ask about instead (null: the track or its lines are gone, or it is another project's).
+ */
+internal fun autoReplaceStands(state: EditorState, tracks: List<CaptionTrackUi>, asked: AutoReplace, again: (AutoReplace?) -> Unit): Boolean {
+    val now = AutoReplace.of(state, tracks, asked.track)?.takeIf { it.project == asked.project }
+    if (now == asked) return true
+    state.onNotice?.invoke(Str.t(R.string.capfind_changed))
+    again(now)
+    return false
+}
+
+/** Asks before [asked]'s captions are replaced. [onNew]: put them on a new track instead (simple mode, without a track menu). */
+@Composable
+internal fun AutoReplaceDialog(asked: AutoReplace, onDismiss: () -> Unit, onNew: (() -> Unit)?, onReplace: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.titleui_replace_auto_title)) },
+        text = { Column { Text(stringResource(R.string.titleui_replace_auto_body, asked.count, asked.name))
+            // a message (an action refused, an error) shows in the dialog, not behind it
+            MessageHost(inline = true)
+        } },
+        confirmButton = { FlatTextButton(onReplace, Modifier.testTag("asr:replace")) { Text(stringResource(R.string.titleui_replace)) } },
+        dismissButton = {
+            Row {
+                if (onNew != null) FlatTextButton(onNew, Modifier.testTag("asr:newTrack")) { Text(stringResource(R.string.captiontracks_new)) }
+                FlatTextButton(onDismiss) { Text(stringResource(R.string.titleui_cancel)) }
+            }
+        },
+        containerColor = K.SurfaceHigh,
+    )
+}
+
+/**
  * How the last run came out, in one line, and steps through the captions worth a look: the playhead goes to each and
  * it is selected; the pencil opens it. Shown while the captions it is about are in the project.
  */
 @Composable
-internal fun CaptionReviewRow(state: EditorState, backend: PropsBackend, onEdit: () -> Unit) {
+internal fun CaptionReviewRow(state: EditorState, backend: PropsBackend, from: CaptionsPart, onEdit: () -> Unit) {
     if (AutoCaptions.running) return
     val report = AutoCaptions.report ?: return
     val autoName = stringResource(R.string.transcribe_track_name)
-    val tracks = backend.captionTracks.filter { it.name == autoName }.map { it.id }
+    // (the track the run filled, whatever it is called)
+    val reported = AutoCaptions.reportTrack
+    if (reported != null && reported != captionEditTrack(state, backend.captionTracks)) return
+    val tracks = reported?.let { listOf(it) } ?: backend.captionTracks.filter { it.name == autoName }.map { it.id }
     val review = remember(report, state.captions, tracks) { captionReview(report, state.captions.filter { it.track in tracks }) } ?: return
-    CaptionReviewLine(state, review, onEdit)
+    CaptionReviewLine(state, review, from, onEdit)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun CaptionReviewLine(state: EditorState, review: CaptionReview, onEdit: () -> Unit) {
+internal fun CaptionReviewLine(state: EditorState, review: CaptionReview, from: CaptionsPart = CaptionsPart.SPEECH, onEdit: () -> Unit) {
     val haptics = rememberHaptics()
     fun show(c: UiCaption) {
         state.playing = false; state.playhead = c.start
@@ -201,7 +256,8 @@ internal fun CaptionReviewLine(state: EditorState, review: CaptionReview, onEdit
             if (i >= 0) RoundIcon(Ic.Pencil, stringResource(R.string.autocaps_review_edit), modifier = Modifier.testTag("asr:reviewEdit")) {
                 haptics.tick()
                 show(review.toReview[i])
-                state.editingCaption = true
+                // (Done in Write comes back here, to the next one to check)
+                openCaptionWrite(state, review.toReview[i].id, keyboard = false, from = from)
                 onEdit()
             }
         }

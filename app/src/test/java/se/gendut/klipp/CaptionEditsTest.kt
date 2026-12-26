@@ -5,6 +5,8 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** Setting a caption's edge at the playhead (the drag's limits) and which track a caption style applies to. */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [35])
 class CaptionEditsTest {
     private val f = 1f / 25
     private val a = UiCaption(1, 1f, 2f, "a", track = 7)

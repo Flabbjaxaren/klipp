@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Placement.kt: the held caption's menu in Write, as a screen reader's action -->
+    <string name="write13_gest_caption_actions">More actions for the caption</string>
+</resources>

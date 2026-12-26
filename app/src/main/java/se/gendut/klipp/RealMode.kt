@@ -100,6 +100,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -207,23 +208,30 @@ object AppLife {
  */
 @Composable
 fun Modifier.redrawOnResize(playback: ProgramPlayback, state: EditorState): Modifier {
-    var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    LaunchedEffect(size) {
-        if (size == androidx.compose.ui.unit.IntSize.Zero) return@LaunchedEffect
-        // the surface's new size reaches the player's video pipeline a moment later (its own thread): once soon, and
-        // again when it has surely arrived
-        kotlinx.coroutines.delay(150)
-        if (!state.playing) playback.redraw()
-        kotlinx.coroutines.delay(350)
-        if (!state.playing) playback.redraw()
-        // a paused pick under way (a project just opened, its frame being chosen): the frame it ends with can still be
-        // drawn for the old size – once it is done, a frame is drawn again (on the vivo the picture stayed a narrow strip
-        // of the old monitor's shape after a portrait project, until the playhead moved)
-        kotlinx.coroutines.withTimeoutOrNull(4000) { snapshotFlow { playback.picking }.first { !it } }
-        kotlinx.coroutines.delay(250)
-        if (!state.playing) playback.redraw()
+    // (read in the effect only: the picture isn't composed again for each size on the way)
+    val size = remember { mutableStateOf(IntSize.Zero) }
+    val player by androidx.compose.runtime.rememberUpdatedState(playback)
+    val editor by androidx.compose.runtime.rememberUpdatedState(state)
+    LaunchedEffect(Unit) {
+        snapshotFlow { size.value }.collectLatest {
+            if (it == IntSize.Zero) return@collectLatest
+            // (Write's keyboard moves the picture: drawn anew when it has arrived, see WriteMotion)
+            editor.writeMotion.arrived()
+            // the surface's new size reaches the player's video pipeline a moment later (its own thread): once soon, and
+            // again when it has surely arrived
+            kotlinx.coroutines.delay(150)
+            if (!editor.playing) player.redraw()
+            kotlinx.coroutines.delay(350)
+            if (!editor.playing) player.redraw()
+            // a paused pick under way (a project just opened, its frame being chosen): the frame it ends with can still be
+            // drawn for the old size – once it is done, a frame is drawn again (on the vivo the picture stayed a narrow strip
+            // of the old monitor's shape after a portrait project, until the playhead moved)
+            kotlinx.coroutines.withTimeoutOrNull(4000) { snapshotFlow { player.picking }.first { !it } }
+            kotlinx.coroutines.delay(250)
+            if (!editor.playing) player.redraw()
+        }
     }
-    return this.then(Modifier.onSizeChanged { size = it })
+    return this.then(Modifier.onSizeChanged { size.value = it })
 }
 
 @OptIn(UnstableApi::class)
@@ -1577,20 +1585,17 @@ fun ProgramStack(
         val maximum = rememberProgramBuffer(controller)
         // Keep the existing surface and its last frame while dragging. Commit one
         // new size after the gesture, before redrawOnResize repaints a paused frame.
-        var measured by remember { mutableStateOf(IntSize.Zero) }
+        // ([measured] is never read in composition: it changes with every frame while Write's keyboard moves)
+        val measured = remember { mutableStateOf(IntSize.Zero) }
         var settled by remember { mutableStateOf(IntSize.Zero) }
-        LaunchedEffect(measured) {
-            if (measured == IntSize.Zero) return@LaunchedEffect
-            if (settled != IntSize.Zero) kotlinx.coroutines.delay(100)
-            settled = measured
-        }
+        LaunchedEffect(state) { settledSizes({ measured.value }, state.writeMotion) { settled = it } }
         val sizes = remember { MonitorSizes() }
         val want = sizes.pick(maximum, settled, texture, fullscreen, state.playing)
         // a new surface or format starts with its own size; another size for the surface that stands is a change to hide
         var buffer by remember(texture, fullscreen, maximum) { mutableStateOf(want) }
         var sized by remember { mutableStateOf(false) }
         ProgramSurface(playback.player, texture,
-            Modifier.fillMaxSize().onSizeChanged { measured = it }.redrawOnResize(playback, state),
+            Modifier.fillMaxSize().onSizeChanged { measured.value = it }.redrawOnResize(playback, state),
             buffer, standIn, playback)
         // The surface gets its new size behind its own picture: the frame drawn for the old size stood small in a corner,
         // or cropped, until the player had drawn again (a third of a second on the vivo). The same picture stands in

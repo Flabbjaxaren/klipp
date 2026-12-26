@@ -722,6 +722,9 @@ object AutoCaptions {
     /** What the last captions run made, with the places worth a look; null: none made for the open project since it was opened. */
     var report by mutableStateOf<CaptionReport?>(null)
         private set
+    /** The caption track (id) [report]'s captions are on; null without a report, or when the project didn't say. */
+    var reportTrack by mutableStateOf<Long?>(null)
+        private set
 
     /** A sound's content and how it is listened to, as looked up before a captions run: what its words are kept under. */
     private class CaptionSlot(val file: Uri, val gen: Int, val key: CaptionKey)
@@ -789,9 +792,12 @@ object AutoCaptions {
      * Captions for the clips on audio track [track] (index into the sequence's audio tracks), divided and timed by
      * [profile]. The words are the run's own: never read from the project's transcripts (text-based editing) nor stored
      * there. What was heard is kept on the phone ([CaptionCache]): the same content and settings are not listened to
-     * again (then it needs no model).
+     * again (then it needs no model). [target]: the caption track (id) whose lines they replace, held from here on
+     * whatever is chosen meanwhile – one deleted, locked or written on before the captions are done is left as it is, and
+     * the run says it wasn't used. null: a new caption track.
      */
-    fun start(context: Context, controller: ProjectController, model: SpeechModel, language: String, track: Int, profile: CaptionProfile = CaptionProfile.TV) {
+    fun start(context: Context, controller: ProjectController, model: SpeechModel, language: String, track: Int, profile: CaptionProfile = CaptionProfile.TV,
+              target: Long? = null) {
         if (running) return
         val q = controller.snapshot.sequence ?: run { message = Str.t(R.string.transcribe_no_sequence); return }
         val trackId = q.audio.getOrNull(track)?.id
@@ -799,9 +805,9 @@ object AutoCaptions {
         if (clips.isEmpty()) { message = Str.t(R.string.transcribe_no_audio, track + 1); return }
         // (the project load the clips are of: the captions and transcripts are stored only in it)
         val epoch = controller.projectEpoch
-        // (the last run's captions as they were confirmed to be replaced; a track given that name meanwhile isn't one of them)
-        val auto = Str.t(R.string.transcribe_track_name)
-        val replace = CaptionReplace.asConfirmed(q, auto)
+        // (the chosen track's lines as they were confirmed to be replaced; nothing is listened to for one that can't be)
+        val into = target?.let { CaptionReplace.asConfirmed(q, it) ?: run { message = Str.t(R.string.analysis_not_kept); return } }
+        if (into != null && !CaptionReplace.ready(q, into)) { message = Str.t(R.string.projectcontroller_track_locked); return }
         val settings = CaptionSettings(context, model, language)
         val lang = settings.lang
         val align = settings.align
@@ -810,13 +816,14 @@ object AutoCaptions {
             /** Each sound looked for (null: its words can't be kept), and the words found or heard. */
             private val slots = HashMap<SpeechSource, CaptionSlot?>()
             private val found = HashMap<SpeechSource, HeardWords>()
+            private var imported: Long? = null
 
             override fun sameLoad() = controller.projectEpoch == epoch
             override fun clips() = controller.snapshot.sequence?.audio?.firstOrNull { it.id == trackId }?.clips.orEmpty()
             override fun sequence() = controller.snapshot.sequence
             override fun fps() = controller.snapshot.fps
-            // (the new captions take the look of the track they replace, see CaptionReplace)
-            override fun style() = controller.snapshot.sequence?.let { now -> now.captionTracks.firstOrNull { CaptionStyle.shownName(it.name) == auto && CaptionReplace.unchanged(it.id, now, replace) } }?.style ?: CaptionStyle()
+            // (the chosen track keeps its look, as it is now: the lines are divided to fit it)
+            override fun style() = into?.let { t -> controller.snapshot.sequence?.captionTracks?.firstOrNull { it.id == t.id } }?.style ?: CaptionStyle()
             override suspend fun heard(sound: SpeechSource): HeardWords? {
                 found[sound]?.let { return it }
                 if (sound in slots) return null
@@ -829,8 +836,11 @@ object AutoCaptions {
             override suspend fun importWords(srt: File, lines: List<SpeechLine>, revision: Int?): Boolean {
                 // (a file replaced or relinked since its words were looked up: they are the old file's)
                 if (slots.any { (sound, slot) -> slot != null && (controller.originalUriOf(sound.item) != slot.file || controller.sourceGenOf(sound.item) != slot.gen) }) return false
-                return controller.importCaptionFile(srt, auto, epoch, replace, lines, revision)
+                imported = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch, into, lines, revision)
+                return imported != null
             }
+            override fun importedTrack() = imported
+            override fun onImported(track: Long) { controller.onCaptionsImported?.invoke(track) }
             override suspend fun transcribe(run: Run, sounds: List<SpeechSource>, then: suspend () -> String): String {
                 if (!Whisper.available) return Str.t(R.string.transcribe_unavailable)
                 val sources = sourcesFor(controller, sounds, trackId)
@@ -866,9 +876,13 @@ object AutoCaptions {
         suspend fun heard(sound: SpeechSource): HeardWords?
         fun revision(): Int? = null
         fun alignmentUnavailable() = edgeFallback
-        /** The captions file imported as the auto captions track; false = not kept (another project load). */
+        /** The captions file imported into the chosen caption track, or a new one; false = not kept (another project load, the track changed). */
         suspend fun importWords(srt: File, lines: List<SpeechLine>, revision: Int?) = import(srt)
         suspend fun import(srt: File): Boolean
+        /** The caption track the import went into (null: not known). */
+        fun importedTrack(): Long? = null
+        /** The captions are on [track], in the project still open, and the report is there. */
+        fun onImported(track: Long) {}
         /** Listens to [sounds] ([heard] has their words then), then [then] (the captions) – inside the caller's job; its message. */
         suspend fun transcribe(run: Run, sounds: List<SpeechSource>, then: suspend () -> String): String
     }
@@ -888,6 +902,7 @@ object AutoCaptions {
         progress = 0f
         phase = Str.t(R.string.transcribe_starting)
         report = null
+        reportTrack = null
         edgeFallback = false
         val asked = captionable(clips)
         launchRun {
@@ -987,7 +1002,7 @@ object AutoCaptions {
     /** A result could not be stored: the project or the item changed while the job ran (see [se.gendut.klipp.AnalysisGuard]). */
     private class NotKept : Exception()
 
-    /** The clips' words on the timeline, divided into captions, imported as the auto captions track (replacing the last one). */
+    /** The clips' words on the timeline, divided into captions and imported ([CaptionProject.importWords]). */
     private suspend fun captionsFrom(context: Context, clips: List<ClipSnap>, words: Map<SpeechSource, HeardWords>, run: Run, project: CaptionProject,
                                      profile: CaptionProfile, condensed: Boolean, language: String): String {
         val revision = project.revision()
@@ -1022,9 +1037,9 @@ object AutoCaptions {
         withContext(Dispatchers.IO) { f.writeText(SpeechText.srt(lines)) }
         // (called off meanwhile: no captions track)
         currentCoroutineContext().ensureActive()
-        // Once begun, the import runs whole: it is several engine steps (the last run's captions deleted, the new ones
-        // imported, the snapshot read again), and a Cancel between them left the old captions deleted, no new track and
-        // a stale snapshot. A project switch is still turned away by the import's own epoch check.
+        // Once begun, the import runs whole: it is several steps (the captions imported, their word times kept, the
+        // snapshot read again), and a Cancel between them left a stale snapshot. A project switch is still turned away by
+        // the import's own epoch check.
         val done = Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds()) +
             if (fallback) " " + Str.t(R.string.autocaps_alignment_fallback) else ""
         withContext(NonCancellable) {
@@ -1032,7 +1047,11 @@ object AutoCaptions {
             // (made: a Cancel that came during the import doesn't say "Canceled")
             run.kept = done
             // (not of a project that was left meanwhile)
-            if (project.sameLoad() && left !== job) report = made
+            if (project.sameLoad() && left !== job) {
+                reportTrack = project.importedTrack()
+                report = made
+                reportTrack?.let { project.onImported(it) }
+            }
         }
         return done
     }
@@ -1208,6 +1227,8 @@ object AutoCaptions {
             } catch (e: CancellationException) {
                 message = run.kept ?: Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.transcribe_canceled)
                 throw e
+            } catch (e: CaptionReplace.BeingEdited) {
+                message = Str.t(R.string.captiontracks_busy)
             } catch (e: NotKept) {
                 message = Str.t(R.string.analysis_not_kept)
             } catch (e: Throwable) {
@@ -1284,6 +1305,7 @@ object AutoCaptions {
      */
     fun leave() {
         report = null
+        reportTrack = null
         if (downloading) return
         message = null
         if (running) { left = job; cancel() }

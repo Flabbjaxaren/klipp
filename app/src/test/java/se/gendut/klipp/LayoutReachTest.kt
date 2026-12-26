@@ -96,12 +96,13 @@ class LayoutReachTest {
         rule.waitForIdle()
         reach(msg("Det finns redan en undertext vid spelhuvudet"), "$name: a message in the captions sheet", tap = false)
         rule.onNode(isRoot().and(androidx.compose.ui.test.hasAnyDescendant(hasTestTag("captionsSheet")))).captureRoboImage("build/shots/97_${name}_undertexter.png")
-        // the captions in the project: the track picker, the visibility, the style – and in the style view every tab's controls
+        // the captions in the project: the track's row, its eye and menu, the style – and in the style view every tab's controls
         st.captions = listOf(UiCaption(1, 0.5f, 2f, "Rad", track = 0))
         rule.onNodeWithTag("capsPart:existing").let { n -> runCatching { n.performScrollTo() }; n.performClick() }
         rule.waitForIdle()
-        reach(rule.onNodeWithTag("capTrackPicker"), "$name: the caption track picker")
-        reach(rule.onNodeWithTag("capTrackVisible"), "$name: show this track")
+        reach(rule.onNodeWithTag("capTrack:0"), "$name: the caption track")
+        reach(rule.onNodeWithTag("capTrackEye:0"), "$name: show this track")
+        reach(rule.onNodeWithTag("capTrackMore:0"), "$name: rename or delete this track")
         reach(rule.onNodeWithTag("capStyle"), "$name: the style")
         rule.onNodeWithTag("capStyle").let { n -> runCatching { n.performScrollTo() }; n.performClick() }
         rule.waitForIdle()

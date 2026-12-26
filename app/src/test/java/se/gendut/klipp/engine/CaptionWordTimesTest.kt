@@ -21,6 +21,14 @@ class CaptionWordTimesTest {
     private val cap = CaptionSnap(7, 1.0, 2.5, "Hej på dig.", track = 3)
     private val times = CaptionWordTimes.EMPTY.withTrack(3, listOf(cap), words)
 
+    @Test fun duplicateShiftsOffsetsAndLeavesTheOriginalAvailableForUndo() {
+        val copy = cap.copy(id = 12L, start = cap.end)
+        val both = times.duplicated(cap, copy)
+        near(listOf(3.7, 4.1, 5.0), starts(both, copy))
+        near(listOf(1.2, 1.6, 2.5), starts(both, cap))
+        assertSame(times, times.duplicated(cap, copy.copy(text = "Ändrad")))
+    }
+
     @Test fun smallTimestampReversalsKeepTheWrittenOrder() {
         val placed = CaptionWordTimes.EMPTY.withTrack(3, listOf(cap), words.take(2) + words.last().copy(start = 1.4))
         near(listOf(1.2, 1.6, 1.6), starts(placed, cap))
@@ -103,6 +111,15 @@ class CaptionWordTimesTest {
         assertNotNull(times.withTrack(5, listOf(cap.copy(id = 9, track = 5)), words).at(cap))
     }
 
+    @Test fun captionsReplacedInPlaceKeepTheirTimesForUndo() {
+        val new = cap.copy(id = 9)
+        val t = times.withTrack(3, listOf(new), words, inPlace = true)
+        assertNotNull(t.at(new))
+        assertNotNull("the replaced caption, back after Undo", t.at(cap))
+        // (the id used again after the Undo, for words that aren't these: nothing of the undone run is left under it)
+        assertNull(t.withTrack(3, listOf(new), listOf(SpeechLine(1.0, 1.2, "annat")), inPlace = true).at(new))
+    }
+
     @Test fun theSideFileKeepsWhatStillFits() {
         val edited = cap.copy(id = 9, text = "dig.", start = 2.5, duration = 1.0)
         val both = CaptionWordTimes.EMPTY.withTrack(3, listOf(cap), words).withTrack(4, listOf(edited.copy(track = 4)), words)
@@ -111,6 +128,66 @@ class CaptionWordTimesTest {
         val read = CaptionWordTimes.fromJson(JSONArray(saved.toString()))
         near(listOf(5.2, 5.6, 6.5), starts(read, cap.copy(start = 5.0)))
         assertNull(CaptionWordTimes.EMPTY.toJson(listOf(cap)))
+    }
+
+    private val left = cap.copy(duration = 1.3, text = "Hej på")
+    private val right = cap.copy(id = 8, start = 2.3, duration = 1.2, text = "dig.")
+
+    @Test fun aSplitLeavesEachPartItsWordsAndAnUndoAllOfThem() {
+        val t = times.carried(listOf(cap), listOf(left, right))
+        near(listOf(1.2, 1.6), starts(t, left))
+        near(listOf(2.5), starts(t, right))
+        near(listOf(1.2, 1.6, 2.5), starts(t, cap))
+        // joined again
+        val joined = cap.copy(text = "Hej på\ndig.")
+        near(listOf(1.2, 1.6, 2.5), starts(t.carried(listOf(left, right), listOf(joined)), joined))
+    }
+
+    @Test fun aSingleWordInBothPartsIsMarkedInBoth() {
+        val one = CaptionSnap(7, 1.0, 2.0, "Hallå!", track = 3)
+        val parts = listOf(one.copy(duration = 1.0), one.copy(id = 8, start = 2.0, duration = 1.0))
+        val t = CaptionWordTimes.EMPTY.withTrack(3, listOf(one), listOf(SpeechLine(1.3, 1.8, "Hallå!"))).carried(listOf(one), parts)
+        near(listOf(1.3), starts(t, parts[0]))
+        near(listOf(2.0), starts(t, parts[1]))
+    }
+
+    @Test fun aTrimmedCaptionsWordsStayWhereTheyAreSpoken() {
+        val short = cap.copy(start = 1.5, duration = 2.0)
+        val t = times.carried(listOf(cap), listOf(short))
+        // (the first word began before the caption does now)
+        near(listOf(1.5, 1.6, 2.5), starts(t, short))
+        near(listOf(1.2, 1.6, 2.5), starts(t, cap))
+        // pulled out again, a little: the word is where it is spoken, not where the edge was
+        val wider = cap.copy(start = 1.1, duration = 2.4)
+        near(listOf(1.2, 1.6, 2.5), starts(t.carried(listOf(short), listOf(wider)), wider))
+    }
+
+    /** Both edges trimmed as much: as long as it was, but later – the words don't come along. */
+    @Test fun aCaptionOfTheSameLengthElsewhereKeepsItsOwnTimes() {
+        val short = cap.copy(start = 2.0, duration = 1.5)
+        val later = cap.copy(start = 2.0)
+        val t = times.carried(listOf(cap), listOf(short)).carried(listOf(short), listOf(later))
+        near(listOf(2.0, 2.0, 2.5), starts(t, later))
+        near(listOf(1.2, 1.6, 2.5), starts(t, cap))
+    }
+
+    @Test fun swappedTextsHaveNoWordTimesUntilTheyAreBack() {
+        val other = CaptionSnap(8, 4.0, 1.0, "Vi ses.", track = 3)
+        val t = CaptionWordTimes.EMPTY.withTrack(3, listOf(cap, other), words + SpeechLine(4.1, 4.3, "Vi") + SpeechLine(4.4, 4.8, "ses."))
+        assertNull(t.at(cap.copy(text = other.text)))
+        assertNull(t.at(other.copy(text = cap.text)))
+        assertNotNull(t.at(cap)); assertNotNull(t.at(other))
+    }
+
+    @Test fun nothingIsCarriedToOtherWords() {
+        assertSame(times, times.carried(listOf(cap), listOf(left.copy(text = "Hej du"), right)))
+        assertSame(times, times.carried(listOf(cap.copy(text = "Annat")), listOf(left)))
+    }
+
+    @Test fun aTrimmedCaptionsTimesAreSavedInsideIt() {
+        val short = cap.copy(start = 1.5, duration = 2.0)
+        val saved = times.carried(listOf(cap), listOf(short)).toJson(listOf(short))
+        near(listOf(1.5, 1.6, 2.5), starts(CaptionWordTimes.fromJson(JSONArray(saved.toString())), short))
     }
 
     @Test fun oldAndDamagedSideFilesFallBack() {

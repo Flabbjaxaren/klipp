@@ -72,6 +72,11 @@ fun captionAfter(c: UiCaption, all: List<UiCaption>): UiCaption? =
     all.filter { it.track == c.track && it.id != c.id && (it.start > c.start || it.start == c.start && it.id > c.id) }
         .minWithOrNull(compareBy({ it.start }, { it.id }))
 
+/** The caption before [c] on its own track (hidden ones too), null for the first. */
+fun captionBefore(c: UiCaption, all: List<UiCaption>): UiCaption? =
+    all.filter { it.track == c.track && it.id != c.id && (it.start < c.start || it.start == c.start && it.id < c.id) }
+        .maxWithOrNull(compareBy({ it.start }, { it.id }))
+
 /** [a] joined with the caption after it, [b], as the engine joins them (captions.merge): a line break between the texts. */
 fun captionMerged(a: UiCaption, b: UiCaption): UiCaption =
     a.copy(end = maxOf(a.end, b.end), text = listOf(a.text.trim(), b.text.trim()).filter { it.isNotEmpty() }.joinToString("\n"))
@@ -171,19 +176,56 @@ enum class CaptionSlotProblem {
 }
 
 /**
+ * How far (frames) [t] can be from the time it stands for: a Float rounds by half its last digit, 0.007 frames an hour
+ * in at 60 fps. More than that past a frame is a time between two frames, not a rounding.
+ */
+private fun frameSlack(t: Float): Double = Math.ulp(t) * 0.51 * projectFps + 1e-6
+
+/** The first project frame that is free after something ending at [end]: the one it ends on, or – between two – the later. */
+private fun freeFrame(end: Float): Long = kotlin.math.ceil(end * projectFps - frameSlack(end)).toLong().coerceAtLeast(0)
+
+/** [freeFrame] as a time: where the playhead snaps and a new line starts after a caption ending at [end]. */
+internal fun captionFree(end: Float): Float = (freeFrame(end) / projectFps).toFloat()
+
+/** The first frame that is free after the captions that have ended at [at]; 0 when none has. */
+private fun freeFrameAt(lines: List<UiCaption>, at: Float): Long {
+    var end = 0f
+    for (c in lines) if (c.end <= at && c.end > end) end = c.end
+    return freeFrame(end)
+}
+
+/**
+ * The frame a new line at [at] is saved on: the nearest – but from a caption's own end on, never back into that caption
+ * (an end between two frames was rounded down, and the engine refused the line).
+ */
+internal fun captionNewFrame(lines: List<UiCaption>, at: Float): Long =
+    maxOf(Math.round(at * projectFps), freeFrameAt(lines, at))
+
+/** The caption begins after frame [f]. */
+internal fun UiCaption.startsAfter(f: Long): Boolean = start * projectFps > f + frameSlack(start)
+
+/** Frame [f] begins in the caption: no new line can start there. */
+internal fun UiCaption.takes(f: Long): Boolean = !startsAfter(f) && f < freeFrame(end)
+
+/**
  * A new line at [at] on [track]: [length] long, shortened so it ends where the next caption on the track starts (the
  * engine won't let captions on a track overlap); at least [minLen] of room, else not – and why. [track] null = the
- * track the engine picks (the first visible).
+ * track the engine picks (the first visible). At the end of a caption it starts on the first free frame.
  */
 fun captionWriteSlot(captions: List<UiCaption>, track: Long?, at: Float, length: Float, minLen: Float): CaptionSlot {
     // every line of the chosen track counts, hidden or not: a hidden track still has its lines, and the engine refused (or
     // shortened) a line the slot had called free; with no track chosen, the engine's pick – the visible lines
     val same = captions.filter { if (track != null) it.track == track else !it.hidden }
-    if (same.any { at >= it.start - 1e-4f && at < it.end - 1e-4f }) return CaptionSlot(at, 0f, CaptionSlotProblem.INSIDE_CAPTION)
-    val next = same.filter { it.start >= at - 1e-4f }.minOfOrNull { it.start } ?: Float.MAX_VALUE
-    val room = next - at
-    if (room < minLen - 1e-4f) return CaptionSlot(at, 0f, CaptionSlotProblem.NO_ROOM)
-    return CaptionSlot(at, minOf(length, room), null)
+    val free = freeFrameAt(same, at)
+    val f = maxOf(Math.round(at * projectFps), free)
+    if (same.any { it.takes(f) }) return CaptionSlot(at, 0f, CaptionSlotProblem.INSIDE_CAPTION)
+    // (as asked – but between a caption's end and the first free frame the room is counted from that frame, also when the
+    // time asked for is rounded up to it: the gap was called long enough, and the line saved in it was shorter)
+    val start = if (f == free) maxOf(at, (f / projectFps).toFloat()) else at
+    val next = same.filter { it.startsAfter(f) }.minOfOrNull { it.start } ?: Float.MAX_VALUE
+    val room = next - start
+    if (room < minLen - 1e-4f) return CaptionSlot(start, 0f, CaptionSlotProblem.NO_ROOM)
+    return CaptionSlot(start, minOf(length, room), null)
 }
 
 /**

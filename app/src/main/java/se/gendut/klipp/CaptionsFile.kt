@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -34,7 +32,6 @@ import androidx.compose.ui.unit.sp
  * The captions sheet's File tab: a caption file in (it becomes a track of its own, and the captions are shown once they
  * are there) and a caption track out, as an .srt file saved where the user picks.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CaptionsFile(state: EditorState, backend: PropsBackend, onPart: (CaptionsPart) -> Unit) {
     val haptics = rememberHaptics()
@@ -53,11 +50,10 @@ internal fun CaptionsFile(state: EditorState, backend: PropsBackend, onPart: (Ca
             if (chosen != null && count > 0) pluralStringResource(R.plurals.titleui_caps_file_lines, count, count, chosen.name) else stringResource(R.string.titleui_caps_file_save_none),
             false, count > 0, "capsExportSrt") { haptics.press(); track?.let { backend.exportCaptionsSrt(it) } }
         // (several tracks: which one is saved. Simple mode has the visible one – see captionEditTrack)
-        if (tracks.size > 1 && !state.simple) {
-            Text(stringResource(R.string.titleui_caps_file_track), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (t in tracks) SpringChip(t.name, t.id == track, { state.captionTrack = t.id }, Modifier.testTag("capsFileTrack:${t.id}"))
-            }
+        if (tracks.size > 1 && !state.simple) Column {
+            val label = stringResource(R.string.titleui_caps_file_track)
+            Text(label, color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            CaptionTrackChip(state, backend, tracks, track, label = label)
         }
         if (count > 0) Text(stringResource(R.string.titleui_caps_file_note), color = K.OnSurfaceVar, fontSize = 13.sp, lineHeight = 18.sp)
     }

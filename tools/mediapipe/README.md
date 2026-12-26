@@ -17,6 +17,26 @@ export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
 tools/mediapipe/build.sh                             # ~25–60 min the first time; ~8 GB in third_party/mediapipe/work
 ```
 
+## Reusing a build
+
+**Locally**, run `./gradlew -q :app:checkMediaPipeRelease` first. If it passes, reuse the existing AAR for
+normal app builds. The check compares file dates and ignores Markdown. If you suspect damage, also run
+`unzip -tq third_party/mediapipe/out/mediapipe-tasks-klipp.aar`. Run the build script above only for a
+missing, outdated or damaged AAR. Do not change timestamps to bypass the release check.
+
+**In GitHub Actions**, the MediaPipe job in [build.yml](../../.github/workflows/build.yml) queues runs on
+the same branch, tag or pull request. Each job checks the cache once it reaches the front. The key covers
+`tools/mediapipe` except Markdown. Changes to ordinary app code or this README leave the key unchanged.
+
+On a hit the job checks the archive and skips the compiler. On a miss it builds from source, runs
+`checkMediaPipeRelease`, checks the archive and immediately saves the result under the original key.
+The Android job receives only the AAR from its own workflow run and runs the release check again.
+If an archive check fails, investigate and remove the broken cache entry before retrying.
+
+[GitHub cache visibility](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)
+limits reuse across refs. Different branches can build concurrently. A changed input, cache eviction or
+a failed save can also cause a full build. A cold build typically takes 25–60 minutes.
+
 ## What goes in
 
 | Input | Pinned as |

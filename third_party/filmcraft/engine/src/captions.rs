@@ -113,6 +113,17 @@ pub fn detect(path: &str, bytes: &[u8]) -> Option<Format> {
 /// when none is open), snapped to the sequence's frames. The track's language is `language`, else
 /// the file's (TTML `xml:lang`), else `en`. One undo step.
 pub fn import(s: &mut Session, path: &str, bytes: &[u8], format: Format, name: Option<&str>, language: Option<&str>) -> Result<Value> {
+    import_into(s, path, bytes, format, name, language, None)
+}
+
+/// A generated document can fill one explicitly chosen track, retaining its identity and settings.
+fn import_into(s: &mut Session, path: &str, bytes: &[u8], format: Format, name: Option<&str>, language: Option<&str>, target: Option<TrackId>) -> Result<Value> {
+    if let Some(id) = target {
+        let t = s.active_sequence().and_then(|q| q.caption_track(id)).ok_or_else(|| bad("captions.import", "missing target"))?;
+        if t.locked {
+            return Err(bad("captions.import", "locked target"));
+        }
+    }
     let mut doc = filmcraft_captions::parse(bytes, format).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
     let stem = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Captions".into());
     let track_name = name.map(str::to_string).unwrap_or_else(|| stem.clone());
@@ -128,9 +139,12 @@ pub fn import(s: &mut Session, path: &str, bytes: &[u8], format: Format, name: O
     let rate = s.project.sequence(seq_id).map(|q| q.settings.frame_rate).unwrap_or_default();
     doc.snap_to_frames(rate);
     let n = doc.cues.len();
+    if target.is_some() && n == 0 {
+        return Err(bad("captions.import", "empty replacement"));
+    }
     let warnings = doc.warnings.clone();
     let (tid, language) = s.edit(&format!("Import Captions {stem}"), |p, st| {
-        let tid = TrackId(p.alloc_id());
+        let tid = target.unwrap_or_else(|| TrackId(p.alloc_id()));
         let mut next = p.next_id;
         let mut alloc = || {
             let v = next;
@@ -147,7 +161,14 @@ pub fn import(s: &mut Session, path: &str, bytes: &[u8], format: Format, name: O
         }
         p.next_id = next;
         let q = p.sequence_mut(seq_id).ok_or(EngineError::NoSequence)?;
-        q.caption_tracks.insert(0, track);
+        let language = if target.is_some() {
+            let existing = q.caption_tracks.iter_mut().find(|t| t.id == tid).ok_or_else(|| bad("captions.import", "missing target"))?;
+            existing.captions = track.captions;
+            existing.language.clone()
+        } else {
+            q.caption_tracks.insert(0, track);
+            language
+        };
         q.check().map_err(EngineError::Other)?;
         st.caption_selection.clear();
         Ok((tid, language))
@@ -602,12 +623,16 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("captions.previous", "Go to Previous Caption Segment", &["Sequence", "Captions"], Some("Cmd+Alt+Up"), "{}", has_captions, |s, _| step(s, false)),
         spec("captions.showAll", "Show All Caption Tracks", &["Sequence", "Captions"], None, "{}", has_caption_track, |s, _| show_all(s, true)),
         spec("captions.hideAll", "Hide All Caption Tracks", &["Sequence", "Captions"], None, "{}", has_caption_track, |s, _| show_all(s, false)),
-        spec("captions.import", "Import Captions…", &[], None, r#"{"path":str,"name":str?,"language":str?}"#, always, |s, p| {
+        spec("captions.import", "Import Captions…", &[], None, r#"{"path":str,"name":str?,"language":str?,"target":id?}"#, always, |s, p| {
             let path = str_p(p, "path").ok_or_else(|| bad("captions.import", "need `path`"))?.to_string();
             let bytes = s.services.read_file(&path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
             let ext = std::path::Path::new(&path).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
             let format = filmcraft_captions::detect(&bytes, ext.as_deref()).ok_or_else(|| EngineError::Other(format!("{path}: not a caption file")))?;
-            import(s, &path, &bytes, format, str_p(p, "name"), str_p(p, "language"))
+            let target = match p.get("target") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(TrackId(v.as_u64().ok_or_else(|| bad("captions.import", "invalid target"))?)),
+            };
+            import_into(s, &path, &bytes, format, str_p(p, "name"), str_p(p, "language"), target)
         }),
         spec(
             "captions.export",

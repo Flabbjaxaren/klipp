@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -46,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -79,14 +81,11 @@ internal fun CaptionDock(state: EditorState) {
                 state.selectedCaption = null; state.props?.deleteCaption(id)
             },
             DockItem(Ic.Pencil, stringResource(R.string.captionui_edit), "cap:Redigera") {
-                // the picture shows what is typed: the playhead into the caption when it stands outside it
-                state.captions.firstOrNull { it.id == state.selectedCaption }?.let { c ->
-                    if (state.playhead < c.start || state.playhead >= c.end) { state.playing = false; state.playhead = c.start }
-                }
-                state.editingCaption = true
+                state.selectedCaption?.let { openCaptionWrite(state, it, keyboard = false) }
             },
             DockItem(Ic.Split, stringResource(R.string.captionui_split), "cap:Dela") {
                 val cap = c ?: return@DockItem
+                if (!captionCanSplit(cap.text)) { state.onNotice?.invoke(Str.t(R.string.capgesture_split_word)); return@DockItem }
                 // (as a clip's cut: at least a frame on each side – 40 ms was a frame at 25 fps only)
                 if (snapFrame(state.playhead).let { it - cap.start <= FRAME / 2 || cap.end - it <= FRAME / 2 }) { state.onNotice?.invoke(Str.t(R.string.captionui_playhead_inside)); return@DockItem }
                 state.props?.splitCaption(cap.id, state.playhead)
@@ -98,118 +97,46 @@ internal fun CaptionDock(state: EditorState) {
                 state.props?.mergeCaptions(cap.id, next.id)
             },
             DockItem(Ic.Plus, stringResource(R.string.captionui_new), "cap:Ny") {
-                state.props?.addCaption(state.playhead) { id -> state.selectedCaption = id; state.freshCaption = id; state.editingCaption = true }
+                // (nothing is in the project until its text is: Write takes it, see CaptionWriteModel.kt)
+                captionPlus(state)
             },
         ),
         Modifier.testTag("captionBar"),
     )
 }
 
-/** Edit the selected caption: its text and times (the track's look is in Add › Captions › Style). */
-@Composable
-fun CaptionInspector(state: EditorState) {
-    val backend = state.props ?: return
-    val haptics = rememberHaptics()
-    val c = state.selectedCaption?.let { id -> state.captions.firstOrNull { it.id == id } }
-    // the caption's track: named in the header and in the style's scope (the style is the track's)
-    val trackName = c?.let { cc -> backend.captionTracks.firstOrNull { it.id == cc.track }?.name } ?: stringResource(R.string.captionui_track_unnamed)
-    // (pulled down it closes, as Done – the whole sheet moves: see where it is shown)
-    Column(Modifier.fillMaxSize().background(K.Bg).testTag("captionInspector")) {
-        // the header (with Done) stays in place; what is under it scrolls
-        // (the track in the header only when there are several – which one the caption is on matters then)
-        SheetHeader(if (c != null && backend.captionTracks.size > 1) stringResource(R.string.captionui_caption_on_track, trackName) else stringResource(R.string.captionui_caption)) { haptics.tick(); state.editingCaption = false }
-        if (c == null) {
-            Text(stringResource(R.string.captionui_select_caption), color = K.OnSurfaceVar, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
-            return@Column
-        }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            val typing = remember { CaptionTyping() }
-            CaptionTextField(c, backend, fresh = state.freshCaption == c.id, onFresh = { state.freshCaption = null }, typing = typing)
-            CaptionTimes(state, c, backend)
-            CaptionMerge(state, c, backend, typing)
-            if (!state.typingInPanel) PlacementStrip(Placement(state, PanelTask.CAPTION, captionTrack = c.track),
-                Modifier.fillMaxWidth().height(80.dp))
-            // (the look is the track's: it is set in Add › Captions › Style, not here)
-            // (the page ends clear of undo and redo, which lie over its corner)
-            Spacer(Modifier.height(LocalBarSpace.current + 36.dp))
-        }
-    }
-}
-
 /**
- * The caption's start and end, and buttons that set either at the playhead – the timeline's drag without the precision
- * (same engine command, one undo step each; the same limits: at least a frame, never into a neighbor). In a scope of its
- * own: it follows the playhead without recomposing the editor.
+ * What is typed in a [CaptionTextField] and not saved yet: [flush] saves it now – before an edit that changes the text
+ * itself; [cancel] puts the text back as it was when the field took the keyboard; [drop] forgets it (the caption goes).
  */
-@Composable
-private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend) {
-    val haptics = rememberHaptics()
-    Text(
-        stringResource(R.string.captionui_time, formatTc(c.start), formatTc(c.end)),
-        color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("captionTimes"),
-    )
-    val start = captionEdgeTo(c, state.captions, state.playhead, inEdge = true, minLen = FRAME)
-    val end = captionEdgeTo(c, state.captions, state.playhead, inEdge = false, minLen = FRAME)
-    // one row: "Set at the playhead: [Start] [End]" (two buttons with the whole phrase each took a row each, and what is
-    // said under them ran in under undo and redo on a phone's screen)
-    val startSays = stringResource(R.string.captionui_set_start)
-    val endSays = stringResource(R.string.captionui_set_end)
-    androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(stringResource(R.string.captionui_set_at_playhead), color = K.OnSurfaceVar, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterVertically))
-        PillButton(stringResource(R.string.captionui_start_short), { haptics.confirm(); backend.trimCaption(c.id, true, start.dt) },
-            Modifier.testTag("captionSetStart").semantics { contentDescription = startSays }, filled = false, enabled = start.ok)
-        PillButton(stringResource(R.string.captionui_end_short), { haptics.confirm(); backend.trimCaption(c.id, false, end.dt) },
-            Modifier.testTag("captionSetEnd").semantics { contentDescription = endSays }, filled = false, enabled = end.ok)
+internal class CaptionTyping {
+    var current by mutableStateOf<() -> String?>({ null })
+    var flush: () -> Unit = {}
+    var cancel: () -> Unit = {}
+    var drop: () -> Unit = {}
+    var busy by mutableStateOf(false)
+    /** The field has the focus, and with it the keyboard. */
+    var focused = false
+    /** The field has been tapped, or something in it selected, since the keyboard began to leave: the focus stays. */
+    var wanted = false
+    /** What is in the field now is what Cancel goes back to from here on, and what is typed next is an undo step of its own. */
+    var begin: () -> Unit = {}
+    /** Lets go of the field, once. */
+    fun leave(focus: androidx.compose.ui.focus.FocusManager) {
+        if (!focused) return
+        focused = false
+        focus.clearFocus()
     }
-    // why a button can't be used. The playhead on one of the caption's own edges – where opening a caption puts it – is
-    // said as that (it read "the playhead is before the caption's start" with the playhead on the start)
-    val why = when {
-        start.problem == CaptionEdgeProblem.ALREADY_THERE -> listOf(stringResource(R.string.captionui_edge_at_start))
-        end.problem == CaptionEdgeProblem.ALREADY_THERE -> listOf(stringResource(R.string.captionui_edge_at_end))
-        else -> listOfNotNull(start.problem, end.problem).distinct().map { p ->
-            stringResource(when (p) {
-                CaptionEdgeProblem.AFTER_END -> R.string.captionui_edge_after_end
-                CaptionEdgeProblem.BEFORE_START -> R.string.captionui_edge_before_start
-                CaptionEdgeProblem.TOO_SHORT -> R.string.captionui_edge_too_short
-                CaptionEdgeProblem.INTO_PREVIOUS -> R.string.captionui_edge_into_previous
-                CaptionEdgeProblem.INTO_NEXT -> R.string.captionui_edge_into_next
-                CaptionEdgeProblem.ALREADY_THERE -> R.string.captionui_edge_already
-            })
-        }
+    /**
+     * Done and Cancel: a keyboard that is [up] is only put away, as Back does it, and the field is let go of when it is
+     * wholly down (see CaptionInspector). Let go of while it was up, some keyboards came up once more on their way out.
+     */
+    fun close(focus: androidx.compose.ui.focus.FocusManager, keyboard: androidx.compose.ui.platform.SoftwareKeyboardController?, up: Boolean) {
+        if (focused && up && keyboard != null) keyboard.hide() else leave(focus)
     }
-    for (w in why) Text(w, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp).testTag("captionEdgeWhy"))
-    // the tip about dragging when nothing else is said there (under a note it ran in beneath undo and redo)
-    if (why.isEmpty()) Text(stringResource(R.string.captionui_drag_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+    var end: () -> Unit = {}
+    var commit: (() -> Unit) -> Unit = { it() }
 }
-
-/** Joins the caption with the one after it on its track, with what it becomes said first; on the last one it says why it can't. */
-@Composable
-private fun CaptionMerge(state: EditorState, c: UiCaption, backend: PropsBackend, typing: CaptionTyping) {
-    val haptics = rememberHaptics()
-    val next = captionAfter(c, state.captions)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        PillButton(stringResource(R.string.capmerge_next), {
-            next?.let {
-                haptics.confirm()
-                // (what is still being typed is saved first: saved after, it would take the place of the joined text)
-                typing.flush()
-                backend.mergeCaptions(c.id, it.id)
-            }
-        }, Modifier.testTag("captionMerge"), icon = Ic.Link, filled = false, enabled = next != null)
-        Text(
-            if (next == null) stringResource(R.string.capmerge_none)
-            else captionMerged(c, next).let { stringResource(R.string.capmerge_becomes, next.text.replace('\n', ' '), formatTc(it.start), formatTc(it.end)) },
-            color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).testTag("captionMergeInfo"),
-        )
-    }
-}
-
-/** What is typed in a [CaptionTextField] and not saved yet: [flush] saves it now – before an edit that changes the text itself. */
-internal class CaptionTyping { var flush: () -> Unit = {} }
 
 /**
  * A caption's text – the one editor for it (the caption editor over the timeline and the captions list both use it).
@@ -218,50 +145,142 @@ internal class CaptionTyping { var flush: () -> Unit = {} }
  */
 @Composable
 internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), tag: String = "captionText",
-                              fresh: Boolean = false, onFresh: () -> Unit = {}, typing: CaptionTyping? = null) {
+                              fresh: Boolean = false, onFresh: () -> Unit = {}, typing: CaptionTyping? = null,
+                              /** The field takes the keyboard now, the cursor after the text (asked for once: [onKeyboard]). */
+                              keyboard: Boolean = false, onKeyboard: () -> Unit = {},
+                              /** The whole's room in Write, the word about an empty text in it (null: as high as the text, within limits). */
+                              room: WriteTextRoom? = null,
+                              /** The caption's text in the project right now, also before [c] has been composed with it (null: it is gone). */
+                              inProject: () -> String? = { c.text }) {
+    // (the text's own height and the word's under it, for [room]: known from the layout, read in the layout)
+    val textPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val wordPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // [fresh]: a caption just added, holding the placeholder – the field takes the keyboard with the text selected, so
     // typing replaces it (it had to be tapped, and "New caption" deleted by hand)
     var field by remember(c.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(c.text, if (fresh) androidx.compose.ui.text.TextRange(0, c.text.length) else androidx.compose.ui.text.TextRange(c.text.length))) }
     val text = field.text
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     if (fresh) LaunchedEffect(c.id) { runCatching { focus.requestFocus() }; onFresh() }
+    if (keyboard) LaunchedEffect(c.id) { runCatching { focus.requestFocus() }; onKeyboard() }
     val pending = remember(c.id) { mutableStateOf<String?>(null) }
+    val now by androidx.compose.runtime.rememberUpdatedState(c.text)
+    // the text as the typing began, and the last one sent to the engine since (it may not have come back in [c] yet)
+    val asWas = remember(c.id) { arrayOf(c.text) }
+    val sent = remember(c.id) { arrayOfNulls<String>(1) }
+    val focused = remember { booleanArrayOf(false) }
     // one editing session: the saves it makes become one undo step (see PropsBackend.setCaptionText)
-    val session = remember(c.id) { Any() }
-    LaunchedEffect(c.id, c.text) { if (pending.value == null && field.text != c.text) field = androidx.compose.ui.text.input.TextFieldValue(c.text, androidx.compose.ui.text.TextRange(c.text.length)) }
+    var session by remember(c.id) { mutableStateOf(Any()) }
+    // The latest save the engine hasn't answered. Until it has, what comes back in [c] may be an earlier save's text, or the
+    // one from before: the field keeps what was typed.
+    val waiting = remember(c.id) { mutableStateOf<Any?>(null) }
+    // the project's text as the latest save was refused: the field keeps the typed one until the project has another
+    val refusedAt = remember(c.id) { arrayOfNulls<String>(1) }
+    val project by androidx.compose.runtime.rememberUpdatedState(inProject)
+    // Cancel has put the text back, and the keyboard hasn't been told yet: what it sends until then is of the text cancelled.
+    val cancelled = remember(c.id) { booleanArrayOf(false) }
+    androidx.compose.runtime.SideEffect { cancelled[0] = false }
+    val touches = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    if (typing != null) LaunchedEffect(touches, typing) {
+        touches.interactions.collect { if (it is androidx.compose.foundation.interaction.PressInteraction.Release) typing.wanted = true }
+    }
+    fun begin() {
+        // (the last time's save still on its way: that text is what this time begins with)
+        if (waiting.value == null) sent[0] = null
+        asWas[0] = sent[0] ?: project() ?: now
+        session = Any()
+    }
+    fun save(value: String) {
+        val mine = Any()
+        sent[0] = value
+        waiting.value = mine
+        backend.setCaptionText(c.id, value, session)
+        backend.afterCaptionEdits {
+            if (waiting.value === mine) {
+                refusedAt[0] = inProject()?.takeIf { it != asSaved(value) }
+                waiting.value = null
+            }
+        }
+    }
+    LaunchedEffect(c.id, c.text, waiting.value) {
+        if (waiting.value != null || pending.value != null || c.text == refusedAt[0]) return@LaunchedEffect
+        refusedAt[0] = null
+        // (the field's own save: what was typed since, or emptied, stays)
+        val own = sent[0]?.let { asSaved(it) } == c.text && asSaved(field.text) != c.text
+        sent[0] = null
+        if (!own && field.text != c.text) field = androidx.compose.ui.text.input.TextFieldValue(c.text, androidx.compose.ui.text.TextRange(c.text.length))
+    }
     LaunchedEffect(pending.value) {
         val t = pending.value ?: return@LaunchedEffect
         kotlinx.coroutines.delay(700)
         // (saved meanwhile by [typing])
         if (pending.value != t) return@LaunchedEffect
-        backend.setCaptionText(c.id, t, session)
+        save(t)
         pending.value = null
     }
     if (typing != null) DisposableEffect(typing, c.id, backend) {
-        val id = c.id
-        typing.flush = { pending.value?.let { backend.setCaptionText(id, it, session) }; pending.value = null }
-        onDispose { typing.flush = {} }
+        typing.current = { field.text }
+        typing.flush = {
+            val value = field.text
+            // (a save on its way is the text the caption will have)
+            val latest = sent[0].takeIf { waiting.value != null } ?: now
+            if (value.isBlank()) field = androidx.compose.ui.text.input.TextFieldValue(latest)
+            else if (pending.value != null || value.trim() != latest.trim()) save(value)
+            pending.value = null
+        }
+        typing.begin = { begin() }
+        typing.drop = { pending.value = null }
+        typing.cancel = {
+            pending.value = null
+            val was = asWas[0]
+            val back = androidx.compose.ui.text.input.TextFieldValue(was, androidx.compose.ui.text.TextRange(was.length))
+            // (the same value composes nothing, and there is nothing to guard)
+            if (field != back) { field = back; cancelled[0] = true }
+            // (saved in a pause meanwhile: put back in the same session, so the typing is still one undo step)
+            if ((sent[0] ?: now) != was) save(was)
+        }
+        onDispose { typing.current = { null }; typing.flush = {}; typing.begin = {}; typing.drop = {}; typing.cancel = {} }
     }
     DisposableEffect(c.id) {
         val id = c.id
         onDispose { pending.value?.let { backend.setCaptionText(id, it, session) } }
     }
     val blank = text.isBlank()
-    Column(modifier.fillMaxWidth()) {
+    // (the box that is seen, as long as there is a text: the field's own bounds are those within its padding)
+    Column(modifier.testTag("${tag}Box").fillMaxWidth()) {
         BasicTextField(
-            value = field,
+            value = field, readOnly = typing?.busy == true, onTextLayout = { textPx.intValue = it.ownHeight() },
             // what is saved: a text with something in it, different from what the caption has
-            onValueChange = { field = it; pending.value = if (it.text == c.text || it.text.isBlank()) null else it.text },
+            onValueChange = {
+                if (!cancelled[0]) {
+                    // (a word held or tapped twice is no press that is let go of: the new selection tells of it)
+                    if (it.text == field.text && !it.selection.collapsed && it.selection != field.selection) typing?.wanted = true
+                    field = it
+                    pending.value = if (it.text == (sent[0] ?: c.text) || it.text.isBlank()) null else it.text
+                }
+            },
+            interactionSource = touches,
             textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(K.SurfaceHigh).padding(14.dp).focusRequester(focus).testTag(tag),
+            modifier = Modifier.fillMaxWidth().then(if (room != null) Modifier.writeField(room, 60.dp, 88.dp, { textPx.intValue }, { wordPx.intValue }) else Modifier.heightIn(min = 60.dp, max = 88.dp)).clip(RoundedCornerShape(14.dp))
+                .background(K.SurfaceHigh).padding(horizontal = 14.dp)
+                .then(if (room != null) Modifier.paddingBetween(WRITE_FIELD_AIR, WRITE_FIELD_AIR, WRITE_FIELD_AIR_TYPED, WRITE_FIELD_AIR_TYPED, room.f) else Modifier.padding(vertical = 14.dp)).focusRequester(focus)
+                .onFocusChanged {
+                    if (it.isFocused && !focused[0]) begin()
+                    focused[0] = it.isFocused
+                    typing?.focused = it.isFocused
+                }.testTag(tag),
         )
-        if (blank) Text(
-            stringResource(R.string.captionui_blank_not_saved), color = K.OnSurfaceVar, fontSize = 12.sp,
-            modifier = Modifier.padding(top = 4.dp, start = 4.dp).testTag("captionBlank"),
-        )
+        if (blank) {
+            DisposableEffect(Unit) { onDispose { wordPx.intValue = 0 } }
+            Text(
+                stringResource(R.string.captionui_blank_not_saved), color = K.OnSurfaceVar, fontSize = 12.sp,
+                modifier = Modifier.onSizeChanged { wordPx.intValue = it.height }.padding(top = 4.dp, start = 4.dp).testTag("captionBlank"),
+            )
+        }
     }
 }
+
+/** [text] as the engine keeps it (its set_caption: line ends only). */
+private fun asSaved(text: String) = text.replace("\r\n", "\n")
 
 private val CAPTION_COLORS = listOf(0xFFFFFFFF, 0xFFFFE07A, 0xFFFFB77C, 0xFF9FE7D2, 0xFFFFD7F0, 0xFF111318)
 /** The outline's ready colors: the text's, with the black an outline has from the start. */

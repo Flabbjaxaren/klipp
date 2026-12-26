@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Placement.kt: menyn för en hållen ruta i Skriv, som skärmläsarens åtgärd -->
+    <string name="write13_gest_caption_actions">Fler åtgärder för undertexten</string>
+</resources>

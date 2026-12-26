@@ -5,14 +5,167 @@ on:
   pull_request:
 
 jobs:
-  android:
-    name: App (unit tests, lint, release APK)
+  # A branch push whose only commit (directly on top of the previous green push) changes nothing but site/ skips the
+  # heavy jobs. Tags, pull requests, new branches, force pushes, several commits, merges, an empty diff and any error
+  # here leave site_only unset or false: everything runs.
+  changes:
+    name: Changes (site only?)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      site_only: ${{ steps.diff.outputs.site_only }}
+    steps:
+      - uses: actions/checkout@v5
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Only site/ changed?
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          site_only=false
+          if [ "$EVENT_NAME" = push ] && [[ "$REF" == refs/heads/* ]]; then
+            words=$(git rev-list --parents -n 1 HEAD | wc -w)
+            if [ "$(git rev-parse HEAD)" != "$SHA" ]; then
+              echo "checkout is not the pushed commit: full CI"
+            elif [ "$words" -ne 2 ]; then
+              echo "not exactly one parent (root or merge commit): full CI"
+            elif [ "$BEFORE" != "$(git rev-parse HEAD^)" ]; then
+              echo "the previous push is not the direct parent: full CI"
+            else
+              git diff --no-renames --name-only -z "$BEFORE" HEAD > "$RUNNER_TEMP/changed"
+              total=0; other=0
+              while IFS= read -r -d '' f; do
+                total=$((total + 1))
+                case "$f" in site/*) ;; *) other=$((other + 1)) ;; esac
+              done < "$RUNNER_TEMP/changed"
+              if [ "$total" -ge 1 ] && [ "$other" -eq 0 ]; then
+                # A green website push must never mask a failing, missing or unfinished app build.
+                if previous=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --event push \
+                    --branch "${REF#refs/heads/}" --commit "$BEFORE" --limit 1 --json conclusion --jq '.[0].conclusion') &&
+                    [ "$previous" = success ]; then
+                  site_only=true
+                  echo "only site/ changed ($total files) after a successful run: heavy jobs skipped"
+                else
+                  echo "no confirmed success for the previous push: full CI"
+                fi
+              else
+                echo "$total changed, $other outside site/: full CI"
+              fi
+            fi
+          fi
+          echo "site_only=$site_only" >> "$GITHUB_OUTPUT"
+
+  # Klipp's MediaPipe (face following, Follow person: third_party/mediapipe/out/mediapipe-tasks-klipp.aar, not in the
+  # repository) – built from MediaPipe's public tag by tools/mediapipe/build.sh (Bazel, NDK r28c), handed to the app
+  # job as an artifact holding only the AAR. One job per ref at a time, the others queued: a queued job looks the cache
+  # up only once it runs, so it finds what the job before it saved instead of building the same AAR again
+  mediapipe:
+    name: MediaPipe AAR
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.site_only != 'true' }}
+    concurrency:
+      group: klipp-mediapipe-${{ github.ref }}
+      cancel-in-progress: false
+      queue: max
     # Pinned: ubuntu-latest became 26.04 (GCC 15), whose headers refuse abseil's direct <bmi2intrin.h> include when
     # MediaPipe's Bazel build compiles its host tools – 24.04 has GCC 13. Move on when MediaPipe's abseil is newer.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    outputs:
+      aar-artifact-id: ${{ steps.aar.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v5
+      # The AAR is cached per build script, patches and module lock (the files the release build's freshness check
+      # compares, *.md excepted); Bazel's repository cache (every archive by SHA-256) too. Saved right after
+      # verification, not at the job's end, so a later failing step does not discard the compiled library
+      - uses: actions/cache/restore@v4
+        id: mediapipe
+        with:
+          path: third_party/mediapipe/out
+          key: mediapipe-out-${{ runner.os }}-${{ hashFiles('tools/mediapipe/**', '!tools/mediapipe/**/*.md') }}
+      - uses: actions/setup-java@v5
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+        with:
+          packages: platform-tools
+      - uses: actions/cache@v4
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+        with:
+          path: third_party/mediapipe/work/repocache
+          key: mediapipe-repocache-${{ hashFiles('tools/mediapipe/build.sh', 'tools/mediapipe/patches/**', 'tools/mediapipe/MODULE.bazel.lock') }}
+      - name: Build MediaPipe
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+        run: |
+          # (NDK 29 and CMake only so Gradle configures the app as in the app job, for the check below)
+          sdkmanager --install "ndk;28.2.13676358" "platforms;android-36" "build-tools;37.0.0" "ndk;29.0.14206865" "cmake;3.31.6"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          # (the module lock was made on macOS: module extensions may resolve differently on Linux)
+          KLIPP_MP_LOCKFILE=update KLIPP_MP_JOBS=4 tools/mediapipe/build.sh
+          # (Bazel leaves its output base read-only: make it writable before removing it for disk space)
+          chmod -R u+w third_party/mediapipe/work/bazel third_party/mediapipe/work/src
+          rm -rf third_party/mediapipe/work/bazel third_party/mediapipe/work/src
+      - uses: gradle/actions/setup-gradle@v5
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+      - name: Verify MediaPipe before caching
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+        run: ./gradlew -q :app:checkMediaPipeRelease
+      # a restored AAR is tested too: a damaged cache entry fails here, not in the app job
+      - name: AAR intact
+        run: unzip -tq third_party/mediapipe/out/mediapipe-tasks-klipp.aar
+      # the key computed at restore, before the build: KLIPP_MP_LOCKFILE=update may rewrite MODULE.bazel.lock, and a
+      # key recomputed now would then differ from the one the next run looks up
+      - uses: actions/cache/save@v4
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+        with:
+          path: third_party/mediapipe/out
+          key: ${{ steps.mediapipe.outputs.cache-primary-key }}
+      # one name per attempt (an artifact name can't be reused within a run); kept 30 days, as long as a run can be
+      # re-run – "Re-run failed jobs" may reuse this attempt's artifact without running this job again
+      - uses: actions/upload-artifact@v7
+        id: aar
+        with:
+          name: mediapipe-aar-${{ github.run_id }}-${{ github.run_attempt }}
+          path: third_party/mediapipe/out/mediapipe-tasks-klipp.aar
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  android:
+    name: App (unit tests, lint, release APK)
+    needs: [changes, mediapipe]
+    if: ${{ !cancelled() && needs.changes.outputs.site_only != 'true' && needs.mediapipe.result == 'success' }}
+    # Stays on 24.04 with the MediaPipe job: the rest of this job has not been tried on 26.04 (GCC 15) yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      # Fail closed. Without an ID the download action would fetch every artifact.
+      - name: Require the MediaPipe artifact ID
+        env:
+          AAR_ID: ${{ needs.mediapipe.outputs.aar-artifact-id }}
+        run: '[[ "$AAR_ID" =~ ^[0-9]+$ ]]'
+        shell: bash
+      # after the checkout, so the AAR is dated after tools/mediapipe (checkMediaPipeRelease compares dates)
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.mediapipe.outputs.aar-artifact-id }}
+          merge-multiple: true
+          path: third_party/mediapipe/out
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -56,35 +209,6 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           bash tools/lame/fetch.sh
           bash tools/lame/build.sh
-      # Klipp's MediaPipe (face following, Follow person: third_party/mediapipe/out/mediapipe-tasks-klipp.aar, not in the
-      # repository) – built from MediaPipe's public tag by tools/mediapipe/build.sh (Bazel, NDK r28c). The AAR is cached
-      # per build script, patches and module lock; Bazel's repository cache (every archive by SHA-256) too
-      - uses: actions/cache@v4
-        id: mediapipe
-        with:
-          path: third_party/mediapipe/out
-          key: mediapipe-out-${{ runner.os }}-${{ hashFiles('tools/mediapipe/**', '!tools/mediapipe/**/*.md') }}
-      - uses: actions/cache@v4
-        if: steps.mediapipe.outputs.cache-hit != 'true'
-        with:
-          path: third_party/mediapipe/work/repocache
-          key: mediapipe-repocache-${{ hashFiles('tools/mediapipe/build.sh', 'tools/mediapipe/patches/**', 'tools/mediapipe/MODULE.bazel.lock') }}
-      - name: MediaPipe from the cache
-        if: steps.mediapipe.outputs.cache-hit == 'true'
-        # The cache key hashes exactly the files the release build's freshness check compares by date
-        # (tools/mediapipe, *.md excepted), so a hit was built from these sources; the checkout gave them today's
-        # date and the restored AAR kept its own – give the AAR a date after them.
-        run: touch third_party/mediapipe/out/*
-      - name: Build MediaPipe
-        if: steps.mediapipe.outputs.cache-hit != 'true'
-        run: |
-          sdkmanager --install "ndk;28.2.13676358" "platforms;android-36" "build-tools;37.0.0"
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          # (the module lock was made on macOS: module extensions may resolve differently on Linux)
-          KLIPP_MP_LOCKFILE=update KLIPP_MP_JOBS=4 tools/mediapipe/build.sh
-          # (Bazel leaves its output base read-only: make it writable before removing it for disk space)
-          chmod -R u+w third_party/mediapipe/work/bazel third_party/mediapipe/work/src
-          rm -rf third_party/mediapipe/work/bazel third_party/mediapipe/work/src
       # v5: Node 24 and MIT throughout (v6 moved its caching into a separately licensed, proprietary component)
       - uses: gradle/actions/setup-gradle@v5
       # every Rust crate in the bridge, every Maven library in the APK and every asset needs a reviewed license entry,
@@ -93,6 +217,9 @@ jobs:
         run: |
           ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath > "$RUNNER_TEMP/release-deps.txt"
           python3 tools/licenses/inventory.py check --gradle-deps "$RUNNER_TEMP/release-deps.txt"
+      # the AAR from the MediaPipe job, checked against this checkout's tools/mediapipe
+      - name: Verify MediaPipe
+        run: ./gradlew -q :app:checkMediaPipeRelease
       # the ProRes test media (tools/ffmpeg/test-media.txt): a full ffmpeg writes eight, the host tool the ninth (the
       # intermediate's four-channel PCM). All nine are required from here on: a missing one fails this step, the test
       # task and the tests (instead of skipping them), and the folder is an input of the test task
@@ -136,6 +263,8 @@ jobs:
 
   bridge:
     name: Engine bridge (Rust tests)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.site_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -170,6 +299,8 @@ jobs:
 
   regress-selftest:
     name: Regression checks (self-test)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.site_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

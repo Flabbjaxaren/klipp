@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- CaptionWriteUi.kt: Write, where captions are written and edited -->
+    <string name="caption_write_title">Write</string>
+    <string name="caption_write_edit">Edit caption</string>
+    <string name="caption_write_new">New caption</string>
+    <string name="caption_write_more">More</string>
+    <string name="caption_write_next">Next</string>
+    <string name="caption_write_set_start">Set start</string>
+    <string name="caption_write_set_end">Set end</string>
+    <string name="caption_write_add_here">Add caption here</string>
+    <string name="caption_write_gap_hint">Tap + to write at the playhead</string>
+    <string name="caption_write_draft_hint">New caption · %1$s s · Tap Done to edit timing</string>
+    <string name="caption_write_occupied">There is no room at the playhead. Place the new caption:</string>
+    <string name="caption_write_before">Before</string>
+    <string name="caption_write_after">After</string>
+    <string name="caption_write_no_room_there">No free room there</string>
+    <string name="caption_write_no_next">No room for another caption right after this one.</string>
+    <string name="caption_write_place_taken">The place was taken meanwhile. The caption was moved to the nearest free place – check the time and save again.</string>
+    <string name="caption_write_unsaved_first">Save or cancel the new caption first.</string>
+    <string name="caption_write_unsaved_title">Save the new caption?</string>
+    <string name="caption_write_unsaved_body">It isn\'t in the project yet.</string>
+    <string name="caption_write_discard">Discard</string>
+    <string name="caption_write_stay">Keep writing</string>
+    <string name="caption_write_gestures">Swipe down to split · Drag over a neighbor to swap text · Hold for more</string>
+    <string name="caption_write_help">How the gestures work</string>
+    <string name="caption_write_help_body">In the timeline here:\n\n• Swipe down on a caption to split it.\n• Drag it over its neighbor to swap their texts.\n• Drag an edge to change its time.\n• Hold it still for its menu: edit, split at the playhead, merge, duplicate or delete.\n• Drag on the empty space under the captions to move in time.</string>
+    <string name="caption_write_add_near">Add caption before or after</string>
+    <string name="caption_write_merge_previous">Merge with previous</string>
+    <string name="caption_write_merge_previous_none">There is no caption before this one on the track.</string>
+    <string name="caption_write_duplicate">Duplicate</string>
+    <string name="caption_write_duplicate_none">There is no room for a copy right after this one.</string>
+    <string name="caption_write_swap">Swap text with next</string>
+    <string name="caption_write_finish">Unsaved text. Tap Done to retry or Cancel to restore it.</string>
+    <string name="caption_write_short_new">New</string>
+    <string name="caption_write_short_edit">Text</string>
+</resources>

@@ -154,6 +154,21 @@ Requirements: Android Studio (or SDK + JDK 21), Rust (rustup), Android NDK.
    ./gradlew assembleDebug
    ```
 
+### Local development
+
+After building the native libraries (including MP3 with `tools/lame/fetch.sh` and `tools/lame/build.sh`),
+run one build at a time per checkout. The two APKs use separate app IDs. Neither command installs the app.
+
+```sh
+tools/dev.sh quick                    # debug APK for trying a change
+tools/dev.sh design                   # optimized APK for checking performance and R8
+tools/dev.sh test '*FeedbackTest'     # one or more quoted Gradle test filters
+tools/dev.sh full                     # rerun the debug JVM suite, without the build cache
+```
+
+The first three modes enable the Gradle build cache for that run. Keep using
+`tools/release/verify.sh` for release checks, including required test media, Rust tests and lint.
+
 ### 🔑 Signing
 
 Android only updates an installed app with an APK signed by the same key. The release build reads its key from

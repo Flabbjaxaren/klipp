@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,11 +53,14 @@ object UiLook {
  * A page's safe area. In full screen the top keeps clear of the camera hole only (its own outline, from the display
  * cutout's bounding rects, plus a few dp), not of the whole band the status bar used: on a punch-hole phone that band
  * is mostly empty, and the top bar moves up into it. Otherwise (bars shown, or no outline known) the usual safeDrawing
- * padding.
+ * padding. With [foot] (px) the page ends that far up whatever the keyboard and the system's bar do: the keyboard lies
+ * over it (Write makes room for it itself, see WriteMotion).
  */
 @Composable
-fun Modifier.safeArea(): Modifier {
-    val safe = WindowInsets.safeDrawing
+fun Modifier.safeArea(foot: Int? = null): Modifier {
+    val safe = if (foot == null) WindowInsets.safeDrawing
+        else WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+            .union(WindowInsets(bottom = foot))
     if (!UiLook.immersive) return this.windowInsetsPadding(safe)
     val density = LocalDensity.current
     val view = LocalView.current

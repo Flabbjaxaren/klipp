@@ -75,7 +75,7 @@ fun backLayer(s: BackState): BackLayer = when {
 
 fun EditorState.backState(mediaOpen: Boolean, sourceOpen: Boolean, colorGrid: Boolean, page: Int, exporting: Boolean) = BackState(
     mediaOpen = mediaOpen, sourceOpen = sourceOpen, inspecting = inspecting,
-    editingCaption = editingCaption && selectedCaption != null, dockRow = dockRow != DockRow.NONE, colorGrid = colorGrid, page = page,
+    editingCaption = captionWriteShown, dockRow = dockRow != DockRow.NONE, colorGrid = colorGrid, page = page,
     transcript = editView == EditView.TRANSCRIPT,
     transition = selectedTransition != null, cut = selectedCut != null,
     selection = selected != null || multi.isNotEmpty() || multiCaptions.isNotEmpty() || selectedCaption != null || selectedGap != null,
@@ -92,7 +92,8 @@ internal fun EditorBack(state: EditorState, of: () -> BackState, close: (BackLay
     val layer by remember { derivedStateOf { backLayer(now()) } }
     androidx.activity.compose.BackHandler(enabled = layer != BackLayer.NONE) {
         when (val l = backLayer(now())) {
-            BackLayer.CAPTION_EDITOR -> state.editingCaption = false
+            // (a new line not saved is asked about; Write goes back to where it was opened from)
+            BackLayer.CAPTION_EDITOR -> captionWriteBack(state)
             BackLayer.DOCK_ROW -> state.dockRow = DockRow.NONE
             BackLayer.TRANSCRIPT -> state.editView = EditView.TIMELINE
             BackLayer.TRANSITION -> state.selectedTransition = null

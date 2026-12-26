@@ -228,6 +228,79 @@ class PlacementTest {
         rule.runOnIdle { assertEquals(3f, state.playhead, 0f); assertSame(clips, state.clips) }
     }
 
+    /** Write's strip, also as it is with the keyboard up: the start, the markers and the chosen track's captions – no clip, no other track. */
+    @Test fun writeSnapsOnlyToWhatItsStripIsAbout() {
+        val clips = listOf(
+            Clip(1, "left", ClipKind.VIDEO, 2, 0f, 3f, 0f, 10f, 0),
+            Clip(2, "right", ClipKind.VIDEO, 2, 3f, 5f, 0f, 10f, 0)
+        )
+        val state = EditorState(clips).apply {
+            playhead = 1f; markers = listOf(5f); magnet = true
+            captions = listOf(UiCaption(1, 4f, 7f, "Vald", 7), UiCaption(2, 1f, 2f, "Annan", 8))
+        }
+        val track = mutableStateOf(7L)
+        val shown = mutableListOf<Float?>()
+        rule.setContent { KlippTheme { PlacementInput(Placement(state, PanelTask.CAPTION, captionTrack = track.value, flushCaption = {}),
+            100f, { 0f }, Modifier.fillMaxSize(), onSnap = { shown += it }) } }
+        val lane = rule.onNodeWithTag("placementStrip")
+        fun tap(x: Float): Float { lane.performTouchInput { click(Offset(x, 80f)) }; return rule.runOnIdle { state.playhead } }
+        assertEquals("a clip's edge", snapFrame(2.88f), tap(288f), 0f)
+        assertEquals("another track", snapFrame(2.1f), tap(210f), 0f)
+        assertEquals("a caption", 4f, tap(388f), 0f)
+        assertEquals("a marker", 5f, tap(512f), 0f)
+        assertEquals("the start", 0f, tap(20f), 0f)
+        rule.runOnIdle { shown.clear() }
+        lane.performTouchInput { swipe(Offset(320f, 80f), Offset(388f, 80f)) }
+        rule.runOnIdle {
+            assertEquals(4f, state.playhead, 0f)
+            assertEquals("marked while it is held, and not after", listOf(4f, null), shown.distinct())
+            assertNull(shown.last())
+            state.magnet = false
+            shown.clear()
+        }
+        assertEquals("the magnet off", snapFrame(3.88f), tap(388f), 0f)
+        rule.runOnIdle { assertTrue(shown.all { it == null }); state.magnet = true; track.value = 8L }
+        assertEquals("another track chosen", 2f, tap(210f), 0f)
+    }
+
+    /** Simple mode: Write's magnet frees the playhead there, with the keyboard up too; every other panel snaps as before. */
+    @Test fun simpleModesMagnetFreesOnlyWritesPlayhead() {
+        // (a cut where the caption begins: the other panels snap to clips, Write to captions)
+        val state = EditorState(listOf(
+            Clip(1, "a", ClipKind.VIDEO, 2, 0f, 4f, 0f, 10f, 0),
+            Clip(2, "b", ClipKind.VIDEO, 2, 4f, 4f, 0f, 10f, 0)
+        )).apply {
+            simple = true; playhead = 1f; markers = emptyList(); captions = listOf(UiCaption(1, 4f, 7f, "Vald", 7))
+            selectedCaption = 1; editingCaption = true
+        }
+        val write = Placement(state, PanelTask.CAPTION, captionTrack = 7, flushCaption = {})
+        val shown = mutableStateOf(write)
+        rule.setContent { KlippTheme { PlacementInput(shown.value, 100f, { 0f }, Modifier.fillMaxSize()) } }
+        val lane = rule.onNodeWithTag("placementStrip")
+        fun tap(): Float { lane.performTouchInput { click(Offset(388f, 80f)) }; return rule.runOnIdle { state.playhead } }
+        for (keys in listOf(false, true)) {
+            rule.runOnIdle { state.keyboard(keys); shown.value = write; state.writeMagnet = true }
+            assertEquals("on, keyboard $keys", 4f, tap(), 0f)
+            rule.runOnIdle { state.writeMagnet = false }
+            assertEquals("off, keyboard $keys", snapFrame(3.88f), tap(), 0f)
+            rule.runOnIdle { shown.value = Placement(state, PanelTask.VOICE, voice = VoiceOverUi()) }
+            assertEquals("another panel, keyboard $keys", 4f, tap(), 0f)
+        }
+    }
+
+    @Test fun aDraggedCaptionSnapsToThePlayheadButNotToItself() {
+        val own = UiCaption(1, 4f, 7f, "Vald", 7)
+        val state = EditorState(emptyList()).apply { markers = listOf(9f); captions = listOf(own, UiCaption(2, 10f, 12f, "Nästa", 7), UiCaption(3, 1f, 2f, "Annan", 8)) }
+        val p = Placement(state, PanelTask.CAPTION, captionTrack = 7, flushCaption = {})
+        state.playhead = 5f
+        assertEquals(listOf(0f, 9f, 10f, 12f, 5f), writeSnapPoints(p, own))
+        for (at in listOf(own.start, own.end, own.end - FRAME)) {
+            state.playhead = at
+            assertEquals("the playhead at $at", listOf(0f, 9f, 10f, 12f), writeSnapPoints(p, own))
+        }
+        assertEquals("the playhead itself", listOf(0f, 9f, 4f, 7f, 10f, 12f), writeSnapPoints(p))
+    }
+
     @Test fun pausedMonitorAndPlayerAgreeAcrossCutsAtProjectRates() {
         val saved = projectFps
         val state = EditorState()

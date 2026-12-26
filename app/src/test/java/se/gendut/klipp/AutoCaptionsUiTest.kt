@@ -69,8 +69,9 @@ class AutoCaptionsUiTest {
     }
 
     @Test fun theStepsSelectEachCaptionToCheckAndThePencilOpensIt() {
-        val st = EditorState().apply { playhead = 0f }
-        val review = CaptionReview(5, listOf(UiCaption(2, 3f, 5f, "Ett", track = 7), UiCaption(4, 8f, 9f, "Två", track = 7)), 13.2)
+        val lines = listOf(UiCaption(2, 3f, 5f, "Ett", track = 7), UiCaption(4, 8f, 9f, "Två", track = 7))
+        val st = EditorState().apply { playhead = 0f; captions = lines }
+        val review = CaptionReview(5, lines, 13.2)
         var opened = false
         rule.setContent { KlippTheme { CaptionReviewLine(st, review) { opened = true } } }
         rule.waitForIdle()
@@ -89,5 +90,6 @@ class AutoCaptionsUiTest {
         rule.waitForIdle()
         assertTrue(opened)
         assertTrue(st.editingCaption)
+        assertEquals("Done goes back to the automatic captions", CaptionsPart.SPEECH, st.captionWrite.back)
     }
 }

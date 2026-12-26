@@ -323,6 +323,50 @@ class AutoCaptionsRunTest {
         assertEquals(null, AutoCaptions.report)
     }
 
+    /** A run whose import goes into caption track 12 ([kept] false: turned away, the track changed meanwhile). */
+    private inner class Into(val kept: Boolean = true, val gate: CompletableDeferred<Unit>? = null) : AutoCaptions.CaptionProject {
+        var importing = false
+        /** What was told, with the report's track as it was then. */
+        val told = ArrayList<Pair<Long, Long?>>()
+        override fun sameLoad() = true
+        override suspend fun heard(sound: SpeechSource) = HeardWords(heard)
+        override suspend fun import(srt: File): Boolean { importing = true; gate?.await(); return kept }
+        override fun importedTrack() = 12L
+        override fun onImported(track: Long) { assertTrue("the report is there", AutoCaptions.report != null); told += track to AutoCaptions.reportTrack }
+        override suspend fun transcribe(run: AutoCaptions.Run, sounds: List<SpeechSource>, then: suspend () -> String): String = error("already heard")
+    }
+
+    @Test
+    fun theReportNamesTheTrackAndTheAppIsToldOnce() {
+        val p = Into()
+        AutoCaptions.captions(ctx, clips, p)
+        pump { !AutoCaptions.running }
+        assertEquals(listOf(12L to 12L), p.told.toList())
+        assertEquals(12L, AutoCaptions.reportTrack)
+        AutoCaptions.leave()
+        assertEquals(null, AutoCaptions.reportTrack)
+    }
+
+    @Test
+    fun aRunTurnedAwayOrLeftTellsOfNoTrack() {
+        val refused = Into(kept = false)
+        AutoCaptions.captions(ctx, clips, refused)
+        pump { !AutoCaptions.running }
+        assertTrue(refused.importing)
+        assertTrue(refused.told.isEmpty())
+        assertEquals(null, AutoCaptions.reportTrack)
+        assertEquals(Str.t(R.string.analysis_not_kept), AutoCaptions.message)
+        val gate = CompletableDeferred<Unit>()
+        val left = Into(gate = gate)
+        AutoCaptions.captions(ctx, clips, left)
+        pump { left.importing }
+        AutoCaptions.leave()
+        gate.complete(Unit)
+        pump { !AutoCaptions.running }
+        assertTrue(left.told.isEmpty())
+        assertEquals(null, AutoCaptions.reportTrack)
+    }
+
     @Test
     fun wordsReadInAProjectThatWasLeftAreNotUsed() {
         val p = Heard(HeardWords(heard), load = false)
