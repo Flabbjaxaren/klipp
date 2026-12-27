@@ -1,0 +1,4 @@
+<resources>
+    <string name="caption_caret_split">Split at text cursor</string>
+    <string name="caption_caret_invalid">Place the cursor between two words. Each part needs at least one frame.</string>
+</resources>

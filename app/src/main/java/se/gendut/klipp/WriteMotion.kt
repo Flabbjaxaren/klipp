@@ -1,10 +1,21 @@
 package se.gendut.klipp
 
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -12,16 +23,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
 
 /*
@@ -33,18 +45,32 @@ import kotlin.math.roundToInt
  *  - what is so or not (typing, the keyboard's height in the end, whether it has arrived) is one immutable [WriteStage],
  *    replaced only as a frame begins, before anything is composed: composition and layout always see the same one;
  *  - how far the keyboard has come is read from its insets in layout alone, along the way the stage has laid out.
+ *
+ * Some phones move the keyboard without telling how far it has come: the insets stand still, or give the end alone. All of
+ * Write is therefore laid out for a height of its own, [WriteMotion.shown]: the insets' as long as they move in ordinary
+ * steps, and else [KeyboardPace]'s, on to the same end without a leap.
  */
 
-/** Write's content comes to rest from this far down (dp), in this long: a short move on ground that is opaque at once. */
-internal const val WRITE_SETTLE = 16f
-internal const val WRITE_SETTLE_MS = 160
+/** The panel rises from the timeline while the monitor makes room, and goes down again while the monitor takes it back. */
+internal const val WRITE_ENTER_MS = PANEL_MOVE_MS
+/** The one move of the panel, the monitor and the timeline's row of tools: every panel's (see PanelMotion). */
+internal fun <T> writeMove(): TweenSpec<T> = panelMove()
+/** The captions' tabs, which are the row over Write. */
+internal val WRITE_TABS = 44.dp
 /** Let go of when pulled down, it slides on out. */
 internal const val WRITE_PULLED_MS = 180
+/** That move, of the panel and of the picture that takes its room back: quick from the start, as the finger was. */
+internal fun <T> writePulledMove(): TweenSpec<T> = tween(WRITE_PULLED_MS, easing = LinearOutSlowInEasing)
 
-/** A size that has stood still this long (ms) is the monitor's new one … */
-internal const val MONITOR_STILL_MS = 100L
-/** … and while the keyboard moves it waits for that, but no longer than this: a keyboard that never says it has arrived. */
-internal const val KEYS_HOLD_MS = 1000L
+/** A keyboard on its way whose insets have stood still this long (ms) is gone on for without them. */
+internal const val KEYS_STILL_MS = 40L
+/** A larger part of the keyboard than this in one step is no movement to follow but a leap to smooth out. */
+private const val KEYS_LEAP = 0.25f
+/** How quickly the layout goes on by itself (1/s): there in about a third of a second. */
+private const val KEYS_PACE = 24f
+/** The longest a frame counts as (s): after a slow one the move goes on, it doesn't leap to catch up. */
+private const val KEYS_FRAME_MAX = 0.034f
+private const val KEYS_FRAME = 0.016f
 
 /** The phone's own account of its keyboard, read live. Heights in px from the window's bottom. */
 internal class KeyboardInsets(
@@ -57,6 +83,8 @@ internal class KeyboardInsets(
     val floating: () -> Boolean = { false },
     /** What the system's bars and the camera cover at the window's bottom. */
     val under: () -> Int = { 0 },
+    /** The phone's animations are off: everything stands where it ends at once. */
+    val still: () -> Boolean = { false },
 )
 
 /**
@@ -73,7 +101,7 @@ internal class Keyboard(
     /** The move is over, and stays so whatever the insets say until the keyboard is told to go somewhere else. */
     val arrived: Boolean = true,
     private val from: Float = 0f,
-    private val start: Int = 0,
+    val start: Int = 0,
 ) {
     private val end: Float get() = if (up) 1f else 0f
 
@@ -93,6 +121,62 @@ internal class Keyboard(
     }
 }
 
+/**
+ * The keyboard's height as Write is laid out for it, on the way to where the keyboard is told to go: [at] as this frame
+ * began. It never goes back on its way. The insets are followed until they stand still or leap; from then on the move is
+ * its own ([own]) until it is over, also when it is turned round: followed anew it would leap to them.
+ */
+internal class KeyboardPace(
+    private val at: Float = 0f,
+    /** px/s */
+    private val speed: Float = 0f,
+    private val own: Boolean = false,
+    /** What the insets said as the frame began, and when that last was something new (ns). */
+    private val said: Int = 0,
+    private val saidAt: Long = 0L,
+    private val time: Long = 0L,
+    /** The keyboard's room was Write's: else the insets are the height. */
+    val on: Boolean = false,
+) {
+    /** The height to lay out for, the insets saying [now]. */
+    fun shown(now: Int, k: Keyboard): Int = when {
+        !on -> now
+        k.arrived -> k.height
+        !own && ahead(now, k) in 0f..leap(k) -> now
+        else -> at.roundToInt()
+    }
+
+    private fun way(k: Keyboard) = if (k.height >= k.start) 1f else -1f
+    private fun ahead(now: Int, k: Keyboard) = (now - at) * way(k)
+    private fun leap(k: Keyboard) = KEYS_LEAP * maxOf(k.start, k.height)
+
+    /** The next frame's, begun at [time]; [was] is the keyboard as it was until now, [k] as it is told to be. */
+    fun next(now: Int, was: Keyboard, k: Keyboard, time: Long): KeyboardPace {
+        val here = shown(now, was)
+        if (k.arrived) return KeyboardPace(k.height.toFloat(), said = now, saidAt = time, time = time, on = true)
+        val begins = !on || was.arrived
+        val dt = if (begins) KEYS_FRAME else ((time - this.time) / 1e9f).coerceIn(0f, KEYS_FRAME_MAX)
+        val led = own && !begins
+        val from = if (led) at else here.toFloat()
+        val v = when {
+            begins || dt == 0f -> 0f
+            led -> speed
+            else -> (from - at) / dt
+        }.let { if (it * way(k) < 0f) 0f else it }
+        val news = begins || now != said || was !== k && !led
+        val since = if (news) time else saidAt
+        val leads = led || time - since > KEYS_STILL_MS * 1_000_000 || (now - from) * way(k) > leap(k)
+        if (!leads) return KeyboardPace(from, v, false, now, since, time, true)
+        // (a spring that just doesn't swing, stepped exactly: as smooth at 60 frames as at 120)
+        val left = from - k.height
+        val c = v + KEYS_PACE * left
+        val fade = exp(-KEYS_PACE * dt)
+        val rest = (left + c * dt) * fade
+        val there = abs(rest) < 2f || rest * way(k) > 0f
+        return KeyboardPace(if (there) k.height.toFloat() else k.height + rest, (v - c * KEYS_PACE * dt) * fade, true, now, since, time, true)
+    }
+}
+
 /** Everything about Write and the keyboard that is so or not; see the top of the file. */
 internal data class WriteStage(
     val keyboard: Keyboard = Keyboard(),
@@ -102,7 +186,18 @@ internal data class WriteStage(
     val under: Int = 0,
     /** The window [under] was measured in. */
     val window: Any? = null,
+    /** The insets say that nothing of the keyboard is left, whatever the layout has come to. */
+    val down: Boolean = true,
+    /** The head is the typed text's: it changes halfway, where neither is seen. */
+    val headTyped: Boolean = false,
+    /** [under] waits for the bars to be as they were: some phones make them lower a little after the keyboard is gone. */
+    val underHeld: Boolean = false,
+    /** Undo and redo stay where they are: the keyboard comes with the panel's own way in, whose timeline isn't in place yet. */
+    val footStays: Boolean = false,
 )
+
+/** What is seen (px) of Write's timeline over the page's foot without the keyboard, and over the keys with it. */
+internal data class StripSeen(val rest: Int, val typed: Int)
 
 /** A row [height] px high that steps aside: what is left of it (whole px, as it is laid out) at [f]. */
 internal fun steppedHeight(height: Int, f: Float): Int = (height * (1f - f)).roundToInt().coerceIn(0, height)
@@ -125,13 +220,17 @@ internal fun writeRest(typing: Boolean, f: Float, now: Float, end: Float, type: 
     writePicture(f, now, type) + rows.sumOf { steppedHeight(it, f) } - if (typing) type.roundToInt() else end.roundToInt() + rows.sum()
 
 /**
- * How far over the page's foot Write's timeline begins, both ways: where it is without the keyboard ([rest]) until the
- * keyboard, [now] high, reaches the [typed] px of it that are seen over the keys and carries it. A keyboard ([keys] in the
- * end) too low to reach it lets it down along [f] instead.
+ * How far over the page's foot Write's timeline begins, both ways: from where it is without the keyboard ([rest]) to where
+ * [typed] px of it are seen over the keys ([keys] high in the end), a little on every frame of the whole move and never less
+ * than those px over the keyboard, [now] high.
+ *
+ * What it has over the keyboard to begin with goes along [f]. Counted from [now] and not from [keys], a keyboard that grows
+ * or turns round to another height carries it on without a leap, and one that floats ([f] is 1, [now] 0) leaves it at rest.
+ * A keyboard too low to reach it lets it down along [f] instead.
  */
 internal fun writeStripOver(now: Int, keys: Int, typed: Int, rest: Int, f: Float): Int = maxOf(
     if (keys == 0 || keys + typed >= rest) rest else between(rest, keys + typed, f),
-    if (now > 0) now + typed else 0,
+    if (now > 0) now + typed + (if (keys + typed >= rest) between((rest - typed).coerceAtLeast(0), 0, f) else 0) else 0,
 )
 
 /** The picture's height (px) without typing as the app lays it out ([set]) and in the end, and while typing. */
@@ -151,23 +250,52 @@ internal class WriteMotion(private val state: EditorState) {
     /** The keyboard's room is Write's to give: the page keeps its height under it. */
     val on: Boolean get() = page && (state.captionWriteShown || stage.opened && !state.inspecting)
 
-    /** The keyboard's height right now (px). Read in layout only. */
+    /** The keyboard's height right now (px), as the insets have it. Read in layout only. */
     var now: () -> Int = { 0 }
 
-    private fun next(k: KeyboardInsets, window: Any?): WriteStage {
+    /** (replaced with every frame of a move: read in layout only, never in composition) */
+    private var pace by mutableStateOf(KeyboardPace())
+    /** The keyboard's height (px) Write is laid out for. Read in layout only. */
+    private fun shown(): Int = pace.shown(now(), keyboard)
+
+    private fun next(k: KeyboardInsets, window: Any?, time: Long, still: Boolean): Pair<KeyboardPace, WriteStage> {
         val now = k.now()
-        val keyboard = stage.keyboard.next(now, k.goal(), k.seen(), k.floating())
-        val gone = !keyboard.up && keyboard.arrived
-        return WriteStage(
+        val goal = k.goal()
+        val was = stage.keyboard
+        fun told(at: Int, from: Keyboard) = from.next(at, goal, k.seen(), k.floating())
+        val here = if (!on) now else if (still) goal else pace.shown(now, was)
+        var keyboard = told(here, was)
+        var at = KeyboardPace(now.toFloat(), said = now, saidAt = time, time = time)
+        if (on) {
+            at = pace.next(now, was, keyboard, time)
+            // (there with this very frame)
+            if (!keyboard.arrived) keyboard = told(at.shown(now, keyboard), keyboard)
+        }
+        // (gone from the phone too, not only from the layout: until then the bars are the keyboard's)
+        val gone = !keyboard.up && keyboard.arrived && now == 0
+        val under = k.under()
+        val held = window == stage.window && (!gone || on && stage.underHeld && under > stage.under)
+        return at to WriteStage(
             keyboard,
-            state.captionWriteShown || stage.opened && (now > 0 || keyboard.height > 0),
-            if (gone || window != stage.window) k.under() else stage.under,
+            state.captionWriteShown || stage.opened && (now > 0 || keyboard.height > 0 || !keyboard.arrived),
+            if (held) stage.under else under,
             window,
+            now == 0,
+            if (!on || keyboard.arrived) keyboard.up else keyboard.way(at.shown(now, keyboard)) >= 0.5f,
+            held,
+            // (settled as a move begins, for all of it: turned round or closed halfway, they don't leap)
+            if (was.arrived && !keyboard.arrived) keyboard.up && (directEntry || state.captionWrite.draft != null) else stage.footStays,
         )
     }
-    fun due(k: KeyboardInsets, window: Any?): Boolean = next(k, window) != stage
-    /** The only place the stage changes. Called as a frame begins. */
-    fun follow(k: KeyboardInsets, window: Any?) { stage = next(k, window) }
+    /** Something is new, or a move is on its way: it takes a step with every frame. */
+    fun due(k: KeyboardInsets, window: Any?, still: Boolean = k.still()): Boolean =
+        moving || pace.on != on || next(k, window, 0L, still).second != stage
+    /** The only place the stage changes. Called as a frame begins, at [time] (ns). */
+    fun follow(k: KeyboardInsets, window: Any?, time: Long = 0L, still: Boolean = k.still()) {
+        val (at, to) = next(k, window, time, still)
+        pace = at
+        if (to != stage) stage = to
+    }
 
     /** The bars' room at the foot of the page; [live] until it has been measured in this [window]. */
     fun under(window: Any?, live: Int): Int = if (stage.window == window) stage.under else live
@@ -180,20 +308,25 @@ internal class WriteMotion(private val state: EditorState) {
     val room: WriteRoom get() = WriteRoom(typingInPanel && state.editingCaption, if (typing) over(keyboard.height) else 0)
     /** What a docked keyboard takes of the page, also while there is none (as it was last). */
     val docked: Int get() = if (on) over(keyboard.docked) else 0
-    /** What the keyboard covers of the page right now. */
-    fun covered(): Int = over(now())
+    /**
+     * What the keyboard takes of the page right now, never less than it covers. The bars' room is taken off along the way:
+     * taken off at once, the timeline stood still until the keyboard was over the bars, and stopped short on the way back.
+     */
+    fun covered(): Int = shown().let { (it - between(0, stage.under, if (on) keyboard.way(it) else 1f)).coerceAtLeast(0) }
     private fun over(height: Int): Int = (height - stage.under).coerceAtLeast(0)
 
-    fun fraction(): Float = if (on) keyboard.way(now()) else 0f
+    fun fraction(): Float = if (on) keyboard.way(shown()) else 0f
+
+    /** See [WriteStage.headTyped]. */
+    val headTyped: Boolean get() = stage.headTyped
+    /** How much of the head is seen: it goes out before halfway, and the other one comes in after. */
+    fun headSeen(f: Float = fraction()): Float = (abs(2f * f - 1f) * 2f).coerceIn(0f, 1f)
 
     /** The keyboard is on its way, up or down (never one that floats, nor where it isn't Write's). */
     val moving: Boolean get() = on && !keyboard.arrived
 
     /** The keyboard is wholly down and out of sight, also one that floated. Not so as it begins to leave. */
-    val away: Boolean get() = keyboard.let { !it.up && it.arrived && !it.seen }
-
-    /** Returns when the keyboard has arrived – at once when it isn't moving – and after [KEYS_HOLD_MS] whatever it says. */
-    suspend fun arrived() { withTimeoutOrNull(KEYS_HOLD_MS) { snapshotFlow { moving }.first { !it } } }
+    val away: Boolean get() = stage.down && keyboard.let { !it.up && it.arrived && !it.seen }
 
     /** The top bar and the tabs are wholly away, and not composed. */
     val rowsGone by derivedStateOf { on && keyboard.up && keyboard.arrived }
@@ -202,7 +335,46 @@ internal class WriteMotion(private val state: EditorState) {
     var barPx by mutableIntStateOf(0)
     var dividerPx by mutableIntStateOf(0)
     var rowPx by mutableIntStateOf(0)
-    private fun rows() = intArrayOf(barPx, dividerPx, rowPx)
+    val directEntry: Boolean get() = on && state.selectedCaption?.let { it == state.captionWrite.enteringText } == true
+    private fun rows() = intArrayOf(barPx, dividerPx, if (directEntry) 0 else rowPx)
+
+    /** The height (px) of the timeline's own row of tools, which goes as a text is opened right from the timeline. */
+    var toolsPx by mutableIntStateOf(0)
+    /** How far (0..1) that row has gone, with the panel and the picture and not with the keyboard. Read in layout only. */
+    var entry by mutableFloatStateOf(0f)
+    /** Counts the texts opened that way. */
+    var entries by mutableIntStateOf(0)
+        private set
+    fun enter() { entry = 0f; entries++ }
+    /** The row over Write's panel: how far it has stepped aside. */
+    fun rowGone(): Float = if (on) maxOf(fraction(), entry) else 0f
+    /** That row is wholly away, and not composed. */
+    val rowAway by derivedStateOf { rowsGone || directEntry && entry >= 1f }
+
+    /** Takes that row away with a text opened from the timeline, and brings Write's tabs should its keyboard never come. */
+    suspend fun enterRow() {
+        val to = if (directEntry) 1f else 0f
+        if (to == 0f && (!on || keyboard.up)) entry = 0f
+        else if (entry != to) animate(entry, to, animationSpec = writeMove()) { v, _ -> entry = v }
+    }
+
+    /** Write's timeline as it was last laid out for, with and without the keyboard. */
+    var strip by mutableStateOf<StripSeen?>(null)
+    /**
+     * How far (px) undo and redo, [bar] px high from the page's foot, are lifted: as far as Write's timeline over them, on
+     * every frame. With the keyboard up they are always wholly behind it. Read in layout only.
+     */
+    fun footLift(bar: Int): Int {
+        val s = strip
+        if (s == null || !on || stage.footStays) return 0
+        return writeStripOver(covered(), docked, minOf(s.typed, s.rest - bar), s.rest, fraction()) - s.rest
+    }
+
+    /**
+     * How far (px) the panel, [height] px high now, goes down to be just out of sight: the page it lies in goes down too as
+     * the picture grows. Asked once, as it begins: with another end on each frame it wouldn't keep to its curve.
+     */
+    fun fall(height: Int): Int = (height + if (on) rest() else (animated() - picture.end).roundToInt()).coerceAtLeast(0)
 
     var picture by mutableStateOf(WritePicture())
     /** The picture's height (px) without typing, as it is animated. */
@@ -211,7 +383,11 @@ internal class WriteMotion(private val state: EditorState) {
     /** What the picture's height differs from the one it is composed with (whole px). */
     fun monitorShift(): Int = if (!on) 0 else writePicture(fraction(), animated(), picture.type) - picture.set.roundToInt()
 
-    fun rest(): Int = if (!on) 0 else writeRest(typing, fraction(), animated(), picture.end, picture.type, rows())
+    fun rest(): Int {
+        if (!on) return 0
+        val row = steppedHeight(if (directEntry) toolsPx else rowPx, rowGone()) - if (typing || directEntry) 0 else rowPx
+        return row + writeRest(typing, fraction(), animated(), picture.end, picture.type, intArrayOf(barPx, dividerPx))
+    }
 
     /** How much higher the page is while typing (px), the keyboard's room counted in. */
     val gained: Int get() = if (!on) 0 else picture.end.roundToInt() + rows().sum() - picture.type.roundToInt()
@@ -228,28 +404,25 @@ internal fun FollowKeyboard(motion: WriteMotion, window: Any?, insets: KeyboardI
     SideEffect { motion.now = insets.now }
     LaunchedEffect(motion) {
         while (true) {
-            snapshotFlow { motion.due(live, at) }.first { it }
-            withFrameNanos { motion.follow(live, at) }
+            fun still() = live.still() || coroutineContext[MotionDurationScale]?.scaleFactor == 0f
+            snapshotFlow { motion.due(live, at, still()) }.first { it }
+            withFrameNanos { motion.follow(live, at, it, still()) }
         }
     }
 }
 
-/**
- * [set] gets the monitor's size as measured ([size]): the first at once, then each new one when it has stood still – and
- * not while the keyboard moves the picture: one size when it has arrived, not one for a slow frame on the way. [size] is
- * read here, not in composition: the picture's players aren't composed again for each frame of the move.
- */
-internal suspend fun settledSizes(size: () -> IntSize, motion: WriteMotion, set: (IntSize) -> Unit) {
-    var first = true
-    snapshotFlow(size).filter { it != IntSize.Zero }.collectLatest {
-        if (!first) {
-            delay(MONITOR_STILL_MS)
-            motion.arrived()
-        }
-        first = false
-        set(size())
-    }
+/** Seen, but on its way out or in: it takes the touches, and nothing in it is pressed. */
+internal fun Modifier.untouched(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
 }
+
+/**
+ * The place of the app's row at the bottom (undo, redo and the dock), [bar] high with its air: on the page's own [foot]
+ * while that is Write's (null: over the phone's [bars] as they are), and lifted with Write's timeline.
+ */
+internal fun Modifier.barFoot(motion: WriteMotion, foot: Int?, bars: WindowInsets, bar: Dp): Modifier =
+    offset { IntOffset(0, -motion.footLift(bar.roundToPx())) }
+        .windowInsetsPadding(if (foot == null) bars else bars.only(WindowInsetsSides.Horizontal).union(WindowInsets(bottom = foot)))
 
 /** A row that goes up out of the way as [gone] goes to 1, opaque; [natural] is told its whole height. */
 internal fun Modifier.stepAside(gone: () -> Float, natural: (Int) -> Unit = {}): Modifier =
@@ -273,10 +446,13 @@ internal fun Modifier.writeSettled(motion: WriteMotion, held: IntArray, live: ()
 
 // ---------------------------------------------------------------- Write's parts on the way: [f] is read in layout only
 
-/** Empty room [h] px high, read in layout. */
-internal fun Modifier.asHigh(h: () -> Int): Modifier = layout { m, _ ->
-    val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(0, h().coerceAtLeast(0)))
-    layout(p.width, p.height) { p.place(0, 0) }
+/**
+ * Empty room [h] px high under it, read in layout. What is scrolled is first as high as the view it is scrolled in (its
+ * least height): all of the room can then be scrolled to, also under a text that doesn't fill the view.
+ */
+internal fun Modifier.roomUnder(h: () -> Int): Modifier = layout { m, c ->
+    val p = m.measure(c)
+    layout(p.width, p.height + h().coerceAtLeast(0)) { p.place(0, 0) }
 }
 
 /** At least [rest] high without the keyboard, [typed] with it. */
@@ -315,8 +491,13 @@ internal fun Modifier.noteRoom(rest: Dp, under: Dp, room: Boolean, keys: Boolean
         layout(p.width, h) { p.place(0, ((h - air - p.height) / 2).coerceAtLeast(0)) }
     }
 
-/** The room of Write's text: [rest] high without the keyboard; with it as high as the text, within limits. */
-internal class WriteTextRoom(val rest: Dp, val f: () -> Float)
+/**
+ * The room of Write's text: [rest] high without the keyboard; with it as high as the text, within limits – no more than
+ * [most] (null: the field's own limit). [word]: there is room for the word about an empty text under it.
+ */
+internal class WriteTextRoom(val rest: Dp, val most: Dp? = null, val word: Boolean = true, val tight: Boolean = false, val f: () -> Float) {
+    val padding = if (tight) 5.dp else WRITE_FIELD_AIR_TYPED
+}
 internal val WRITE_FIELD_AIR = 8.dp
 internal val WRITE_FIELD_AIR_TYPED = 14.dp
 
@@ -326,13 +507,21 @@ internal val WRITE_FIELD_AIR_TYPED = 14.dp
  */
 internal fun androidx.compose.ui.text.TextLayoutResult.ownHeight(): Int = kotlin.math.ceil(multiParagraph.height).toInt()
 
-/** The text field's height in [room]. [text]: the text's own height (px, see [ownHeight]), [taken]: what else shares the room without the keyboard. */
-internal fun Modifier.writeField(room: WriteTextRoom, least: Dp, most: Dp, text: () -> Int, taken: () -> Int = { 0 }): Modifier = layout { m, c ->
+/** The height (px) of a line of it. */
+internal fun androidx.compose.ui.text.TextLayoutResult.lineHeight(): Int = if (lineCount > 0) kotlin.math.ceil(multiParagraph.height / lineCount).toInt() else 0
+
+/** A field at most [most] px high for a [text] px high text with the [air] around it: more text than that is cut between two lines [line] px high, never through one. */
+internal fun wholeLines(most: Int, text: Int, air: Int, line: Int): Int =
+    if (line <= 0 || text + air <= most) most else air + ((most - air) / line).coerceAtLeast(1) * line
+
+/** The text field's height in [room]. [text]: the text's own height (px, see [ownHeight]), [line] one line's, [taken]: what else shares the room without the keyboard. */
+internal fun Modifier.writeField(room: WriteTextRoom, least: Dp, most: Dp, text: () -> Int, line: () -> Int = { 0 }, taken: () -> Int = { 0 }): Modifier = layout { m, c ->
     val f = room.f()
-    val low = least.roundToPx()
-    val high = most.roundToPx()
+    val low = (if (room.tight) 48.dp else least).roundToPx()
+    val air = 2 * room.padding.roundToPx()
+    val high = wholeLines((room.most ?: most).roundToPx(), text(), air, line()).coerceAtLeast(low)
     val p = m.measure(if (f >= 1f) c.copy(minHeight = low, maxHeight = high) else {
-        val typed = (text() + 2 * WRITE_FIELD_AIR_TYPED.roundToPx()).coerceIn(low, high)
+        val typed = (text() + air).coerceIn(low, high)
         val h = between((room.rest.roundToPx() - taken()).coerceAtLeast(0), typed, f)
         c.copy(minHeight = h, maxHeight = h)
     })

@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
@@ -110,13 +112,19 @@ internal fun CaptionDock(state: EditorState) {
  * itself; [cancel] puts the text back as it was when the field took the keyboard; [drop] forgets it (the caption goes).
  */
 internal class CaptionTyping {
+    var cursor: () -> androidx.compose.ui.text.input.TextFieldValue? = { null }
+    var startAt: Long? = null
     var current by mutableStateOf<() -> String?>({ null })
     var flush: () -> Unit = {}
     var cancel: () -> Unit = {}
     var drop: () -> Unit = {}
-    var busy by mutableStateOf(false)
+    var splitting by mutableStateOf(false)
+    private var committing by mutableStateOf(false)
+    var busy: Boolean
+        get() = committing || splitting
+        set(value) { committing = value }
     /** The field has the focus, and with it the keyboard. */
-    var focused = false
+    var focused by mutableStateOf(false)
     /** The field has been tapped, or something in it selected, since the keyboard began to leave: the focus stays. */
     var wanted = false
     /** What is in the field now is what Cancel goes back to from here on, and what is typed next is an undo step of its own. */
@@ -150,34 +158,40 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
                               keyboard: Boolean = false, onKeyboard: () -> Unit = {},
                               /** The whole's room in Write, the word about an empty text in it (null: as high as the text, within limits). */
                               room: WriteTextRoom? = null,
+                              /** Which of the track's texts it is, shown with the text while the keyboard is up. */
+                              count: WriteCount? = null,
                               /** The caption's text in the project right now, also before [c] has been composed with it (null: it is gone). */
                               inProject: () -> String? = { c.text }) {
     // (the text's own height and the word's under it, for [room]: known from the layout, read in the layout)
     val textPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val wordPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val linePx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // [fresh]: a caption just added, holding the placeholder – the field takes the keyboard with the text selected, so
     // typing replaces it (it had to be tapped, and "New caption" deleted by hand)
-    var field by remember(c.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(c.text, if (fresh) androidx.compose.ui.text.TextRange(0, c.text.length) else androidx.compose.ui.text.TextRange(c.text.length))) }
+    // Keep BasicTextField and its IME connection mounted across line changes. Edits,
+    // undo sessions and delayed saves belong only to this line and its current cut.
+    val line = remember(c.id, c.start, c.end) { Any() }
+    var field by remember(line) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(c.text, if (fresh) androidx.compose.ui.text.TextRange(0, c.text.length) else if (typing?.startAt == c.id) androidx.compose.ui.text.TextRange.Zero else androidx.compose.ui.text.TextRange(c.text.length))) }
     val text = field.text
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     if (fresh) LaunchedEffect(c.id) { runCatching { focus.requestFocus() }; onFresh() }
     if (keyboard) LaunchedEffect(c.id) { runCatching { focus.requestFocus() }; onKeyboard() }
-    val pending = remember(c.id) { mutableStateOf<String?>(null) }
+    val pending = remember(line) { mutableStateOf<String?>(null) }
     val now by androidx.compose.runtime.rememberUpdatedState(c.text)
     // the text as the typing began, and the last one sent to the engine since (it may not have come back in [c] yet)
-    val asWas = remember(c.id) { arrayOf(c.text) }
-    val sent = remember(c.id) { arrayOfNulls<String>(1) }
+    val asWas = remember(line) { arrayOf(c.text) }
+    val sent = remember(line) { arrayOfNulls<String>(1) }
     val focused = remember { booleanArrayOf(false) }
     // one editing session: the saves it makes become one undo step (see PropsBackend.setCaptionText)
-    var session by remember(c.id) { mutableStateOf(Any()) }
+    var session by remember(line) { mutableStateOf(Any()) }
     // The latest save the engine hasn't answered. Until it has, what comes back in [c] may be an earlier save's text, or the
     // one from before: the field keeps what was typed.
-    val waiting = remember(c.id) { mutableStateOf<Any?>(null) }
+    val waiting = remember(line) { mutableStateOf<Any?>(null) }
     // the project's text as the latest save was refused: the field keeps the typed one until the project has another
-    val refusedAt = remember(c.id) { arrayOfNulls<String>(1) }
+    val refusedAt = remember(line) { arrayOfNulls<String>(1) }
     val project by androidx.compose.runtime.rememberUpdatedState(inProject)
     // Cancel has put the text back, and the keyboard hasn't been told yet: what it sends until then is of the text cancelled.
-    val cancelled = remember(c.id) { booleanArrayOf(false) }
+    val cancelled = remember(line) { booleanArrayOf(false) }
     androidx.compose.runtime.SideEffect { cancelled[0] = false }
     val touches = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     if (typing != null) LaunchedEffect(touches, typing) {
@@ -201,7 +215,7 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
             }
         }
     }
-    LaunchedEffect(c.id, c.text, waiting.value) {
+    LaunchedEffect(line, c.text, waiting.value) {
         if (waiting.value != null || pending.value != null || c.text == refusedAt[0]) return@LaunchedEffect
         refusedAt[0] = null
         // (the field's own save: what was typed since, or emptied, stays)
@@ -209,7 +223,7 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
         sent[0] = null
         if (!own && field.text != c.text) field = androidx.compose.ui.text.input.TextFieldValue(c.text, androidx.compose.ui.text.TextRange(c.text.length))
     }
-    LaunchedEffect(pending.value) {
+    LaunchedEffect(line, pending.value) {
         val t = pending.value ?: return@LaunchedEffect
         kotlinx.coroutines.delay(700)
         // (saved meanwhile by [typing])
@@ -217,7 +231,10 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
         save(t)
         pending.value = null
     }
-    if (typing != null) DisposableEffect(typing, c.id, backend) {
+    if (typing != null) DisposableEffect(typing, line, backend) {
+        typing.focused = focused[0]
+        typing.cursor = { field }
+        typing.startAt = null
         typing.current = { field.text }
         typing.flush = {
             val value = field.text
@@ -238,20 +255,20 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
             // (saved in a pause meanwhile: put back in the same session, so the typing is still one undo step)
             if ((sent[0] ?: now) != was) save(was)
         }
-        onDispose { typing.current = { null }; typing.flush = {}; typing.begin = {}; typing.drop = {}; typing.cancel = {} }
+        onDispose { typing.cursor = { null }; typing.current = { null }; typing.flush = {}; typing.begin = {}; typing.drop = {}; typing.cancel = {} }
     }
-    DisposableEffect(c.id) {
+    DisposableEffect(line) {
         val id = c.id
         onDispose { pending.value?.let { backend.setCaptionText(id, it, session) } }
     }
     val blank = text.isBlank()
     // (the box that is seen, as long as there is a text: the field's own bounds are those within its padding)
     Column(modifier.testTag("${tag}Box").fillMaxWidth()) {
-        BasicTextField(
-            value = field, readOnly = typing?.busy == true, onTextLayout = { textPx.intValue = it.ownHeight() },
+        WriteCounted(count) { beside -> BasicTextField(
+            value = field, readOnly = typing?.busy == true && !typing.splitting, onTextLayout = { textPx.intValue = it.ownHeight(); linePx.intValue = it.lineHeight() },
             // what is saved: a text with something in it, different from what the caption has
             onValueChange = {
-                if (!cancelled[0]) {
+                if (typing?.splitting != true && !cancelled[0]) {
                     // (a word held or tapped twice is no press that is let go of: the new selection tells of it)
                     if (it.text == field.text && !it.selection.collapsed && it.selection != field.selection) typing?.wanted = true
                     field = it
@@ -260,16 +277,16 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
             },
             interactionSource = touches,
             textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
-            modifier = Modifier.fillMaxWidth().then(if (room != null) Modifier.writeField(room, 60.dp, 88.dp, { textPx.intValue }, { wordPx.intValue }) else Modifier.heightIn(min = 60.dp, max = 88.dp)).clip(RoundedCornerShape(14.dp))
-                .background(K.SurfaceHigh).padding(horizontal = 14.dp)
-                .then(if (room != null) Modifier.paddingBetween(WRITE_FIELD_AIR, WRITE_FIELD_AIR, WRITE_FIELD_AIR_TYPED, WRITE_FIELD_AIR_TYPED, room.f) else Modifier.padding(vertical = 14.dp)).focusRequester(focus)
+            modifier = Modifier.fillMaxWidth().then(if (room != null) Modifier.writeField(room, 60.dp, 88.dp, { textPx.intValue }, { linePx.intValue }, { wordPx.intValue }) else Modifier.heightIn(min = 60.dp, max = 88.dp)).clip(RoundedCornerShape(14.dp))
+                .background(K.SurfaceHigh).padding(start = 14.dp, end = 14.dp + beside)
+                .then(if (room != null) Modifier.paddingBetween(WRITE_FIELD_AIR, WRITE_FIELD_AIR, room.padding, room.padding, room.f) else Modifier.padding(vertical = 14.dp)).focusRequester(focus)
                 .onFocusChanged {
                     if (it.isFocused && !focused[0]) begin()
                     focused[0] = it.isFocused
                     typing?.focused = it.isFocused
                 }.testTag(tag),
-        )
-        if (blank) {
+        ) }
+        if (blank && room?.word != false) {
             DisposableEffect(Unit) { onDispose { wordPx.intValue = 0 } }
             Text(
                 stringResource(R.string.captionui_blank_not_saved), color = K.OnSurfaceVar, fontSize = 12.sp,
@@ -279,8 +296,40 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
     }
 }
 
+/**
+ * "2 of 3" with the text being typed. [typed]: its room beside the text is taken; [shown]: it is there, also as it goes
+ * out with the keyboard. [large]: the text is too large to share its box, it has a line of its own under it. [way]: how
+ * far the layout is on its way to the keyboard's, read in layout and drawing.
+ */
+internal class WriteCount(val at: CaptionPosition, val typed: Boolean, val shown: Boolean, val large: Boolean, val way: () -> Float)
+
+/** [field] with its [count]; it is given how much of its end the count takes. The field is the same one whatever the count is. */
+@Composable
+internal fun WriteCounted(count: WriteCount?, field: @Composable (beside: androidx.compose.ui.unit.Dp) -> Unit) {
+    val style = TextStyle(color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp, fontFamily = Type.Plain)
+    val text = if (count == null) "" else stringResource(R.string.caption_write_position, count.at.number, count.at.total)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val beside = if (count == null || !count.typed || count.large) 0.dp
+        else with(androidx.compose.ui.platform.LocalDensity.current) { measurer.measure(text, style, maxLines = 1).size.width.toDp() } + 8.dp
+    @Composable
+    fun Said(modifier: Modifier) {
+        val says = stringResource(R.string.caption_write_position_says, count!!.at.number, count.at.total)
+        androidx.compose.foundation.text.BasicText(text, modifier.testTag("captionPosition")
+            .semantics { contentDescription = says; liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, style, maxLines = 1, softWrap = false)
+    }
+    Column {
+        Box {
+            field(beside)
+            if (count != null && count.shown && !count.large)
+                Said(Modifier.align(Alignment.BottomEnd).graphicsLayer { alpha = count.way() }.padding(end = 13.dp, bottom = 11.dp))
+        }
+        if (count != null && count.shown && count.large)
+            Box(Modifier.align(Alignment.End).stepAside({ 1f - count.way() })) { Said(Modifier.padding(end = 6.dp)) }
+    }
+}
+
 /** [text] as the engine keeps it (its set_caption: line ends only). */
-private fun asSaved(text: String) = text.replace("\r\n", "\n")
+internal fun asSaved(text: String) = text.replace("\r\n", "\n")
 
 private val CAPTION_COLORS = listOf(0xFFFFFFFF, 0xFFFFE07A, 0xFFFFB77C, 0xFF9FE7D2, 0xFFFFD7F0, 0xFF111318)
 /** The outline's ready colors: the text's, with the black an outline has from the start. */

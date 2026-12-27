@@ -1,0 +1,4 @@
+<resources>
+    <string name="caption_caret_split">Dela vid textmarkören</string>
+    <string name="caption_caret_invalid">Sätt markören mellan två ord. Varje del behöver minst en bildruta.</string>
+</resources>

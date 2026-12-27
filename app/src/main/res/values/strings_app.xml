@@ -101,6 +101,8 @@
     <string name="app_markers_removed">All markers removed</string>
     <string name="app_prev_frame">Previous frame</string>
     <string name="app_pause">Pause</string>
+    <string name="app_play_caption">Play caption</string>
+    <string name="app_play_timeline">Play timeline</string>
     <string name="app_play">Play</string>
     <string name="app_next_frame">Next frame</string>
     <string name="app_next_edit">Next edit point</string>

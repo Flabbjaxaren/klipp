@@ -100,7 +100,7 @@ class CaptionFreeFrameTest {
             val be = editor(end - 2 to end)
             val st = be.st
             if (after) startCaptionDraft(st, captionPlaces(st.captions, 10, (end - 1).toFloat(), 2f).after!!, 10)
-            else assertTrue(what, writeCaptionAfter(st, st.captions[0].end, 10, 1))
+            else writeCaptionAfter(st, st.captions[0].end, 10, 1)
             assertEquals(what, free, frame(st.playhead.toDouble()))
             st.captionDraft = "Tja"
             finishCaptionDraft(st, next = false)
@@ -144,15 +144,15 @@ class CaptionFreeFrameTest {
         // 0.30 s from the end, but 0.29 s from the frame the line would start on
         assertEquals(CaptionSlotProblem.NO_ROOM, captionWriteSlot(st.captions, 10, 5.39f, 2f, 0.3f).problem)
         assertNull("After", captionPlaces(st.captions, 10, 5f, 2f).after)
-        assertFalse("Next", writeCaptionAfter(st, st.captions[0].end, 10, 1))
-        assertNull(st.captionWrite.draft)
+        writeCaptionAfter(st, st.captions[0].end, 10, 1)
+        assertEquals("plus goes on to the next gap", 8f, st.captionWrite.draft!!.start, 1e-5f)
         // with room enough: the start is the free frame itself, and the line ends where the next one starts
         st.captions = listOf(st.captions[0], st.captions[1].copy(start = 5.71f))
         be.times[1] = 5.71 to 8.0
         val slot = captionPlaces(st.captions, 10, 5f, 2f).after!!
         assertEquals(5.4f, slot.start, 1e-5f)
         assertEquals(5.71f, slot.end, 1e-5f)
-        assertTrue(writeCaptionAfter(st, st.captions[0].end, 10, 1))
+        writeCaptionAfter(st, st.captions[0].end, 10, 1)
         assertEquals(5.4f, st.captionWrite.draft!!.start, 1e-5f)
         assertEquals(5.4f, st.playhead, 1e-5f)
         st.captionDraft = "Tja"

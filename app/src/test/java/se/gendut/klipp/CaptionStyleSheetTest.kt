@@ -56,9 +56,20 @@ class CaptionStyleSheetTest {
     private fun open(st: EditorState = state()): EditorState {
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg).testTag("root")) { CaptionsSheet(st) { dismissed++ } } } }
         rule.waitForIdle()
-        rule.onNodeWithTag("capsPart:style").performClick()
+        // (with large text the row of parts is wider than the sheet: it is scrolled to Style, as a finger does)
+        rule.onNodeWithTag("capsPart:style").performScrollTo()
         rule.waitForIdle()
+        wholeInView("capsPart:style")
+        tap("capsPart:style")
+        rule.onNodeWithTag("capsPart:style").assertIsSelected()
+        rule.onNodeWithTag("capStylePart").assertIsDisplayed()
         return st
+    }
+    /** Seen from side to side: nothing of it is cut by the row it scrolls in. */
+    private fun wholeInView(tag: String) {
+        rule.onNodeWithTag(tag).assertIsDisplayed()
+        val n = rule.onNodeWithTag(tag).fetchSemanticsNode()
+        assertEquals("$tag is whole", n.size.width.toFloat(), n.boundsInRoot.width, 1f)
     }
     private fun tab(key: String) { rule.onNodeWithTag("capTab:$key").performScrollTo().performClick(); rule.waitForIdle() }
     private fun tap(tag: String) { rule.onNodeWithTag(tag).performClick(); rule.waitForIdle() }
@@ -87,7 +98,7 @@ class CaptionStyleSheetTest {
         rule.onNodeWithTag("dockHandle").performClick()
         rule.waitForIdle()
         assertEquals(300f, height("captionsSheet"), 1.5f)
-        // the other parts are the tall sheet they were, with the title and the tabs with icons
+        // the other parts are the tall sheet they were, under the same row of tabs
         tap("capsPart:existing")
         assertEquals("the overview is expanded", DOCK_HIGH, height("captionsSheet") / root, 0.02f)
         rule.onNodeWithTag("caption:row:1").assertExists()
@@ -266,7 +277,11 @@ class CaptionStyleSheetTest {
         org.robolectric.RuntimeEnvironment.setFontScale(3f)
         fake.styles[10] = CaptionStyle(wordColor = 0xFFFFD400.toInt(), wordCount = 10)
         open()
+        rule.onNodeWithTag("capTab:words").performScrollTo()
+        rule.waitForIdle()
+        wholeInView("capTab:words")
         tab("words")
+        rule.onNodeWithTag("capTab:words").assertIsSelected()
         val range = rule.onNodeWithTag("capStylePart").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
         assertTrue("there is more than fits (else this shows nothing): ${range.maxValue()}", range.maxValue() > 0f)
         assertEquals("the part isn't scrolled", 0f, range.value(), 0f)

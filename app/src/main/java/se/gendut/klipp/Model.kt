@@ -386,8 +386,14 @@ data class UiTransition(
 /** An edit point: clip [left] ends where [right] starts (time [t]) on track [track]. */
 data class UiCut(val track: Int, val t: Float, val left: Long, val right: Long)
 
-/** A caption in the timeline. [hidden] = the track is turned off (not shown in the image, drawn gray). */
-data class UiCaption(val id: Long, val start: Float, val end: Float, val text: String, val track: Long = 0, val hidden: Boolean = false)
+/**
+ * A caption in the timeline. [hidden] = the track is turned off (not shown in the image, drawn gray). [start] and [end] are
+ * its own times, which every edit goes by; [shown]: when the picture has it, for one with an edge between two frames.
+ */
+data class UiCaption(val id: Long, val start: Float, val end: Float, val text: String, val track: Long = 0, val hidden: Boolean = false, val shown: ShownEdges? = null)
+
+/** The times (s) a caption is in the picture, preview and export ([se.gendut.klipp.engine.FrameEdges]). */
+data class ShownEdges(val start: Double, val end: Double)
 
 /** The engine side of properties, titles, transitions and captions. */
 /** A stream's channel layout as the clip's properties show it: the media [item]'s [stream], its [current] layout, [choices]. */
@@ -496,6 +502,8 @@ interface PropsBackend {
         if (track != null) addCaption(slot.start, text, track, slot.length) { done(it, track) }
         else newCaptionTrack(newTrackName) { made -> addCaption(slot.start, text, made, slot.length) { done(it, made) } }
     }
+    /** Cut after [gap] words, then report the right part or null on failure. */
+    fun splitAtCaptionCaret(expected: UiCaption, gap: Int, done: (Long?) -> Unit) { done(null) }
     /** Caption [id] in two at [at], its words divided between the parts as [captionSplitTexts] says. One undo step. */
     fun splitCaption(id: Long, at: Float) {}
     /** The texts [splitCaption] gives the two parts of [c] cut at [at] (what the timeline shows while the finger is down). */
@@ -875,6 +883,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
     internal val captionWrite = CaptionWriteState()
     /** Write's move as the keyboard comes and goes. */
     internal val writeMotion = WriteMotion(this)
+    /** Write and the captions sheet as one panel, going from one part to another. */
+    internal val captionPanel = CaptionPanel(this)
+    /** How high the caption style's sheet is and the picture over it, as the editor has room (portrait; null = its own height). */
+    internal var stylePlace by mutableStateOf<(() -> StylePlace)?>(null)
     /** A row of steps that replaced the dock's actions (back closes it first, see Back.kt). */
     var dockRow by mutableStateOf(DockRow.NONE)
     /** The edit page shows the timeline or the sequence's transcript. */
@@ -888,7 +900,15 @@ class EditorState(initial: List<Clip> = initialClips()) {
             if (v != playheadAt && !playing && !scrubbing && pictureAt == null) pictureAt = playheadAt
             playheadAt = v
         }
-    var playing by mutableStateOf(false)
+    internal var captionPreview by mutableStateOf<CaptionPreview?>(null)
+    private var running by mutableStateOf(false)
+    var playing: Boolean
+        get() = running
+        set(value) {
+            // Every stop (pause, navigation, focus loss or playback error) ends the one-shot.
+            if (!value) captionPreview = null
+            running = value
+        }
     /** Loop: at the film's end, playback starts again from the start. */
     var loop by mutableStateOf(false)
     var selected by mutableStateOf<Long?>(null)
@@ -1251,7 +1271,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         backend?.let { b -> b.moveGroup(list.map { Triple(it, it.start + d, it.track) }, insert, caps, d); return }
         val moving = list.map { it.id }.toSet()
         commit(clips.map { if (it.id in moving) it.copy(start = it.start + d) else it })
-        captions = captions.map { if (it.id in caps) it.copy(start = it.start + d, end = it.end + d) else it }
+        captions = captions.map { if (it.id in caps) it.copy(start = it.start + d, end = it.end + d, shown = null) else it }
     }
 
     /** Move all multi-selected clips [dt] seconds (tracks are kept). */

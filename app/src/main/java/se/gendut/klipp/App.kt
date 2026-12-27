@@ -1361,9 +1361,10 @@ private fun KlippAppContent(
         var last = -1L
         while (isActive && state.playing) {
             withFrameNanos { now ->
-                if (last > 0) state.playhead += (now - last) / 1_000_000_000f
+                if (state.playing && last > 0) state.playhead += (now - last) / 1_000_000_000f
                 last = now
             }
+            if (state.finishCaptionPreview(state.playhead.toDouble())) break
             if (state.playhead >= state.projectEnd) { state.playhead = state.projectEnd; state.playing = false }
         }
     }
@@ -1458,7 +1459,7 @@ private fun KlippAppContent(
         // a picture column set wider gives way while it shows, and comes back
         val splitRoom by androidx.compose.animation.core.animateFloatAsState(
             if (state.sheetOverTimeline || inspectingClip) maxEditorSplit(rowWidth, minSplit) else 0.75f,
-            androidx.compose.animation.core.tween(220), label = "splitRoom")
+            panelMove(), label = "splitRoom")
         val split = minOf(splitAsSet, splitRoom)
         // the height the user dragged to for this shape (kept), else the default for the window as it is now – a default
         // remembered once was the landscape one when the app started on its side, and the portrait picture was then twice
@@ -1469,6 +1470,9 @@ private fun KlippAppContent(
         val colorKey = "color_$shapeKey"
         var colorMonitorH by remember(shapeKey) { mutableStateOf(AppPrefs.monitorHeightFor(context, colorKey).takeIf { it > 0f }?.dp) }
         val onColor by remember { derivedStateOf { page.value.roundToInt() == 1 } }
+        // the clip sheet's way, which the bar at the bottom goes along too – also as a finger lets go of the sheet
+        val clipPull = remember { PanelPull() }
+        val clipWay = panelWay(state.inspecting && state.selected != null, clipPull)
         var draggingMonitor by remember(shapeKey, landscape) { mutableStateOf(false) }
         val monitorTop = remember { mutableStateOf(0.dp) }
         val transportH = remember { mutableStateOf(50.dp) }
@@ -1489,8 +1493,11 @@ private fun KlippAppContent(
         val monitorTarget = if (state.graphExpanded && onEdit && state.inspecting) MIN_MONITOR_H
             else if (writing) minOf(userMonitorH ?: defaultMonitorH, maxHeight * 0.26f, writeMonitorMax)
             else (if (onColor) colorMonitorH else null) ?: userMonitorH ?: defaultMonitorH
+        // (one move with whatever panel it makes room for, up and down: see PanelMotion)
+        // (Write pulled down goes on out quicker, and the picture with it)
+        val writePulled by remember(state) { derivedStateOf { state.captionWritePulledOut } }
         val monitorAnim = androidx.compose.animation.core.animateDpAsState(monitorTarget,
-            if (draggingMonitor) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(220), label = "monitorH")
+            if (draggingMonitor) androidx.compose.animation.core.snap() else if (writePulled) writePulledMove() else panelMove(), label = "monitorH")
         // a sheet pinned to its content's height (the caption style, see DockSheet): the picture fits itself into the room
         // above it – what the sheet changes shows there, and a portrait picture's lower part was under the sheet. Its
         // height as set stays; it comes back as the sheet goes
@@ -1500,7 +1507,7 @@ private fun KlippAppContent(
         val sheetRoom by remember { derivedStateOf { (state.pinnedSheet ?: state.panelReserve)?.let { (roomBelowTop - monitorTop.value - it.dp).coerceAtLeast(MIN_MONITOR_H) } } }
         val lastSheetRoom = remember { arrayOf(maxHeight) }
         sheetRoom?.let { lastSheetRoom[0] = it }
-        val sheetFit by androidx.compose.animation.core.animateFloatAsState(if (sheetRoom != null) 1f else 0f, androidx.compose.animation.core.tween(220), label = "sheetFit")
+        val sheetFit by androidx.compose.animation.core.animateFloatAsState(if (sheetRoom != null) 1f else 0f, panelMove(), label = "sheetFit")
         // the picture's scrub speed while it is dragged (shown as a badge on the picture)
         var monitorTier by remember { mutableIntStateOf(0) }
         /** The clips the color page grades: the video clips of all video tracks, in timeline order. */
@@ -1612,7 +1619,8 @@ private fun KlippAppContent(
             // have the right side only, the one before lay over the picture and the top bar on the left
             // (not upwards: the loupe over a trimmed edge reaches up over the transport – see EdgeLoupe.kt)
             BoxWithConstraints(mod.drawWithContent {
-                clipRect(top = -LOUPE_H.toPx()) { this@drawWithContent.drawContent() }
+                // (nor the captions' panel, on its way down to Write from a taller sheet: see CaptionPanel.kt)
+                clipRect(top = minOf(-LOUPE_H.toPx(), state.captionPanel.edge())) { this@drawWithContent.drawContent() }
             }) {
                 val pageW = constraints.maxWidth.toFloat()
                 for (i in MODES.indices) {
@@ -1642,6 +1650,7 @@ private fun KlippAppContent(
                                         state, tool, { tool = it }, toaster, tips = controller != null && !landscape, overlays = sourceMedia == null,
                                         onSettings = if (controller != null) ({ showSettings = true }) else null, onAppSettings = { showAppSettings = true },
                                         transcript = controller?.let { c -> { m: Modifier -> TranscriptView(c, state, m) } },
+                                        clipPull = clipPull, clipWay = clipWay,
                                     )
                                     1 -> if (controller != null) {
                                         // simple mode: the look, four adjustments and log footage – on the same nodes
@@ -1708,8 +1717,7 @@ private fun KlippAppContent(
                 ) }
                 // (where the timeline's column starts: a sheet that lies over it starts there)
                 // (the clip sheet lies over the timeline here: the edit page's row of tools steps aside, the sheet goes up to the top)
-                val rowGone by animateFloatAsState(if (state.inspecting && state.selected != null && onEdit && sourceMedia == null) 1f else 0f,
-                    androidx.compose.animation.core.tween(220), label = "rowGone")
+                val rowGone by besideClipSheet(state.inspecting && state.selected != null, onEdit && sourceMedia == null, clipWay)
                 // (read here, in composition: a read inside SideEffect isn't followed, and the row stayed)
                 val gone = rowGone
                 androidx.compose.runtime.SideEffect { state.sideTransport = gone }
@@ -1734,14 +1742,25 @@ private fun KlippAppContent(
                 motion.picture = with(density) { WritePicture(setH.toPx(), monitorTarget.coerceIn(MIN_MONITOR_H, limits.max).toPx(), typeH.toPx()) }
                 motion.animated = { with(density) { monitorAnim.value.coerceIn(MIN_MONITOR_H, limits.max).toPx() } }
             }
+            // the caption style's sheet beside the ruler: from where the picture ends, not from where it is on its way
+            val styleRoom by rememberUpdatedState(windowH - sheetBottom)
+            val styleSet by rememberUpdatedState(monitorTarget.coerceIn(MIN_MONITOR_H, limits.max))
+            val styleFit = remember { derivedStateOf { stylePlace(styleRoom - monitorTop.value, styleSet, transportH.value, MIN_MONITOR_H) } }
+            androidx.compose.runtime.DisposableEffect(state) {
+                state.stylePlace = { styleFit.value }
+                onDispose { state.stylePlace = null }
+            }
             // (fitted above a pinned sheet: towards the room there, as far as the sheet has come)
             // Keep the fitted height through the exit as well, including the space for playback.
             val fitRoom = lastSheetRoom[0]
             val lastFit = remember { arrayOf(fitRoom) }
             if (sheetRoom != null) lastFit[0] = if (state.panelReserve != null && fitRoom >= MIN_MONITOR_H + transportH.value)
-                fitRoom - transportH.value else fitRoom
+                fitRoom - transportH.value else if (state.pinnedSheet != null) minOf(fitRoom, styleFit.value.picture) else fitRoom
             val fitHeight = lastFit[0]
-            val shownH = if (sheetFit > 0f) androidx.compose.ui.unit.lerp(setH, minOf(setH, fitHeight), sheetFit) else setH
+            // (another height while the sheet is up – another part of it: the picture goes there with the sheet's edge, it
+            // leapt there at once. As the sheet comes it is the end from the start, and the finger is followed as it is)
+            val fitNow by animateDpAsState(fitHeight, if (sheetFit > 0f && !draggingMonitor) panelMove() else androidx.compose.animation.core.snap(), label = "fitHeight")
+            val shownH = if (sheetFit > 0f) androidx.compose.ui.unit.lerp(setH, minOf(setH, fitNow), sheetFit) else setH
             // the transport when the sheet lies over it (a tall picture): not shown, not touched – a strip of its play button
             // showed between the picture and the sheet
             val room = sheetRoom
@@ -1751,7 +1770,8 @@ private fun KlippAppContent(
             val grownH = shownH + transportH.value + EDIT_ROW_H
             val side = sideRoom(windowW - 16.dp, grownH - 4.dp, picShape)
             val sideWanted = limits.beside && !state.typingInPanel && room == null
-            val sideF by animateFloatAsState(if (sideWanted) 1f else 0f, androidx.compose.animation.core.tween(220), label = "sideTransport")
+            // (along the sheet's own way; typing, a pinned sheet and another page move it on their own)
+            val sideF by besideClipSheet(state.inspecting && state.selected != null, sideWanted, clipWay)
             val gone = sideF
             androidx.compose.runtime.SideEffect { state.sideTransport = gone }
             val transportUnder = room != null && minOf(setH, fitHeight) + transportH.value > room + 8.dp + 1.dp
@@ -1773,8 +1793,10 @@ private fun KlippAppContent(
             val showDivider = sourceMedia == null && (if (motion.on) !motion.rowsGone else !state.typingInPanel) && !state.graphExpanded
             // (away for another reason than the keyboard, it is no part of Write's move)
             if (!showDivider && !motion.rowsGone) androidx.compose.runtime.SideEffect { motion.dividerPx = 0 }
-            if (showDivider) androidx.compose.runtime.key(shapeKey, onColor) { Box(Modifier.stepAside({ motion.fraction() }) { motion.dividerPx = it }) { MonitorHandle(
-                inspecting = state.inspecting && state.selected != null && onEdit,
+            // (what the grip takes for the clip sheet is no part of Write's move: the pages don't know of it, see UnderGrip)
+            val gripRest = with(density) { gripPx(0f) }
+            if (showDivider) androidx.compose.runtime.key(shapeKey, onColor) { Box(Modifier.gripRoom { motion.fraction() }.stepAside({ motion.fraction() }) { motion.dividerPx = gripRest }) { MonitorHandle(
+                sheet = { clipSheetThere(clipWay.value, page.value) },
                 onDrag = { dy ->
                     draggingMonitor = true
                     fun next(h: androidx.compose.ui.unit.Dp) = (h.coerceIn(MIN_MONITOR_H, maxMonitorH) + with(density) { dy.toDp() }).coerceIn(MIN_MONITOR_H, maxMonitorH)
@@ -1793,7 +1815,11 @@ private fun KlippAppContent(
                 },
             ) } }
             CompositionLocalProvider(LocalMonitorDivider provides showDivider) {
-                Pages(Modifier.weight(1f).fillMaxWidth())
+                UnderGrip(Modifier.weight(1f).fillMaxWidth().testTag("pages"), more = {
+                    if (!showDivider) 0 else motion.fraction().let { f ->
+                        steppedHeight(gripPx(clipSheetThere(clipWay.value, page.value)), f) - steppedHeight(gripPx(0f), f)
+                    }
+                }) { Pages(Modifier.fillMaxSize()) }
             }
         }
         }
@@ -1805,37 +1831,47 @@ private fun KlippAppContent(
         // program monitor in view, and the bar with it
         val sourceShown = sourceMedia?.let { m -> controller?.let { c -> c.revision; c.uriOf(m.id) } } != null
         // (in portrait the clip sheet has undo and redo in its head: the bar steps aside for it, the sheet gets its room)
-        val bottomBar by remember(sourceShown, landscape) { derivedStateOf {
+        val barButForClip by remember(sourceShown, landscape) { derivedStateOf {
             val tab = page.value.roundToInt()
             // The portrait gallery has its own controls down to the bottom
             // of the screen. The floating undo buttons covered Grab still.
             val gridOpen = tab == 1 && !state.simple && gs.grid && gs.active
-            (!sourceShown || tab != 0) && (landscape || (!gridOpen && !(state.inspecting && state.selected != null && tab == 0)))
+            (!sourceShown || tab != 0) && (landscape || !gridOpen)
         } }
-        AnimatedVisibility(
+        val bottomBar by remember(sourceShown, landscape) { derivedStateOf {
+            barButForClip && (landscape || !(state.inspecting && state.selected != null && page.value.roundToInt() == 0))
+        } }
+        // (it steps aside along the clip sheet's own way, for anything else on its own)
+        val barOwnWay = panelWay(barButForClip)
+        val barWay = remember(landscape, barOwnWay, clipWay) { derivedStateOf {
+            if (landscape) barOwnWay.value else barBesidePanel(barOwnWay.value, clipWay.value, page.value)
+        } }
+        PanelSlide(
             bottomBar,
-            enter = slideInVertically(spring(0.7f, 400f)) { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            way = barWay,
+            fade = true,
             modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(if (landscape) split else 1f),
         ) {
         Column(
-            Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+            // (on Write's foot while its keyboard comes and goes: the phone's own bar can change height after it)
+            Modifier.barFoot(motion, writeFoot, WindowInsets.navigationBars, EDIT_DOCK_SPACE)
                 .padding(start = 8.dp, end = 8.dp, bottom = 12.dp).fillMaxWidth(),
         ) {
             // (in landscape the chip floats over the timeline instead: under the picture there is room for the dock
             // only, and the chip lay over the transport's frame buttons)
-            if (!landscape) SelectionChip(state, { page.value })
+            if (!landscape) SelectionChip(state, { page.value }, withRow = true)
             // on the color page, while a node's tools show: undo and redo beside the tools' rail (which goes down to the
             // page's bottom), in line with the tool's main control
             val inTools by remember { derivedStateOf { page.value.roundToInt() == 1 && gs.active && !state.simple && colorDock.tools } }
-            val lead by animateDpAsState(if (inTools) ToolRailWidth else 0.dp, spring(0.8f, 500f), label = "undoLead")
+            // (the room beside the rail and the pill's shape are one move)
+            val toolsWay = panelWay(inTools)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.width(lead.coerceAtLeast(0.dp)))
-                UndoRedo(state, ::undo, ::redo, inPanel = inTools)
+                Spacer(Modifier.width(ToolRailWidth * toolsWay.value))
+                UndoRedo(state, ::undo, ::redo, inPanel = inTools, way = toolsWay)
                 Spacer(Modifier.width(8.dp))
                 Dock(state, { page.value }, audioTabs(mix, audioTools != null, audioTools?.trackFx != null && !state.simple,
                     controller?.let { c -> c.revision; c.snapshot.sequence?.audio?.any { t -> t.afx.any { it.on } } } == true), Modifier.weight(1f),
-                    colorDock = colorDock.takeIf { gs.active && !state.simple })
+                    colorDock = colorDock.takeIf { gs.active && !state.simple }, withRow = !landscape)
             }
         }
         }
@@ -1954,11 +1990,7 @@ private fun KlippAppContent(
 
         // the projects page slides in over everything
         if (controller != null) {
-            AnimatedVisibility(
-                showProjects,
-                enter = slideInVertically(spring(0.8f, 380f)) { it / 4 } + fadeIn(),
-                exit = slideOutVertically(spring(1f, 500f)) { it / 4 } + fadeOut(),
-            ) {
+            PanelSlide(showProjects, share = 0.25f, fade = true) {
                 val backend = remember(controller) { controllerProjects(controller) }
                 // the system back closes the page (it left the app)
                 androidx.activity.compose.BackHandler { showProjects = false }
@@ -2009,11 +2041,7 @@ private fun KlippAppContent(
         }
 
         // settings slide in over everything (even without an engine)
-        AnimatedVisibility(
-            showAppSettings,
-            enter = slideInVertically(spring(0.8f, 380f)) { it / 4 } + fadeIn(),
-            exit = slideOutVertically(spring(1f, 500f)) { it / 4 } + fadeOut(),
-        ) {
+        PanelSlide(showAppSettings, share = 0.25f, fade = true) {
             androidx.activity.compose.BackHandler { showAppSettings = false }
             SettingsScreen(
                 onClose = { showAppSettings = false },
@@ -2034,11 +2062,7 @@ private fun KlippAppContent(
             )
         }
 
-        AnimatedVisibility(
-            videoPicker,
-            enter = slideInVertically(spring(0.8f, 380f)) { it / 4 } + fadeIn(),
-            exit = slideOutVertically(spring(1f, 500f)) { it / 4 } + fadeOut(),
-        ) {
+        PanelSlide(videoPicker, share = 0.25f, fade = true) {
             androidx.activity.compose.BackHandler { videoPicker = false }
             VideoPickerScreen(
                 onImport = { uris ->
@@ -2272,16 +2296,69 @@ private fun SplitHandle(onDrag: (Float) -> Unit, onEnd: () -> Unit, onReset: () 
     ) { Box(Modifier.size(4.dp, 40.dp).clip(RoundedCornerShape(2.dp)).background(K.OutlineVar)) }
 }
 
-/** The grip under the transport: drag to make the picture taller or shorter; double tap = back to the project's shape. */
+/** The grip's height (px), the clip sheet having come [sheet] (0..1) of its way: 14 dp without it, 28 dp over it. */
+internal fun androidx.compose.ui.unit.Density.gripPx(sheet: Float): Int = between(14.dp.roundToPx(), 28.dp.roundToPx(), sheet)
+
+/**
+ * The grip's room in the editor's column: always the low grip's, stepped aside as far as [gone]. What the grip is higher
+ * than that with the clip sheet reaches down below its room, seen and touched there, where [UnderGrip] makes way for it.
+ * Outside [stepAside], whose clip is then the whole grip's.
+ */
+internal fun Modifier.gripRoom(gone: () -> Float): Modifier = layout { m, c ->
+    val p = m.measure(c)
+    layout(p.width, steppedHeight(gripPx(0f), gone())) { p.place(0, 0) }
+}
+
+/**
+ * What lies under the grip: always as high as with the low grip, which is all the room the grip takes ([gripRoom]). While
+ * the grip is [more] px higher than that, [content] is only placed lower, its foot out of sight under the page's – measured
+ * with every frame of the clip sheet's way, the timeline and the sheet took longer than a frame. What must be seen whole
+ * over the foot leaves that room: [aboveGripFoot]. [more] is read as it is placed, never as it is measured: read there, the
+ * pages were measured for the new grip in the old room, and then once more. (A box of its own: the pages compose anew each
+ * time they are themselves laid out.)
+ */
 @Composable
-private fun MonitorHandle(inspecting: Boolean, onDrag: (Float) -> Unit, onEnd: () -> Unit, onReset: () -> Unit) {
+internal fun UnderGrip(modifier: Modifier, more: androidx.compose.ui.unit.Density.() -> Int, content: @Composable () -> Unit) {
+    Box(
+        modifier
+            // (cut at the foot alone: the loupe and the captions' panel reach up over the page, see Pages)
+            .drawWithContent { clipRect(top = -FAR_UP) { this@drawWithContent.drawContent() } }
+            .layout { m, c ->
+                val p = m.measure(c)
+                layout(p.width, p.height) { p.place(0, more()) }
+            },
+        propagateMinConstraints = true,
+    ) { content() }
+}
+/** Higher (px) than any window. */
+private const val FAR_UP = 100_000f
+
+/** The clip sheet's content in [UnderGrip]: it ends where the page is seen to end with the high grip, from the first frame. */
+internal fun Modifier.aboveGripFoot(): Modifier = layout { m, c ->
+    val h = (c.maxHeight - (gripPx(1f) - gripPx(0f))).coerceAtLeast(0)
+    val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+    layout(p.width, c.maxHeight) { p.place(0, 0) }
+}
+
+/**
+ * The grip under the transport: drag to make the picture taller or shorter; double tap = back to the project's shape.
+ * [sheet]: how far (0..1) the clip sheet has come, where the grip is higher. Read in layout only: what lies under the grip
+ * moves with the sheet, and nothing is composed for it, nor measured (see [UnderGrip]).
+ */
+@Composable
+internal fun MonitorHandle(sheet: () -> Float, onDrag: (Float) -> Unit, onEnd: () -> Unit, onReset: () -> Unit) {
     // (the gestures stay while the handle does: they call the latest lambdas – the shape the height is kept for changes
     // with the project)
     val drag by rememberUpdatedState(onDrag)
     val end by rememberUpdatedState(onEnd)
     val reset by rememberUpdatedState(onReset)
     Box(
-        Modifier.fillMaxWidth().height(if (inspecting) 28.dp else 14.dp)
+        Modifier.fillMaxWidth()
+            .layout { m, c ->
+                val h = c.constrainHeight(gripPx(sheet()))
+                val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+                layout(p.width, h) { p.place(0, 0) }
+            }
             .pointerInput(Unit) { detectVerticalDragGestures(onDragEnd = { end() }, onDragCancel = { end() }) { ch, dy -> ch.consume(); drag(dy) } }
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { reset() }) }
             .testTag("monitorHandle"),

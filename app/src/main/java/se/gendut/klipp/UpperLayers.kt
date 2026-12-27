@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -76,6 +77,8 @@ fun UpperLayers(
      */
     stackOnlyRendered: Boolean = false,
     playback: se.gendut.klipp.engine.ProgramPlayback? = null,
+    /** The whole picture's size on the layers' surfaces, whatever size the monitor has (null: the monitor's). */
+    buffer: IntSize? = null,
 ) {
     // which player shows a clip: as the main player's composition was planned; how it looks: the newest grades
     val planGrades = playback?.planGrades
@@ -140,7 +143,7 @@ fun UpperLayers(
             }
         }
         // (diagnostics mode 1: the main player alone, see CutTrace)
-        if (handoff != null && se.gendut.klipp.engine.CutTrace.mode != 1) key("klippbyten") { LayerVideo(handoff, plan, controller, state, main, gradeOf, handoffLook, handoff = true) }
+        if (handoff != null && se.gendut.klipp.engine.CutTrace.mode != 1) key("klippbyten") { LayerVideo(handoff, plan, controller, state, main, gradeOf, handoffLook, handoff = true, buffer = buffer) }
         // back-to-back segments (a dissolve's two halves, clips next to each other in an upper track): two players
         // taking turns, see Alternate
         for (layer in uppers) {
@@ -154,7 +157,7 @@ fun UpperLayers(
             key(generation.intValue) {
                 LayerVideo(part, plan, controller, state, main, gradeOf, look, repeated = repeated,
                     planName = layer.name, covered = covered, playback = playback, faults = faults,
-                    restart = { generation.intValue++ })
+                    restart = { generation.intValue++ }, buffer = buffer)
             }
             }
             // (its pictures with transparency – a logo – under the tracks above: drawn last, a logo on V2 lay over V3's film
@@ -259,6 +262,7 @@ private fun LayerVideo(
     restart: (() -> Unit)? = null,
     covered: CoveredCuts? = null,
     playback: se.gendut.klipp.engine.ProgramPlayback? = null,
+    buffer: IntSize? = null,
 ) {
     val ctx = LocalContext.current
     // (how early each frame may go out: up to the layer's threshold, but never far earlier than the frame before it)
@@ -314,8 +318,9 @@ private fun LayerVideo(
     // where the player waits for segment k: the pre-roll's start, or the segment's own start without pre-roll
     fun waitMs(k: Int): Long = if (Preroll.off) preMs[k] else 0L
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
-    // Opening Picture can resize the texture while a paused frame is held.
-    // Re-pick the same slot at the settled size, so Play cannot briefly
+    // The texture keeps its size when the monitor gets another (see buffer), but not when the
+    // file's own shape becomes known or the next clip has another, also while a paused frame
+    // is held. Re-pick the same slot at the settled size, so Play cannot briefly
     // display the old buffer cropped to a different viewport.
     var resize by remember(player) { mutableIntStateOf(0) }
     // (a layer without a pick too – at the timeline's own rate: a paused player given a surface of another size draws the
@@ -1292,13 +1297,21 @@ private fun LayerVideo(
             // a dedicated non-opaque TextureView: without a frame (yet) the layer below shows, never black
             androidx.compose.ui.viewinterop.AndroidView(
                 factory = { c -> android.view.TextureView(c).apply { isOpaque = false; player.setVideoTextureView(this); view = this } },
-                modifier = Modifier.fillMaxSize(),
+                // (one size however large the monitor is: resized with it, a paused player drew the next frame it held on
+                // the texture until its own had been picked again)
+                modifier = Modifier.fillMaxSize().heldSize(buffer?.let { fittedIn(it, vw, vh) }),
                 onRelease = { v -> player.clearVideoTextureView(v) },
             )
             // diagnostics mode 3 (CutTrace): the edit point layer marks itself, so a screen recording shows when it is seen
             if (handoff && se.gendut.klipp.engine.CutTrace.mode == 3) Box(Modifier.align(Alignment.TopStart).size(androidx.compose.ui.unit.Dp(24f)).then(androidx.compose.ui.Modifier.drawBehind { drawRect(androidx.compose.ui.graphics.Color.Red) }))
         }
     }
+}
+
+/** The size (whole px) of a [w]×[h] picture fitted inside [frame]. */
+internal fun fittedIn(frame: IntSize, w: Float, h: Float): IntSize {
+    val f = min(frame.width / w, frame.height / h)
+    return IntSize(Math.round(w * f).coerceAtLeast(1), Math.round(h * f).coerceAtLeast(1))
 }
 
 /**

@@ -100,7 +100,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -203,35 +202,31 @@ object AppLife {
 }
 
 /**
- * A resized monitor (the handle, rotation) shows the paused frame drawn at the old size and shifted until the player
- * renders again: once the size has settled, the frame is drawn anew.
+ * The paused frame drawn anew for a surface that is new or has got another size ([buffer]): with the monitor itself (opened,
+ * full screen), another [format], or a texture's. Not when the monitor is made larger or smaller: the surface keeps its
+ * size and its frame then, and a frame drawn again could only be seen as a blink.
  */
 @Composable
-fun Modifier.redrawOnResize(playback: ProgramPlayback, state: EditorState): Modifier {
-    // (read in the effect only: the picture isn't composed again for each size on the way)
-    val size = remember { mutableStateOf(IntSize.Zero) }
-    val player by androidx.compose.runtime.rememberUpdatedState(playback)
-    val editor by androidx.compose.runtime.rememberUpdatedState(state)
-    LaunchedEffect(Unit) {
-        snapshotFlow { size.value }.collectLatest {
-            if (it == IntSize.Zero) return@collectLatest
-            // (Write's keyboard moves the picture: drawn anew when it has arrived, see WriteMotion)
-            editor.writeMotion.arrived()
-            // the surface's new size reaches the player's video pipeline a moment later (its own thread): once soon, and
-            // again when it has surely arrived
-            kotlinx.coroutines.delay(150)
-            if (!editor.playing) player.redraw()
-            kotlinx.coroutines.delay(350)
-            if (!editor.playing) player.redraw()
-            // a paused pick under way (a project just opened, its frame being chosen): the frame it ends with can still be
-            // drawn for the old size – once it is done, a frame is drawn again (on the vivo the picture stayed a narrow strip
-            // of the old monitor's shape after a portrait project, until the playhead moved)
-            kotlinx.coroutines.withTimeoutOrNull(4000) { snapshotFlow { player.picking }.first { !it } }
-            kotlinx.coroutines.delay(250)
-            if (!editor.playing) player.redraw()
-        }
+private fun RedrawForSurface(playback: ProgramPlayback, state: EditorState, format: IntSize, buffer: IntSize?) {
+    val drawnFor = remember { arrayOfNulls<IntSize>(1) }
+    LaunchedEffect(playback, format, buffer) {
+        val fresh = drawnFor[0] != format
+        drawnFor[0] = format
+        // the surface's new size reaches the player's video pipeline a moment later (its own thread): once soon, and
+        // again when it has surely arrived
+        kotlinx.coroutines.delay(150)
+        if (!state.playing) playback.redraw()
+        // (a texture for the surface or back: the player is loaded again for it, see ProgramMonitor)
+        if (!fresh) return@LaunchedEffect
+        kotlinx.coroutines.delay(350)
+        if (!state.playing) playback.redraw()
+        // a paused pick under way (a project just opened, its frame being chosen): the frame it ends with can still be
+        // drawn for the old size – once it is done, a frame is drawn again (on the vivo the picture stayed a narrow strip
+        // of the old monitor's shape after a portrait project, until the playhead moved)
+        kotlinx.coroutines.withTimeoutOrNull(4000) { snapshotFlow { playback.picking }.first { !it } }
+        kotlinx.coroutines.delay(250)
+        if (!state.playing) playback.redraw()
     }
-    return this.then(Modifier.onSizeChanged { size.value = it })
 }
 
 @OptIn(UnstableApi::class)
@@ -331,7 +326,7 @@ fun ProgramMonitor(
                     }
                     cover.image = null
                 }
-                cover.image?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("surfaceCover"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
+                cover.image?.let { StandInImage(it.image, "surfaceCover") }
                 })
                 // (recorded as drawn: while the picture is copied it is shown from a window of its own, see CaptureMirror)
                 val overLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
@@ -540,18 +535,23 @@ fun PlaybackSync(
     var pauseSnap by remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
     // the playhead playback wrote last: a pause snaps only if nothing else moved it meanwhile (scrub, step, seek)
     val loopHead = remember { floatArrayOf(-1f) }
-    LaunchedEffect(state.playing) {
+    // A natural caption stop pauses before seeking back. Pausing again at the seek
+    // destination would make the mixer reuse a session from the end of the line.
+    val captionReturn = remember(playback) { CaptionReturn() }
+    LaunchedEffect(state.playing, state.captionPreview) {
         // the display refresh rate follows the project frame rate during playback (smooth playback, see DisplayRate)
         (ctx as? android.app.Activity)?.let { se.gendut.klipp.engine.DisplayRate.apply(it, if (state.playing) controller.snapshot.fps else null) }
         // scrub frames aren't built during playback (the decoder is needed for the picture)
         se.gendut.klipp.engine.ScrubFrames.paused = state.playing
         if (state.playing) {
+            captionReturn.starting()
             runCatching { if (playback.player.isScrubbingModeEnabled) playback.player.isScrubbingModeEnabled = false }
             val fps0 = controller.snapshot.fps.takeIf { it > 0.0 } ?: 25.0
             var key = loopKey()
             // (a voice-over is one take from where it began: a loop would start the film over under it)
-            fun readLoop() = loopRange().takeIf { !playback.recordingMute }.also {
-                playback.loopBoundaryUs = monitorLoopBoundary(it?.endInclusive, fps0)
+            val preview = state.captionPreview
+            fun readLoop() = loopRange().takeIf { preview == null && !playback.recordingMute }.also {
+                playback.loopBoundaryUs = monitorLoopBoundary(preview?.end ?: it?.endInclusive, fps0)
             }
             var range = readLoop()
             // (outside the stretch, or on its last frame: from its start)
@@ -585,6 +585,19 @@ fun PlaybackSync(
                 // (never past the film's end: played to the end the player's position ran on a little (a sound or an
                 // upper layer's hidden tail is longer) – the playhead stood after the end and the picture went black)
                 val end = controller.snapshot.sequence?.duration?.takeIf { it > 0.0 }
+                // A caption listen takes precedence over both the clip loop and the film loop.
+                // While a seek prepares the player can still report its previous position.
+                if (preview != null && (p.isPlaying || p.playbackState == Player.STATE_ENDED) &&
+                    state.captionPreview === preview && state.finishCaptionPreview(pos, p.playbackState == Player.STATE_ENDED || (end != null && pos >= end))) {
+                    // The loop gate holds the last frame before its limit. Release it and
+                    // seek explicitly, as on a manual pause, before the next effect runs.
+                    captionReturn.finish(pos, playback::pause) {
+                        playback.loopBoundaryUs = Long.MAX_VALUE
+                        pauseSnap = state.playhead
+                        playback.seek(playheadSec(state.playhead, fps0), moves = true)
+                    }
+                    return@LaunchedEffect
+                }
                 if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) { state.playhead = (if (end != null) minOf(pos, end) else pos).toFloat(); loopHead[0] = state.playhead }
                 // going round in a stretch: another clip chosen (or the page turned) asks anew; at the stretch's end – half
                 // a frame early, so the next clip's first frame never shows – back to its start, still playing
@@ -626,6 +639,7 @@ fun PlaybackSync(
             playback.loopBoundaryUs = Long.MAX_VALUE
             // (the effect that played is cancelled when playing turns off – the pause is handled here)
             val wasPlaying = playback.wantsPlayback
+            if (captionReturn.alreadyPaused(wasPlaying)) return@LaunchedEffect
             // (F68: the playhead where playback left it – moved by nothing else – is where the sound paused)
             playback.pause(state.playhead.takeIf { it == loopHead[0] }?.toDouble())
             if (wasPlaying && playback.hasContent && state.playhead == loopHead[0]) {
@@ -1582,42 +1596,19 @@ fun ProgramStack(
             if (!state.playing && !playback.frameShown) playback.reload(state.monitorTime())
         }
         val standIn = cover ?: remember { SurfaceCover() }
-        val maximum = rememberProgramBuffer(controller)
-        // Keep the existing surface and its last frame while dragging. Commit one
-        // new size after the gesture, before redrawOnResize repaints a paused frame.
-        // ([measured] is never read in composition: it changes with every frame while Write's keyboard moves)
-        val measured = remember { mutableStateOf(IntSize.Zero) }
-        var settled by remember { mutableStateOf(IntSize.Zero) }
-        LaunchedEffect(state) { settledSizes({ measured.value }, state.writeMotion) { settled = it } }
-        val sizes = remember { MonitorSizes() }
-        val want = sizes.pick(maximum, settled, texture, fullscreen, state.playing)
-        // a new surface or format starts with its own size; another size for the surface that stands is a change to hide
-        var buffer by remember(texture, fullscreen, maximum) { mutableStateOf(want) }
-        var sized by remember { mutableStateOf(false) }
-        ProgramSurface(playback.player, texture,
-            Modifier.fillMaxSize().onSizeChanged { measured.value = it }.redrawOnResize(playback, state),
-            buffer, standIn, playback)
-        // The surface gets its new size behind its own picture: the frame drawn for the old size stood small in a corner,
-        // or cropped, until the player had drawn again (a third of a second on the vivo). The same picture stands in
-        // when full screen opens or closes (see SurfaceCover.handOver).
-        LaunchedEffect(want, texture, fullscreen, maximum) {
-            val first = !sized
-            sized = settled != IntSize.Zero
-            val resized = want != buffer
-            if (resized) {
-                if (!first && !state.playing && standIn.standing == null) {
-                    standIn.standing = standIn.take(texture, state.monitorTime())
-                    // (on the screen before the surface changes)
-                    if (standIn.standing != null) repeat(3) { androidx.compose.runtime.withFrameNanos { } }
-                }
-                buffer = want
-            }
+        // (never the monitor's size: a paused surface in sight isn't given another one – see [editorBufferSize])
+        val buffer = rememberProgramBuffer(controller, full = texture || fullscreen)
+        ProgramSurface(playback.player, texture, Modifier.fillMaxSize(), buffer, standIn, playback)
+        RedrawForSurface(playback, state, IntSize(sequence?.width ?: 0, sequence?.height ?: 0), buffer)
+        // When full screen opens or closes the picture shown before stands in for the new surface (see SurfaceCover.handOver)
+        // until the player has drawn on that.
+        LaunchedEffect(texture, fullscreen, buffer) {
             if (standIn.standing == null) return@LaunchedEffect
             val before = se.gendut.klipp.engine.FrameHook.drawn?.count ?: 0
             fun late() = standIn.standing?.outdated(state) != false
-            fun drawn() = late() || se.gendut.klipp.engine.FrameHook.drawn?.let { it.count > before && (want == null || it.width == want.width && it.height == want.height) } == true
+            fun drawn() = late() || se.gendut.klipp.engine.FrameHook.drawn?.let { it.count > before && (buffer == null || it.width == buffer.width && it.height == buffer.height) } == true
             kotlinx.coroutines.withTimeoutOrNull(2500) {
-                var wait = if (resized) 150L else 600L
+                var wait = 600L
                 while (!drawn()) {
                     val asked = android.os.SystemClock.elapsedRealtime()
                     while (!drawn() && android.os.SystemClock.elapsedRealtime() - asked < wait) kotlinx.coroutines.delay(16)
@@ -1633,15 +1624,7 @@ fun ProgramStack(
             }
             standIn.standing = null
         }
-        standIn.standing?.takeIf { !it.whole }?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("surfaceStandIn"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
-        // a new size of the surface's own (another format, another window): the standing frame is drawn again for it
-        var lastBuffer by remember { mutableStateOf(buffer) }
-        LaunchedEffect(buffer) {
-            if (buffer == lastBuffer) return@LaunchedEffect
-            lastBuffer = buffer
-            kotlinx.coroutines.delay(150)
-            if (!state.playing) playback.redraw()
-        }
+        standIn.standing?.takeIf { !it.whole }?.let { StandInImage(it.image, "surfaceStandIn") }
         between()
         // The surface can retain its previous frame when entering a gap.
         if (noVideo) Box(Modifier.fillMaxSize().background(Color.Black).testTag("noVideo"))
@@ -1650,7 +1633,9 @@ fun ProgramStack(
         UpperLayers(controller, state, playback.player, playback = playback, gradeOf = { gs?.grades?.get(it) },
             look = se.gendut.klipp.engine.LookOrder.layerLook(path, playback.look),
             handoffLook = se.gendut.klipp.engine.LookOrder.handoffLook(path, playback.look),
-            gradesKey = gs?.revision, titles = !screen, stackOnlyRendered = se.gendut.klipp.engine.LookOrder.stackOnlyRendered(path))
+            gradesKey = gs?.revision, titles = !screen, stackOnlyRendered = se.gendut.klipp.engine.LookOrder.stackOnlyRendered(path),
+            // (their surfaces too have one size in the editor, also while the main one is a texture)
+            buffer = rememberProgramBuffer(controller, full = fullscreen))
     }
     // (the matte outside the look, as in the export: its bars stay black)
     if (screen) { MatteOverlay(state); ProgramTitles(controller, state, playback.planGrades::get, playback.planGrades) }
@@ -1670,7 +1655,7 @@ fun ProgramStack(
     if (cover != null) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { cover.at = it })
         PictureChange(controller, playback, state, cover)
-        cover.standing?.takeIf { it.whole }?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("wholeStandIn"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
+        cover.standing?.takeIf { it.whole }?.let { StandInImage(it.image, "wholeStandIn") }
     }
 }
 
@@ -1696,11 +1681,8 @@ internal fun lowerPreviewShort(source: Int, setting: Int): Int? {
 }
 
 /**
- * The program surface's own size (px): the largest the picture can be shown on this screen (full screen, either way
- * round), at most the sequence's own – the same whatever size the monitor has. The system scales it to the view: a
- * monitor made larger or smaller (its handle, the clip sheet, a rotation) shows the standing frame at its new size at
- * once – with the view's own size the frame drawn for the old size stood small in a corner until the player had drawn
- * a new one – and a zoomed picture stays sharp. Null: unknown (the view's own size then).
+ * The program surface's full size (px), in full screen and zoomed: the largest the picture can be shown on this screen
+ * (either way round), at most the sequence's own. Null: unknown (the view's own size then).
  */
 internal fun programBufferSize(seqW: Int, seqH: Int, winW: Int, winH: Int): androidx.compose.ui.unit.IntSize? {
     if (seqW <= 0 || seqH <= 0 || winW <= 0 || winH <= 0) return null
@@ -1712,51 +1694,38 @@ internal fun programBufferSize(seqW: Int, seqH: Int, winW: Int, winH: Int): andr
     return androidx.compose.ui.unit.IntSize(even(seqW * k), even(seqH * k))
 }
 
+/** As many pixels as 1280×720 has (see [editorBufferSize]). */
+private const val EDITOR_PIXELS = 1280 * 720
+
 /**
- * A SurfaceView larger than the monitor can stall the UI waiting for the
- * renderer on every refresh. Size it for the visible pixels, with the same
- * aspect and even dimensions as the fullscreen buffer. Zoom uses a texture
- * and needs the full image even when the monitor itself is small.
- * In sixteenths of the full size: a few pixels' change of the monitor is no new surface.
+ * The size (px) of the editor's program surface: the sequence's own, at most [EDITOR_PIXELS] in its shape. It goes by the
+ * format alone, never by the monitor or the window: a paused surface given another size shows the frame it holds cropped
+ * or in a corner until the player has drawn again, so it isn't given one – the system scales the picture to the view.
+ *
+ * Not the full size: a full-size surface behind a small monitor can make the UI wait for the renderer. This is about a
+ * phone's width of a landscape picture, and more than the monitor shows of an upright one unless it is at its largest.
  */
-internal fun monitorBufferSize(maximum: IntSize?, viewport: IntSize, texture: Boolean, fullscreen: Boolean = false): IntSize? {
-    // FullViewer first measures in the editor orientation. A temporary smaller
-    // buffer can leave the first paused frame in a corner after rotation.
-    if (maximum == null || texture || fullscreen || viewport.width <= 0 || viewport.height <= 0) return maximum
-    val scale = kotlin.math.ceil(maxOf(viewport.width.toDouble() / maximum.width, viewport.height.toDouble() / maximum.height) * 16 - 0.02) / 16 // (a rounded pixel over a step is on it)
-    if (scale >= 1.0) return maximum
-    fun even(n: Int) = (2 * kotlin.math.ceil(n * scale / 2).toInt()).coerceIn(2, n)
-    return IntSize(even(maximum.width), even(maximum.height))
+internal fun editorBufferSize(seqW: Int, seqH: Int): IntSize? {
+    if (seqW <= 0 || seqH <= 0) return null
+    val k = minOf(1.0, kotlin.math.sqrt(EDITOR_PIXELS / (seqW.toDouble() * seqH)))
+    fun even(v: Double) = (Math.round(v).toInt() and 1.inv()).coerceAtLeast(2)
+    return IntSize(even(seqW * k), even(seqH * k))
 }
 
 /**
- * The monitor's surface size over time ([monitorBufferSize]): a new size is a new surface buffer and the picture drawn
- * again, so it stands while playing, and shrinks only when the monitor is clearly smaller (a tenth), not back and forth
- * around a step.
+ * The size a program surface has for as long as it stands, from before it is measured: the editor's ([editorBufferSize]),
+ * or with [full] (full screen; a texture, which can be zoomed) the largest this screen has use for, as it was when the
+ * surface came – a window made larger or smaller meanwhile (split screen) changes nothing.
  */
-internal class MonitorSizes {
-    private var maximum: IntSize? = null
-    private var held: IntSize? = null
-
-    fun pick(maximum: IntSize?, viewport: IntSize, texture: Boolean, fullscreen: Boolean, playing: Boolean): IntSize? {
-        val fit = monitorBufferSize(maximum, viewport, texture, fullscreen)
-        // (another format, a texture, full screen, not measured yet: as it is, and nothing to hold on to)
-        if (maximum == null || texture || fullscreen || viewport.width <= 0 || viewport.height <= 0) { held = null; return fit }
-        val now = held.takeIf { this.maximum == maximum }
-        this.maximum = maximum
-        val keep = now != null && fit != null && (playing || (fit.width <= now.width &&
-            monitorBufferSize(maximum, IntSize((viewport.width * 1.1).toInt(), (viewport.height * 1.1).toInt()), false)!!.width >= now.width))
-        return (if (keep) now else fit).also { held = it }
-    }
-}
-
 @Composable
-internal fun rememberProgramBuffer(controller: se.gendut.klipp.engine.ProjectController): androidx.compose.ui.unit.IntSize? {
+internal fun rememberProgramBuffer(controller: se.gendut.klipp.engine.ProjectController, full: Boolean): IntSize? {
     val q = controller.snapshot.playable().sequence
     val win = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val w = q?.width ?: 0
     val h = q?.height ?: 0
-    return remember(w, h, win) { programBufferSize(w, h, win.width, win.height) }
+    // (kept in a plain array: a size not known yet – no window – is asked for again)
+    val held = remember(w, h, full) { arrayOfNulls<IntSize>(1) }
+    return held[0] ?: (if (full) programBufferSize(w, h, win.width, win.height) else editorBufferSize(w, h)).also { held[0] = it }
 }
 
 /** Keep the old stack intact through capture, including when only the monitor surface changes. */
@@ -1946,14 +1915,35 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
             commit()
         }
     }
-    picture?.let { image ->
-        Canvas(Modifier.fillMaxSize().background(Color.Black).testTag("pictureSwitch")) {
-            val rect = crop
-            if (rect == null) drawImage(image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
-            else drawImage(image, dstOffset = androidx.compose.ui.unit.IntOffset(rect.left.toInt(), rect.top.toInt()),
-                dstSize = IntSize(kotlin.math.ceil(rect.width).toInt(), kotlin.math.ceil(rect.height).toInt()))
-        }
+    picture?.let { PictureStandIn(it, crop) }
+}
+
+/**
+ * [image] standing in for the monitor's picture: all of it, or the [part] of it a zoomed monitor showed – as fractions of
+ * the picture, so it lies right also when the monitor changes size meanwhile.
+ */
+@Composable
+internal fun PictureStandIn(image: ImageBitmap, part: androidx.compose.ui.geometry.Rect?) {
+    Canvas(Modifier.fillMaxSize().background(Color.Black).testTag("pictureSwitch")) {
+        if (part == null) { drawImage(image, dstSize = IntSize(size.width.toInt(), size.height.toInt())); return@Canvas }
+        // (whole pixels, outwards; a hundredth for the rounding of the fractions)
+        fun from(v: Float) = kotlin.math.floor(v + 0.01f).toInt()
+        fun to(v: Float) = kotlin.math.ceil(v - 0.01f).toInt()
+        val x = from(part.left * size.width)
+        val y = from(part.top * size.height)
+        drawImage(image, dstOffset = androidx.compose.ui.unit.IntOffset(x, y),
+            dstSize = IntSize((to(part.right * size.width) - x).coerceAtLeast(1), (to(part.bottom * size.height) - y).coerceAtLeast(1)))
     }
+}
+
+/**
+ * A copy of the program surface standing in for another one (full screen, zooming), over the whole monitor. Black behind
+ * it: where the film has nothing (beside a clip that doesn't fill the frame) the player's pixels are transparent. The
+ * surface itself ignores that and shows black, but a copy of it keeps it, and what changes underneath was seen there.
+ */
+@Composable
+internal fun StandInImage(image: ImageBitmap, tag: String) {
+    Image(image, null, Modifier.fillMaxSize().background(Color.Black).testTag(tag), contentScale = ContentScale.FillBounds)
 }
 
 /** A picture standing in for a surface, taken with the playhead at [place]. */
@@ -1992,7 +1982,7 @@ class SurfaceCover {
     internal var fixedTexture = false
     internal var nextBlend by mutableStateOf<Boolean?>(null)
     var image by mutableStateOf<StandingPicture?>(null)
-    /** The same for a surface that gets another size, or is replaced by full screen's (and back). */
+    /** The same for a surface that is replaced by full screen's (and back). */
     var standing by mutableStateOf<StandingPicture?>(null)
 
     /** Before full screen opens or closes: the picture now stands in for the new surface until that has drawn. */
@@ -2046,10 +2036,12 @@ class SurfaceCover {
             val p = c.positionInWindow()
             val b = c.boundsInWindow()
             val r = if (texture && crop != null) {
-                // A zoomed monitor shows just this part of the stack.
+                // A zoomed monitor shows just this part of the stack (in fractions of it, see [PictureStandIn]).
                 val a = c.windowToLocal(b.topLeft)
                 val z = c.windowToLocal(b.bottomRight)
-                crop(androidx.compose.ui.geometry.Rect(a, z))
+                val sw = c.size.width.coerceAtLeast(1).toFloat()
+                val sh = c.size.height.coerceAtLeast(1).toFloat()
+                crop(androidx.compose.ui.geometry.Rect(a.x / sw, a.y / sh, z.x / sw, z.y / sh))
                 android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
             } else {
                 if (kotlin.math.abs(b.width - c.size.width) > 2f || kotlin.math.abs(b.height - c.size.height) > 2f) return null
@@ -2086,6 +2078,7 @@ class SurfaceCover {
 
     /** [grab], as the standing picture of the place [at]. */
     suspend fun take(texture: Boolean, at: Double): StandingPicture? = grab(texture)?.let { StandingPicture(it, at) }
+
     internal var surfaceView: android.view.SurfaceView? = null
     internal var textureView: android.view.TextureView? = null
 
@@ -2116,7 +2109,7 @@ class SurfaceCover {
 @Composable
 fun ProgramSurface(
     player: Player, texture: Boolean, modifier: Modifier = Modifier,
-    /** The surface's own size (see [programBufferSize]); null: the view's. */
+    /** The surface's own size (see [rememberProgramBuffer]); null: the view's. */
     buffer: androidx.compose.ui.unit.IntSize? = null,
     cover: SurfaceCover? = null,
     playback: ProgramPlayback? = null,
@@ -2165,10 +2158,11 @@ fun ProgramSurface(
                 }
             }
         },
-        modifier = modifier,
+        // (a TextureView can't keep a buffer of another size than its own through a resize: it is given the buffer's size)
+        modifier = modifier.heldSize(buffer),
         onRelease = { if (cover?.textureView === it) cover.textureView = null },
     )
-    // a new fixed size (another format, another window): the surface gets it
+    // a new fixed size (another format): the surface gets it
     LaunchedEffect(buffer) {
         val tv = cover?.textureView
         val s = surface ?: return@LaunchedEffect
@@ -2185,9 +2179,26 @@ fun ProgramSurface(
 }
 
 /**
- * The program player's SurfaceView with a fixed size of its own ([buffer], see [programBufferSize]): the system scales
- * it to the view. Otherwise as Media3's own PlayerSurface (its API 34 resize workaround included; a player is taken off
- * the view only when another one comes).
+ * Laid out at [size] whatever room it is given, and scaled to that room: a TextureView whose own size – and with it its
+ * buffer – never follows the monitor's. (Null: as large as its room.)
+ */
+internal fun Modifier.heldSize(size: IntSize?): Modifier = if (size == null) this else layout { m, c ->
+    val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(size.width, size.height))
+    val w = c.maxWidth
+    val h = c.maxHeight
+    layout(w, h) {
+        p.placeWithLayer(0, 0) {
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            scaleX = w.toFloat() / size.width
+            scaleY = h.toFloat() / size.height
+        }
+    }
+}
+
+/**
+ * The program player's SurfaceView with a fixed size of its own ([buffer], see [rememberProgramBuffer]) from the moment it
+ * is made: the system scales it to the view. It gets another size with another format only. Otherwise as Media3's own
+ * PlayerSurface (its API 34 resize workaround included; a player is taken off the view only when another one comes).
  */
 @OptIn(UnstableApi::class)
 @Composable

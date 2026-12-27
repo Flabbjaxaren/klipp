@@ -24,11 +24,30 @@ internal fun openCaptionWrite(state: EditorState, id: Long, keyboard: Boolean, f
     return true
 }
 
+/** How much before its edge a caption counts as begun or ended (s): the monitor's own margin. */
+private const val CAPTION_EDGE_S = 5e-4
+
+/**
+ * The picture at the playhead has [c] (if its track is shown): by the edges the monitor draws it by, not its own times –
+ * with an edge between two frames Write opened the caption before the one seen. On the film's end itself there is none: a
+ * new line can be written there. [t]: the monitor's time, given when many are asked about.
+ */
+internal fun EditorState.pictureHas(c: UiCaption, t: Double = monitorTime()): Boolean =
+    t >= (c.shown?.start ?: playheadSec(c.start)) - CAPTION_EDGE_S && t < (c.shown?.end ?: playheadSec(c.end)) - CAPTION_EDGE_S &&
+        playhead < projectEnd - 1e-4f
+
+/** The caption on [track] (null: on any) at the playhead, as the monitor shows it. [except]: this one doesn't count. */
+internal fun EditorState.captionInPicture(track: Long?, except: Long? = null): UiCaption? {
+    val t = monitorTime()
+    return captions.firstOrNull { (track == null || it.track == track) && it.id != except && pictureHas(it, t) }
+}
+
 /** The Write tab: the line not saved yet, else the caption at the playhead, else the gap it stands in. */
 internal fun openCaptionWriteHere(state: EditorState, from: CaptionsPart?) {
     val track = captionEditTrack(state, state.props?.captionTracks.orEmpty())
-    val here = state.captions.firstOrNull { (track == null || it.track == track) && state.playhead >= it.start - 1e-4f && state.playhead < it.end - 1e-4f }
+    // (stopped first: a standing monitor goes by whole frames)
     state.playing = false
+    val here = state.captionInPicture(track)
     // (the sheet's track, not that of a caption still selected under it)
     state.clearSelection()
     when {

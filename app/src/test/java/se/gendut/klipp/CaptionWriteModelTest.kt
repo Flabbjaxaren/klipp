@@ -159,6 +159,38 @@ class CaptionWriteModelTest {
         assertEquals("still selected", 1L, st.selectedCaption)
     }
 
+    @Test fun doneGoesToTheTimelineAndABlockedDoneKeepsTheWayBack() {
+        val st = editor(a, b).st
+        val w = st.captionWrite
+        openCaptionWrite(st, 1, keyboard = false, from = CaptionsPart.EXISTING)
+        fun blocked(what: String) {
+            closeCaptionWrite(st, toTimeline = true)
+            assertTrue("$what: still open", st.captionWriteShown && w.open)
+            assertEquals("$what: the way back is kept", CaptionsPart.EXISTING, w.back)
+        }
+        w.unfinished = 1L
+        blocked("a text not saved")
+        w.unfinished = null
+        w.saving = true
+        blocked("a line on its way")
+        w.saving = false
+        startCaptionDraft(st, CaptionSlot(3f, 1f, null), 10L)
+        st.captionDraft = "Ny rad"
+        blocked("a new line")
+        assertTrue("asked first", w.asking)
+        assertEquals("Ny rad", st.captionDraft)
+        cancelCaptionDraft(st)
+        assertEquals(1L, st.selectedCaption)
+
+        closeCaptionWrite(st, toTimeline = true)
+        assertFalse(st.captionWriteShown || w.open)
+        assertTrue("down to the timeline", w.lowered)
+        assertNull(w.back)
+        assertNull("no part waits for the sheet", w.returning)
+        assertTrue("the sheet isn't opened: $sheets", sheets.isEmpty())
+        assertEquals("still selected", 1L, st.selectedCaption)
+    }
+
     @Test fun theSearchIsKeptForTheWayBackOnly() {
         val w = editor(a).st.captionWrite
         w.find.open = true; w.find.query = "hej"
@@ -192,7 +224,7 @@ class CaptionWriteModelTest {
         assertEquals(2, st.captions.size)
     }
 
-    @Test fun nextSavesAndGoesOnUntilThereIsNoRoom() {
+    @Test fun plusSavesAndGoesOnInTheNextGap() {
         val be = editor(a, b)
         val st = be.st
         st.playhead = 2f
@@ -205,10 +237,15 @@ class CaptionWriteModelTest {
         assertEquals("shortened to the next caption", 1f, st.captionWrite.draft!!.length, 1e-4f)
         st.captionDraft = "Andra"
         finishCaptionDraft(st, next = true)
-        // the next caption starts right there: Write shows what was saved, and says why it stops
-        assertNull(st.captionWrite.draft)
+        // the next caption starts right there: the new line goes after it, and nothing is moved or said
+        assertEquals("add 4.0 Andra 10", be.fake.log.last())
+        assertEquals(6f, st.captionWrite.draft!!.start, 1e-4f)
+        assertEquals(6f, st.playhead, 1e-4f)
+        assertEquals(b, st.captions.last())
+        assertEquals(emptyList<String>(), notices)
+        // × goes back to the one saved last
+        cancelCaptionDraft(st)
         assertEquals("Andra", st.captions.first { it.id == st.selectedCaption }.text)
-        assertEquals(listOf(Str.t(R.string.caption_write_no_next)), notices)
     }
 
     @Test fun anEmptyLineIsNeverSaved() {

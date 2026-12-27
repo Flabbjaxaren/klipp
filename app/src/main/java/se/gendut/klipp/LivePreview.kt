@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
@@ -404,6 +405,29 @@ internal object ScrubLanding {
         (!player && candidate == standing) || kotlin.math.abs(candidate - target) < kotlin.math.abs(standing - target)
 }
 
+/**
+ * A kept picture ([scene]) over the whole of this frame, whatever size the monitor had when it was recorded: a layer is
+ * drawn at its own size from the corner, so after a change of size (Write closed, a panel, the handle) it stood small over
+ * the player's picture, or cropped. Its recorded drawing is scaled – no copy, no new recording – evenly, and cut at its own
+ * frame: what a clip has outside the program picture was only held back by the canvas it was recorded for. The two sizes
+ * have the same shape but for rounding to whole pixels; that sliver is filled, any other shape gets black sides.
+ */
+internal fun DrawScope.drawKept(scene: androidx.compose.ui.graphics.layer.GraphicsLayer) {
+    val w = scene.size.width.toFloat()
+    val h = scene.size.height.toFloat()
+    if (w <= 0f || h <= 0f || size.width <= 0f || size.height <= 0f) return
+    if (w == size.width && h == size.height) { drawLayer(scene); return }
+    val fill = maxOf(size.width / w, size.height / h)
+    val sliver = fill + 1f
+    val k = if (w * fill - size.width <= sliver && h * fill - size.height <= sliver) fill else min(size.width / w, size.height / h)
+    drawRect(Color.Black)
+    withTransform({
+        translate((size.width - w * k) / 2, (size.height - h * k) / 2)
+        scale(k, k, Offset.Zero)
+        clipRect(0f, 0f, w, h)
+    }) { drawLayer(scene) }
+}
+
 private class SceneTime {
     var at = Float.NaN
     var sources: Map<Long, Double> = emptyMap()
@@ -492,7 +516,7 @@ private fun LivePreviewOf(
     if (surface) {
         if (state.hidePlayer && hasScene[0]) {
             SideEffect { keepScene() }
-            Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawLayer(lastScene) }
+            Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawKept(lastScene) }
         } else {
             val at = state.overlayTime()
             val times = if (gs?.active == true) controller.snapshot.playable().sequence?.video.orEmpty()
@@ -513,7 +537,7 @@ private fun LivePreviewOf(
     }
     if (ScrubLanding.freeze(landing, hasScene[0], fallback, complete = true, held = scene.held)) {
         SideEffect { keepScene() }
-        Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawLayer(lastScene) }
+        Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawKept(lastScene) }
         return
     }
     val q = controller.snapshot.playable().sequence ?: return
@@ -803,7 +827,7 @@ private fun LivePreviewOf(
     if (ScrubLanding.keepPrevious(allReady, atomic, hasScene[0], state.scrubbing, fallback) || farther || ScrubLanding.freeze(landing, hasScene[0], fallback, allReady)) {
         if (hasScene[0]) {
             SideEffect { keepScene() }
-            Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawLayer(lastScene) }
+            Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawKept(lastScene) }
         } else SideEffect { state.previewCovers = false }
         return
     }
@@ -840,8 +864,7 @@ private fun LivePreviewOf(
         // (forced with no frame of the player's: the last whole picture stands until the new one is graded)
         // (in a gap there is no clip to stand in for: the clip before it isn't shown behind a title being drawn)
         if ((stale != null || (force && !playerShowing && bottom != null)) && hasScene[0]) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
-            drawRect(Color.Black)
-            drawLayer(lastScene)
+            drawKept(lastScene)
         } else if (stale != null && img != null) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
             drawRect(Color.Black)
             val s = size.width / w
@@ -859,10 +882,10 @@ private fun LivePreviewOf(
         val justSettled = !settling && state.landing != null && state.landing == state.monitorTime() &&
             !state.playing && state.live == null && gs?.live == null
         if (hasScene[0] && (justSettled || fallback && scene.held)) {
-            drawLayer(lastScene)
+            drawKept(lastScene)
         } else {
             lastScene.record { this@drawWithContent.drawContent() }
-            drawLayer(lastScene)
+            drawLayer(lastScene)  // (just recorded, at this very size)
             hasScene[0] = allReady
             scene.at = stale ?: t.toFloat()
             if (state.scrubbing && allReady && se.gendut.klipp.engine.CutTrace.let { it.on || "drag" in it.only }) {

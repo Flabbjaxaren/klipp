@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +43,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
@@ -55,7 +55,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.flow.first
 
 /**
@@ -78,6 +81,12 @@ internal fun CaptionWriteKeeper(state: EditorState, project: Any?) {
     val w = state.captionWrite
     val ctx = LocalContext.current
     SideEffect { w.seconds = { AppPrefs.captionSeconds(ctx) } }
+    state.captionPreview?.let { preview ->
+        val current = state.captionToPlay()
+        LaunchedEffect(preview, current?.id, project) {
+            if (state.captionPreview === preview && (current?.id != preview.id || project != preview.project)) state.playing = false
+        }
+    }
     LaunchedEffect(project, state.selected, state.selectedCaption, state.editingCaption) {
         if (w.showProject(state, project)) { state.editingCaption = false; return@LaunchedEffect }
         val none = state.selectedCaption == null
@@ -98,25 +107,41 @@ internal fun CaptionWriteKeeper(state: EditorState, project: Any?) {
 
 }
 
+private object NotSeen
+
+/** What [now] gives – and while Write is [leaving], what it gave last. */
+@Composable
+private inline fun <T> kept(leaving: Boolean, now: @Composable () -> T): T {
+    val last = remember { arrayOf<Any?>(NotSeen) }
+    if (!leaving || last[0] === NotSeen) last[0] = now()
+    @Suppress("UNCHECKED_CAST")
+    return last[0] as T
+}
+
 /**
  * Write, over the timeline: the caption's text and its times, a new line being typed, or the gap the playhead stands in.
  * Its height is the page's, whatever it shows; the timeline is always at its foot where there is room.
+ *
+ * Closed, it slides out as it was: whatever is let go of or changed meanwhile (the selection, the new line, the keyboard's
+ * way) neither moves nor changes anything in it.
  */
 @Composable
 fun CaptionInspector(state: EditorState) {
     val backend = state.props ?: return
     val w = state.captionWrite
-    val c = state.selectedCaption?.let { id -> state.captions.firstOrNull { it.id == id } }
+    val leaving = state.captionWriteLeaving
+    val c = kept(leaving) { state.selectedCaption?.let { id -> state.captions.firstOrNull { it.id == id } } }
     if (w.importing != null && w.importing == captionWriteTrack(state)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             androidx.compose.material3.CircularProgressIndicator(color = K.Primary)
         }
         return
     }
-    val typing = remember(c?.id) { CaptionTyping() }
+    val typing = remember(c?.id) { CaptionTyping().also { it.startAt = w.cursorAtStart } }
+    androidx.compose.runtime.SideEffect { w.cursorAtStart = null }
     val focus = LocalFocusManager.current
     SideEffect {
-        typing.end = { typing.flush(); typing.leave(focus) }
+        typing.end = { w.switchRequest = null; typing.flush(); typing.leave(focus) }
         // Never split the old text after a refused save, or let Cancel restore a pre-merge value.
         typing.commit = { action ->
             if (!typing.busy && c != null) {
@@ -133,6 +158,8 @@ fun CaptionInspector(state: EditorState) {
             }
         }
     }
+    // On its way out: a space typed last is saved now, once, and not as the panel is cleared away; no key reaches the text.
+    LaunchedEffect(leaving) { if (leaving) { typing.flush(); focus.clearFocus() } }
     // The IME can move the picker to another row or remove it while the name is being typed.
     // Keep both the dialog and its editable value above those branches, scoped to this project.
     fun rename(id: Long) {
@@ -148,10 +175,17 @@ fun CaptionInspector(state: EditorState) {
     val keys = roomNow.typing
     // Its parts go with the keyboard only while Write is open in portrait; elsewhere they are where they will stand.
     // (read in layout only)
-    val follows = open && motion.on
-    val way: () -> Float = remember(motion, follows, keys) { { if (follows) motion.fraction() else if (keys) 1f else 0f } }
+    val follows = kept(leaving) { open && motion.on }
+    // (closed with the keyboard still on its way, its parts stay where they were laid out last)
+    val lastWay = remember { FloatArray(1) }
+    val lastPlace = remember { IntArray(2) }
+    val way: () -> Float = remember(state, motion, follows, keys) { {
+        if (!state.captionWriteLeaving) lastWay[0] = if (follows) motion.fraction() else if (keys) 1f else 0f
+        lastWay[0]
+    } }
     BoxWithConstraints(Modifier.fillMaxSize().background(K.Bg).testTag("captionInspector")) {
-        val track = c?.track ?: if (w.draft != null) w.track else captionEditTrack(state, backend.captionTracks)
+        val draft = kept(leaving) { w.draft }
+        val track = c?.track ?: if (draft != null) w.track else captionEditTrack(state, backend.captionTracks)
         val ready = c == null || typing.current()?.trim().let { it == null || it == c.text.trim() }
         androidx.compose.runtime.DisposableEffect(w, c?.id, ready, typing.busy) {
             w.unfinished = c?.id?.takeIf { !ready || typing.busy }
@@ -188,19 +222,47 @@ fun CaptionInspector(state: EditorState) {
             if (!typing.wanted) typing.leave(focus)
         }
         val unsaved = !keys && !ready && handed == null
-        val place = remember(state, track, typing, typing.busy, keys, ready, w.draft, w.asking, w.choosing) {
+        val place = remember(state, backend, c?.id, track, typing, typing.busy, keys, ready, draft, w.asking, w.choosing) {
             Placement(state, PanelTask.CAPTION, captionTrack = track,
-                captionEditing = !keys && ready && !typing.busy && w.draft == null && !w.asking && !w.choosing,
+                captionEditing = !keys && ready && !typing.busy && draft == null && !w.asking && !w.choosing,
                 flushCaption = { typing.end() },
-                onCaptionHold = { id -> if (!typing.busy) holdCaption(state, id) })
+                onCaptionHold = { id ->
+                    // (a text that can be saved is saved first: the menu is the same whether something has been typed or not)
+                    if (keys && !ready && c != null) leaveTypedCaption(state, backend, typing, c.id) { holdCaption(state, id, saved = true) }
+                    else if (!typing.busy) holdCaption(state, id)
+                },
+                onCaptionTap = when {
+                    !keys || w.asking || w.choosing -> null
+                    c != null -> ({ id -> switchTypedCaption(state, backend, typing, c.id, id) })
+                    w.draft != null -> ({ id -> leaveCaptionDraft(state, id) })
+                    else -> null
+                },
+                onGapTwice = if (w.asking || w.choosing) null else ({ at, touched ->
+                    when {
+                        c != null && (keys || !ready) -> leaveTypedCaption(state, backend, typing, c.id) { writeInGap(state, it.track, at, touched) }
+                        w.empty && w.draft != null -> leaveDraftForGap(state, at, touched)
+                        !typing.busy && !w.saving -> writeInGap(state, track, at, touched)
+                        else -> {}
+                    }
+                }))
         }
-        val drafting = c == null && w.empty && w.draft != null
-        val typingHead = if (c != null) keys || unsaved else drafting
+        val drafting = c == null && w.empty && draft != null
+        // A double tap chooses the destination immediately. The IME still owns the
+        // geometry and save cycle. A held focus on dismissal must not reopen editing.
+        val entering = kept(leaving) { c != null && w.enteringText == c.id }
+        // An IME can reverse halfway. Do not insert the tabs or track picker mid-gesture.
+        val released = w.keyboard == null && !typing.focused
+        val moving = kept(leaving) { follows && motion.moving }
+        if (entering && !leaving && !motion.moving && (keys || released)) SideEffect { w.enteringText = null }
+        // The head changes halfway, faded out. Until then the one that is leaving isn't pressed: its keys mean something else.
+        val headTurns = follows && c != null && !entering && !unsaved
+        val typingHead = kept(leaving) { if (c == null) drafting else unsaved || entering || if (follows) motion.headTyped else keys }
+        val headLeaves = headTurns && typingHead != keys
         val density = androidx.compose.ui.platform.LocalDensity.current
         val scale = density.fontScale
         // Both layouts are known whichever one is on its way: Write as it stands without the keyboard, and with it. The
         // parts go from one to the other in layout (see WriteMotion).
-        val gained = if (follows) motion.gained else 0
+        val gained = kept(leaving) { if (follows) motion.gained else 0 }
         val whole = constraints.maxHeight
         fun dp(px: Int) = with(density) { px.coerceAtLeast(0).toDp().value }
         // ---- without the keyboard (undo and redo lie over the page's corner, on the timeline's empty part)
@@ -209,7 +271,7 @@ fun CaptionInspector(state: EditorState) {
         val restHeight = dp(restPanel)
         val restTyping = unsaved || drafting
         // the track, always said and changed in the same place (while a caption's text is typed its room is the text's)
-        val choosable = if (c != null) !unsaved else w.empty
+        val choosable = kept(leaving) { if (c != null) !unsaved && !motion.directEntry else w.empty }
         val compact = !restTyping && compactWrite(maxWidth.value, restHeight - bar, scale, state.simple)
         val inline = compact && !state.simple && maxWidth.value >= WRITE_INLINE_WIDTH
         val trackRow = when { !choosable || inline -> 0f; !state.simple -> WRITE_TRACK; backend.captionTracks.size > 1 -> WRITE_TRACK_NAME; else -> 0f }
@@ -217,9 +279,8 @@ fun CaptionInspector(state: EditorState) {
         val rest = if (compact) compactSizes(restHeight, bar, trackRow)
             else writeSizes(restHeight, bar, restHead, trackRow, density)
         val textRest = rest.text.let { if (scale > WRITE_LARGE_TEXT) maxOf(it, WRITE_TEXT_MIN * scale) else it }.dp
-        val text = remember(textRest, way) { WriteTextRoom(textRest, way) }
         // ---- with it (the page goes on under the keyboard: what is left over it is the panel's)
-        val docked = if (follows) motion.docked else roomNow.keys
+        val docked = kept(leaving) { if (follows) motion.docked else roomNow.keys }
         val typedPanel = (if (keys) whole else whole + gained) - docked
         // The timeline is one and the same, with the same rows, wherever it stands: only its place changes, and what it has
         // no room for over the keys is under them. Made anew, or its rows given another height, it leapt on the last frame.
@@ -229,48 +290,72 @@ fun CaptionInspector(state: EditorState) {
         val restPx = px(rest.strip)
         val restSeen = stripSeen(restPanel, px(restHead), leastBody, restPx)
         val restHidden = restPx - restSeen
-        val typedPx = px(typedRows(dp(typedPanel), rest))
-        val typedSeen = stripSeen(typedPanel, px(WRITE_HEAD_TYPING), leastBody, typedPx)
+        val typedStrip = typedRows(dp(typedPanel), rest)
+        val typedPx = px(typedStrip)
         // (over a floating keyboard it stands as without one)
-        val typedHidden = if (follows && keys && roomNow.keys == 0) restHidden else typedPx - typedSeen
+        val floats = follows && keys && roomNow.keys == 0
+        val typed = if (floats) typedLayout(dp(whole), dp(restSeen), scale, if (drafting) trackRow else 0f)
+            else typedLayout(dp(typedPanel), typedStrip, scale, if (drafting) trackRow else 0f)
+        // Whole over the keys, or all of it under them until it is scrolled up: never a part of a row.
+        val typedSeen = if (typed.strip) typedPx else 0
+        val typedHidden = if (floats) restHidden else typedPx - typedSeen
+        // (undo and redo go with it, see WriteMotion.footLift)
+        SideEffect { if (open && follows) motion.strip = StripSeen(restSeen, typedSeen) }
+        // The parts there is no room for go with the keyboard, and aren't there once it is up.
+        val settled = keys && !moving
+        // Keep the position below the field clear of a tall keyboard without shrinking the letters.
+        val tight = scale > WRITE_LARGE_TEXT && !typed.strip
+        val text = remember(textRest, way, typed, keys, tight) { WriteTextRoom(textRest, typed.field.dp, !keys || typed.word, tight, way) }
+        val count = kept(leaving) { remember(state.captions, c, draft, w.track, drafting, keys, moving, scale, way) {
+            val at = if (c != null) captionPosition(state.captions, c) else draft?.takeIf { drafting }?.let { captionPosition(state.captions, w.track, it) }
+            // (a new line has it from the start: its keyboard is on the way)
+            at?.let { WriteCount(it, keys || drafting, keys || drafting || moving, scale > WRITE_LARGE_TEXT, if (drafting) ({ 1f }) else way) }
+        } }
+        val wide = maxWidth.value >= WRITE_PLUS_WIDTH
         WriteParts(
             // how far over the page's foot the timeline begins, and how much of the page there is left to come
             over = {
-                if (follows) writeStripOver(motion.covered(), docked, typedSeen, restSeen, motion.fraction())
-                else if (keys) roomNow.keys + typedSeen else restSeen
+                if (!state.captionWriteLeaving) lastPlace[0] =
+                    if (follows) writeStripOver(motion.covered(), docked, typedSeen, restSeen, motion.fraction())
+                    else if (keys) roomNow.keys + typedSeen else restSeen
+                lastPlace[0]
             },
-            left = { if (follows) motion.rest() else 0 },
+            left = {
+                if (!state.captionWriteLeaving) lastPlace[1] = if (follows) motion.rest() else 0
+                lastPlace[1]
+            },
             hidden = { between(restHidden, typedHidden, way()) },
             low = restHidden > 0 || typedHidden > 0,
             head = {
-                when {
-                    c != null && typingHead -> TypingHead(state, c, typing, if (compact || unsaved) WRITE_HEAD_TYPING else WRITE_HEAD, way)
-                    c != null || w.empty && w.draft == null -> WriteHead(stringResource(R.string.caption_write_title), compact = compact, way = way.takeIf { c != null }) {
+                Box(Modifier.graphicsLayer { alpha = if (headTurns) motion.headSeen(way()) else 1f }.then(if (headLeaves) Modifier.untouched() else Modifier)) { when {
+                    c != null && typingHead -> TypingHead(state, c, backend, typing, count?.at, wide, keys, if (keys) typed else null,
+                        if (compact || unsaved) WRITE_HEAD_TYPING else WRITE_HEAD, way)
+                    c != null || w.empty && draft == null -> WriteHead(stringResource(R.string.caption_write_title), compact = compact, way = way.takeIf { c != null }) {
                         if (inline && !typing.busy) CaptionTrackChip(state, backend, backend.captionTracks, track,
                             Modifier.weight(1.35f), stringResource(R.string.captiontracks_edit), tall = true, onRename = { rename(it) })
                         PlusKey(state)
                         MoreKey(state, c, backend, typing, compact)
                         DoneKey(state)
                     }
-                    w.empty -> DraftHead(state)
+                    w.empty -> DraftHead(state, leaving, backend, typing, count?.at, wide, keys, if (keys) typed else null)
                     else -> WriteHead(stringResource(R.string.captionui_caption)) { DoneKey(state) }
-                }
+                } }
             },
             // (at the ordinary text size, with the picture leaving WRITE_PANEL_MIN, all of it fits: nothing scrolls)
             body = {
                 // (it steps aside for a caption's text as the page's rows do, and isn't there once it is away)
-                val away = c != null && keys && !(follows && motion.moving)
-                if (choosable && !inline && !away) Box(if (c != null) Modifier.stepAside(way) else Modifier) {
+                val steps = c != null || drafting && !typed.track
+                if (choosable && !inline && !(steps && settled)) Box(if (steps) Modifier.stepAside(way) else Modifier) {
                     WriteTrack(state, backend, track, stringResource(if (c != null) R.string.captiontracks_edit else R.string.captiontracks_target), !typing.busy) { rename(it) }
                 }
                 when {
                     c != null -> {
-                        androidx.compose.runtime.key(c.id, c.start, c.end) { CaptionTextField(c, backend, fresh = state.freshCaption == c.id, onFresh = { state.freshCaption = null }, typing = typing,
-                            keyboard = w.keyboard == c.id, onKeyboard = { w.keyboard = null }, room = text,
-                            inProject = { state.captions.firstOrNull { it.id == c.id }?.text }) }
-                        CaptionTimes(state, c, backend, typing, compact, keys, way)
+                        CaptionTextField(c, backend, fresh = state.freshCaption == c.id, onFresh = { state.freshCaption = null }, typing = typing,
+                            keyboard = w.keyboard == c.id, onKeyboard = { w.keyboard = null }, room = text, count = count,
+                            inProject = { state.captions.firstOrNull { it.id == c.id }?.text })
+                        CaptionTimes(state, c, backend, typing, compact, keys, typed, settled, way)
                     }
-                    drafting -> DraftBody(state, text)
+                    drafting && draft != null -> DraftBody(state, draft, leaving, text, count, typed, settled, way)
                     w.empty -> GapBody(state, backend, textRest, compact)
                     else -> Text(stringResource(R.string.captionui_select_caption), color = K.OnSurfaceVar, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
                 }
@@ -301,10 +386,7 @@ private fun WriteParts(
     val scroll = rememberScrollState()
     Layout(content = {
         Box(Modifier.layoutId("head").scrollable(scroll, Orientation.Vertical, enabled = low, reverseDirection = true)) { head() }
-        Column(Modifier.layoutId("body").verticalScroll(scroll)) {
-            body()
-            Spacer(Modifier.asHigh(hidden))
-        }
+        Column(Modifier.layoutId("body").verticalScroll(scroll).roomUnder(hidden)) { body() }
         strip(Modifier.layoutId("strip"))
     }, modifier = Modifier.fillMaxSize()) { parts, c ->
         val wide = Constraints(minWidth = c.maxWidth, maxWidth = c.maxWidth)
@@ -358,6 +440,8 @@ private fun WriteStrip(state: EditorState, backend: PropsBackend, place: Placeme
         val held = w.menu?.let { id -> state.captions.firstOrNull { it.id == id } }
         LaunchedEffect(w.menu, held == null) { if (held == null) w.menu = null }
         if (held != null) DropdownMenu(true, { w.menu = null }, containerColor = K.SurfaceHighest,
+            // (over the keyboard it leaves the focus where it is, or the keyboard would go)
+            properties = PopupProperties(focusable = !state.typingInPanel),
             modifier = Modifier.widthIn(min = 260.dp, max = 340.dp).testTag("captionHoldMenu")) {
             // (which one it is about: it need not be the one shown above)
             Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -371,45 +455,40 @@ private fun WriteStrip(state: EditorState, backend: PropsBackend, place: Placeme
 }
 
 @Composable
-private fun WriteHead(title: String, small: Boolean = false, compact: Boolean = false,
+private fun WriteHead(title: String, compact: Boolean = false,
                       /** Its least height without the keyboard, and the way to the one with it (null: it has only the one). */
-                      least: Float = if (small || compact) WRITE_HEAD_TYPING else WRITE_HEAD, way: (() -> Float)? = null,
+                      least: Float = if (compact) WRITE_HEAD_TYPING else WRITE_HEAD, way: (() -> Float)? = null,
                       keys: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().then(if (way != null) Modifier.leastBetween(least.dp, WRITE_HEAD_TYPING.dp, way) else Modifier.heightIn(min = least.dp)).padding(start = 20.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.weight(1f)) {
-            if (small) BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val style = TextStyle(fontSize = 19.sp, lineHeight = 24.sp, fontFamily = Type.Heavy)
-                val width = androidx.compose.ui.text.rememberTextMeasurer().measure(title, style, maxLines = 1).size.width
-                val short = if (title == stringResource(R.string.caption_write_new)) R.string.caption_write_short_new else R.string.caption_write_short_edit
-                androidx.compose.foundation.text.BasicText(
-                    if (width <= constraints.maxWidth) title else stringResource(short),
-                    modifier = Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = title },
-                    style = style.copy(color = K.OnSurface), maxLines = 1, softWrap = false,
-                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(10.sp, 19.sp, 0.5.sp))
-            } else Text(title, color = K.OnSurface, fontSize = if (compact) 21.sp else 28.sp, lineHeight = 34.sp, fontFamily = Type.Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = K.OnSurface, fontSize = if (compact) 21.sp else 28.sp, lineHeight = 34.sp, fontFamily = Type.Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         keys()
     }
 }
 
-/** A key in the head: [accent] = the main one, [soft] = the one beside it. */
+/** A key in the head: [accent] = the main one, [icon] = shown instead of the [label], which is then said. */
 @Composable
-private fun HeadKey(label: String, tag: String, enabled: Boolean = true, accent: Boolean = false, soft: Boolean = false, onClick: () -> Unit) {
+private fun HeadKey(label: String, tag: String, enabled: Boolean = true, accent: Boolean = false, icon: ImageVector? = null, onClick: () -> Unit) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
-    val bg = when { accent && enabled -> K.Primary; soft && enabled -> K.PrimaryContainer; else -> K.SurfaceHighest }
-    val fg = when { !enabled -> K.OnSurfaceVar.copy(alpha = 0.5f); accent -> K.OnPrimary; soft -> K.PrimarySoft; else -> K.OnSurface }
+    val bg = if (accent && enabled) K.Primary else K.SurfaceHighest
+    val fg = when { !enabled -> K.OnSurfaceVar.copy(alpha = 0.5f); accent -> K.OnPrimary; else -> K.OnSurface }
     Box(
         Modifier.pressPop(src, 0.9f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(bg)
             .clickable(interactionSource = src, indication = null, enabled = enabled, role = Role.Button) { haptics.tick(); onClick() }
             .padding(horizontal = 14.dp).testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+    ) {
+        if (icon != null) Icon(icon, label, tint = fg, modifier = Modifier.size(24.dp))
+        else Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
 }
 
+/** Done with the captions: to the timeline, also when Write was opened from the captions sheet (Back and the tabs go there). */
 @Composable
-private fun DoneKey(state: EditorState) = HeadKey(stringResource(R.string.properties_done), "sheet:done") { closeCaptionWrite(state) }
+private fun DoneKey(state: EditorState) = HeadKey(stringResource(R.string.properties_done), "sheet:done") { closeCaptionWrite(state, toTimeline = true) }
 
 /** Plus, with the choice of Before and After under it where the playhead has no room. */
 @Composable
@@ -440,14 +519,47 @@ internal fun ColumnScope.PlaceChoices(p: CaptionPlaces, onPick: (CaptionSlot) ->
 private fun placeTimes(s: CaptionSlot?): String =
     if (s == null) stringResource(R.string.caption_write_no_room_there) else formatTc(s.start) + " – " + formatTc(s.end)
 
-/** What more can be done with the caption shown, and how Write's gestures work (in a gap, that alone). */
+/**
+ * What more can be done with the caption shown, and how Write's gestures work (in a gap, that alone). While a text is typed
+ * it begins with what had no room over the [keys]: [add] = plus, [typed] = what is seen there (null: nothing is missing).
+ */
 @Composable
-private fun MoreKey(state: EditorState, c: UiCaption?, backend: PropsBackend, typing: CaptionTyping, compact: Boolean) {
+private fun MoreKey(state: EditorState, c: UiCaption?, backend: PropsBackend, typing: CaptionTyping, compact: Boolean,
+                    keys: Boolean = false, typed: TypedLayout? = null, addOn: Boolean = true, add: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
+    // (the menu over the keys doesn't take the focus, which would put the keyboard away: the touch that closes it goes
+    // through to what is under it, and on this very key it would open it again)
+    var cursor by remember(c?.id) { mutableStateOf<TextFieldValue?>(null) }
+    var closed by remember { mutableStateOf<Long?>(null) }
+    val toaster = LocalToaster.current
     Box {
         RoundIcon(Ic.More, stringResource(R.string.caption_write_more),
-            modifier = Modifier.clip(CircleShape).background(K.SurfaceHighest).testTag("captionWriteMore")) { open = true }
-        DropdownMenu(open, { open = false }, containerColor = K.SurfaceHighest, modifier = Modifier.widthIn(min = 260.dp, max = 340.dp)) {
+            modifier = Modifier.clip(CircleShape).background(K.SurfaceHighest).testTag("captionWriteMore")) {
+            cursor = typing.cursor()
+            open = closed?.let { android.os.SystemClock.uptimeMillis() - it > MENU_SAME_TOUCH_MS } ?: true
+            closed = null
+        }
+        DropdownMenu(open, { open = false; if (keys) closed = android.os.SystemClock.uptimeMillis() }, containerColor = K.SurfaceHighest,
+            properties = PopupProperties(focusable = !keys), modifier = Modifier.widthIn(min = 260.dp, max = 340.dp)) {
+            if (add != null) MenuRow(Ic.Plus, stringResource(R.string.caption_write_new_after), null, "captionMenuNew", addOn) { open = false; add() }
+            if (keys && c != null) MenuRow(Ic.Razor, stringResource(R.string.caption_caret_split), null,
+                "captionSplitCursor", !typing.busy) {
+                open = false
+                splitAtCursor(state, backend, typing, c.id, cursor)
+            }
+            if (typed?.tools == false && c != null) {
+                val start = captionEdgeTo(c, state.captions, state.playhead, inEdge = true, minLen = FRAME)
+                val end = captionEdgeTo(c, state.captions, state.playhead, inEdge = false, minLen = FRAME)
+                val why = captionKeysWhy(c, start.problem, end.problem)?.takeIf { it != R.string.capgesture_split_word }?.let { stringResource(it) }
+                MenuRow(Ic.MarkIn, stringResource(R.string.captionui_set_start), if (start.ok) formatTc(state.playhead) else why ?: formatTc(c.start), "captionMenuSetStart", start.ok) {
+                    open = false; typing.commit { backend.trimCaption(c.id, true, start.dt) }
+                }
+                MenuRow(Ic.MarkOut, stringResource(R.string.captionui_set_end), if (end.ok) formatTc(state.playhead) else why ?: formatTc(c.end), "captionMenuSetEnd", end.ok) {
+                    open = false; typing.commit { backend.trimCaption(c.id, false, end.dt) }
+                }
+            }
+            if (typed?.strip == false) MenuRow(Ic.Magnet, stringResource(R.string.app_magnetic_snapping),
+                stringResource(if (state.writeMagnet) R.string.titleui_on else R.string.titleui_off), "captionMenuMagnet") { open = false; toggleWriteSnapping(state, toaster) }
             if (compact && c != null && !playheadInOther(state, c)) {
                 val start = captionEdgeTo(c, state.captions, state.playhead, inEdge = true, minLen = FRAME)
                 val end = captionEdgeTo(c, state.captions, state.playhead, inEdge = false, minLen = FRAME)
@@ -532,52 +644,180 @@ private fun MenuRow(icon: ImageVector, label: String, info: String?, tag: String
     }
 }
 
-/** The keyboard is up on a caption's text: Cancel (the text as it was), Next (a new line after it) and Done (the keyboard goes, Write stays). */
-@Composable
-private fun TypingHead(state: EditorState, c: UiCaption, typing: CaptionTyping, least: Float, way: () -> Float) {
-    val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    fun close() = typing.close(focus, keyboard, up = state.writeMotion.keyboard.let { it.up || it.seen })
-    WriteHead(stringResource(R.string.caption_write_edit), small = true, least = least, way = way) {
-        HeadKey(stringResource(R.string.titleui_cancel), "captionCancel") { typing.cancel(); close() }
-        if (captionWriteSlot(state.captions, c.track, c.end, state.captionWrite.seconds(), CAPTION_NEW_MIN).ok) HeadKey(stringResource(R.string.caption_write_next), "captionNext", soft = true) {
-            typing.commit { writeCaptionAfter(state, c.end, c.track, c.id) }
+/** A touch that closed the menu is let go of within this time (ms). */
+private const val MENU_SAME_TOUCH_MS = 300L
+
+/** A text cut has an explicit word boundary, independent of the playhead. */
+internal fun splitAtCursor(state: EditorState, backend: PropsBackend, typing: CaptionTyping, id: Long, cursor: TextFieldValue?) {
+    if (typing.busy) return
+    val gap = cursor?.takeIf { it.selection.collapsed && it.text == typing.current() }
+        ?.let { captionCaretGap(it.text, it.selection.start) }
+    if (gap == null) {
+        state.onNotice?.invoke(Str.t(R.string.caption_caret_invalid))
+        return
+    }
+    leaveTypedCaption(state, backend, typing, id) { saved ->
+        val w = state.captionWrite
+        val project = w.project
+        val token = Any()
+        w.switchRequest = token
+        typing.splitting = true
+        backend.splitAtCaptionCaret(saved, gap) { right ->
+            typing.splitting = false
+            if (w.switchRequest !== token) return@splitAtCaptionCaret
+            w.switchRequest = null
+            if (right == null || w.project != project || !state.typingInPanel ||
+                state.captionInWrite()?.id != id) return@splitAtCaptionCaret
+            val line = state.captions.firstOrNull { it.id == right && it.track == saved.track } ?: return@splitAtCaptionCaret
+            w.cursorAtStart = right
+            goToCaption(state, line)
         }
-        HeadKey(stringResource(R.string.properties_done), "captionDone", accent = true) { typing.flush(); typing.begin(); close() }
     }
 }
 
-/** A new line: nothing is saved until Next or Done. */
-@Composable
-private fun DraftHead(state: EditorState) {
-    val w = state.captionWrite
-    val ready = state.captionDraft.isNotBlank() && !w.saving
-    WriteHead(stringResource(R.string.caption_write_new), small = true) {
-        HeadKey(stringResource(R.string.titleui_cancel), "captionCancel", enabled = !w.saving) { cancelCaptionDraft(state) }
-        if (w.draft?.let { captionWriteSlot(state.captions, w.track, it.end, w.seconds(), CAPTION_NEW_MIN).ok } == true) HeadKey(stringResource(R.string.caption_write_next), "captionNext", enabled = ready, soft = true) { finishCaptionDraft(state, next = true) }
-        HeadKey(stringResource(R.string.properties_done), "captionDone", enabled = ready, accent = true) { finishCaptionDraft(state, next = false) }
+
+private fun EditorState.captionInWrite(): UiCaption? =
+    if (!captionWriteShown) null else captions.firstOrNull { it.id == selectedCaption }
+
+/**
+ * Leaves the text of caption [from] for what [then] does with the saved caption. The one way from a text to another, to a
+ * new line and to a menu: the same input connection is kept, and the line is never left before its exact edit has been
+ * accepted. An empty text stays. Whatever the user does meanwhile (a play, a drag, Done, another text) calls it off.
+ */
+internal fun leaveTypedCaption(state: EditorState, backend: PropsBackend, typing: CaptionTyping, from: Long, then: (UiCaption) -> Unit) {
+    state.captionWrite.switchRequest = null
+    if (typing.busy || state.captionInWrite()?.id != from) return
+    val current = typing.current() ?: return
+    if (current.isBlank()) {
+        state.onNotice?.invoke(Str.t(R.string.caption_write_blank))
+        return
     }
+    val project = state.captionWrite.project
+    val keys = state.typingInPanel
+    val request = Any()
+    state.captionWrite.switchRequest = request
+    state.playing = false
+    typing.flush()
+    backend.afterCaptionEdits {
+        if (state.captionWrite.switchRequest !== request) return@afterCaptionEdits
+        state.captionWrite.switchRequest = null
+        val saved = state.captionInWrite()
+        // (a keyboard put away meanwhile was the user's: it isn't brought up again)
+        if (state.captionWrite.project != project || saved?.id != from || typing.current() != current || typing.busy || state.typingInPanel != keys) return@afterCaptionEdits
+        if (saved.text.trim() != asSaved(current).trim()) {
+            state.onNotice?.invoke(Str.t(R.string.caption_write_finish))
+            return@afterCaptionEdits
+        }
+        then(saved)
+    }
+}
+
+/** From the text of caption [from] to that of [to] on the same track. */
+internal fun switchTypedCaption(state: EditorState, backend: PropsBackend, typing: CaptionTyping, from: Long, to: Long) {
+    if (from == to) { state.captionWrite.switchRequest = null; return }
+    leaveTypedCaption(state, backend, typing, from) { saved ->
+        state.captions.firstOrNull { it.track == saved.track && it.id == to }?.let { goToCaption(state, it) }
+    }
+}
+
+/**
+ * The head while a text is typed, a saved one's and a new one's alike: × (the text as it was), the texts before and after
+ * on the track, plus where there is room for it ([wide]), more, and Done. [title] is said, not shown: the field is it.
+ */
+@Composable
+private fun TypedHead(
+    title: String, restore: String, at: CaptionPosition?, wide: Boolean, busy: Boolean, addOn: Boolean, doneOn: Boolean,
+    least: Float, way: () -> Float,
+    onRestore: () -> Unit, onGo: (UiCaption) -> Unit, onAdd: () -> Unit, onDone: () -> Unit, more: @Composable () -> Unit,
+) {
+    // (a row of keys: with the ordinary gap between them they have 320 dp, plus 360)
+    Row(Modifier.fillMaxWidth().leastBetween(least.dp, WRITE_HEAD_TYPING.dp, way).padding(horizontal = 12.dp).semantics { paneTitle = title }.testTag("captionTypedHead"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        RoundIcon(Ic.Close, restore, enabled = !busy, modifier = Modifier.clip(CircleShape).background(K.SurfaceHighest).testTag("captionCancel")) { onRestore() }
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            StepKey(Ic.KfPrev, stringResource(R.string.caption_write_go_previous), "captionPrev", at, at?.previous.takeIf { !busy },
+                RoundedCornerShape(topStart = 23.dp, bottomStart = 23.dp, topEnd = 6.dp, bottomEnd = 6.dp), onGo)
+            StepKey(Ic.KfNext, stringResource(R.string.caption_write_go_next), "captionNext", at, at?.next.takeIf { !busy },
+                RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 23.dp, bottomEnd = 23.dp), onGo)
+        }
+        if (wide) RoundIcon(Ic.Plus, stringResource(R.string.caption_write_new_after), enabled = addOn, tint = K.PrimarySoft,
+            modifier = Modifier.clip(CircleShape).background(K.PrimaryContainer).testTag("captionNewAfter")) { onAdd() }
+        more()
+        HeadKey(stringResource(R.string.properties_done), "captionDone", enabled = doneOn, accent = true,
+            icon = Ic.Check.takeIf { androidx.compose.ui.platform.LocalDensity.current.fontScale > WRITE_DONE_WORD }) { onDone() }
+    }
+}
+
+/** An arrow of the pair, to [to]; dimmed at the end of the track (null). It says where on the track one is. */
+@Composable
+private fun StepKey(icon: ImageVector, label: String, tag: String, at: CaptionPosition?, to: UiCaption?, shape: RoundedCornerShape, onGo: (UiCaption) -> Unit) {
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    val place = at?.let { stringResource(R.string.caption_write_position, it.number, it.total) }
+    Box(
+        Modifier.size(48.dp).pressPop(src, 0.9f).clip(shape).background(K.SurfaceHighest)
+            .clickable(interactionSource = src, indication = null, enabled = to != null, role = Role.Button) { haptics.tick(); to?.let(onGo) }
+            .semantics { contentDescription = label; if (place != null) stateDescription = place }.testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = if (to != null) K.OnSurface else K.OnSurfaceVar.copy(alpha = 0.5f), modifier = Modifier.size(24.dp)) }
+}
+
+/** The keyboard is up on a caption's text. Nothing in the head but × and Done lets the keyboard go. */
+@Composable
+private fun TypingHead(state: EditorState, c: UiCaption, backend: PropsBackend, typing: CaptionTyping, at: CaptionPosition?, wide: Boolean,
+                       keys: Boolean, typed: TypedLayout?, least: Float, way: () -> Float) {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun close() { state.captionWrite.switchRequest = null; typing.close(focus, keyboard, up = state.writeMotion.keyboard.let { it.up || it.seen }) }
+    val add = { leaveTypedCaption(state, backend, typing, c.id) { writeCaptionAfter(state, it.end, it.track, it.id) } }
+    TypedHead(stringResource(R.string.caption_write_edit), stringResource(R.string.caption_write_restore), at, wide,
+        busy = typing.busy, addOn = !typing.busy, doneOn = true, least = least, way = way,
+        onRestore = { typing.cancel(); close() },
+        onGo = { switchTypedCaption(state, backend, typing, c.id, it.id) },
+        onAdd = add,
+        onDone = {
+            state.captionWrite.switchRequest = null
+            if (typing.current()?.isBlank() == true) state.onNotice?.invoke(Str.t(R.string.caption_write_blank))
+            else { typing.flush(); typing.begin(); close() }
+        },
+    ) { MoreKey(state, c, backend, typing, compact = false, keys = keys, typed = typed, addOn = !typing.busy, add = add.takeIf { !wide }) }
+}
+
+/** A new line: nothing is saved until it is left for another text, for another new one, or with Done. */
+@Composable
+private fun DraftHead(state: EditorState, leaving: Boolean, backend: PropsBackend, typing: CaptionTyping, at: CaptionPosition?, wide: Boolean, keys: Boolean, typed: TypedLayout?) {
+    val w = state.captionWrite
+    val ready = kept(leaving) { state.captionDraft.isNotBlank() && !w.saving }
+    val add = { finishCaptionDraft(state, next = true) }
+    TypedHead(stringResource(R.string.caption_write_new), stringResource(R.string.caption_write_drop_new), at, wide,
+        busy = w.saving, addOn = ready, doneOn = ready, least = WRITE_HEAD_TYPING, way = { 0f },
+        onRestore = { cancelCaptionDraft(state) },
+        onGo = { leaveCaptionDraft(state, it.id) },
+        onAdd = add,
+        onDone = { finishCaptionDraft(state, next = false) },
+    ) { MoreKey(state, null, backend, typing, compact = false, keys = keys, typed = typed, addOn = ready, add = add.takeIf { !wide }) }
 }
 
 // ---------------------------------------------------------------- what it shows
 
 /** The playhead stands in another caption on [c]'s track. */
 private fun playheadInOther(state: EditorState, c: UiCaption): Boolean =
-    state.captions.any { it.track == c.track && it.id != c.id && state.playhead >= it.start - 1e-4f && state.playhead < it.end - 1e-4f }
+    state.captionInPicture(c.track, except = c.id) != null
 
 /**
  * The caption's start and end as keys that set either at the playhead, and Split between them – the timeline's drag
  * without the precision (the same engine commands, one undo step each; the same limits: at least a frame, never into a
  * neighbor). In a scope of its own: it follows the playhead without recomposing the editor. [compact]: Write is low without
- * the keyboard; [keys]: it is up; [way]: how far the layout is on its way to that.
+ * the keyboard; [keys]: it is up; [way]: how far the layout is on its way to that. [typed]: whether the row has room there –
+ * else it steps aside on the way, is gone when the layout has [settled], and its keys are in the menu.
  */
 @Composable
-private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend, typing: CaptionTyping, compact: Boolean, keys: Boolean, way: () -> Float) {
+private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend, typing: CaptionTyping, compact: Boolean, keys: Boolean, typed: TypedLayout, settled: Boolean, way: () -> Float) {
     val haptics = rememberHaptics()
     val start = captionEdgeTo(c, state.captions, state.playhead, inEdge = true, minLen = FRAME)
     val end = captionEdgeTo(c, state.captions, state.playhead, inEdge = false, minLen = FRAME)
     val split = captionCanSplit(c.text) && captionHolds(c, state.playhead)
-    CaptionEdgeKeys(c.start, c.end, Modifier.testTag("captionTimes"), compact = compact, noted = true, way = way,
+    if (typed.tools || !settled) CaptionEdgeKeys(c.start, c.end, (if (typed.tools) Modifier else Modifier.stepAside(way)).testTag("captionTimes"), compact = compact, noted = true, way = way,
         onStart = if (start.ok) ({ haptics.confirm(); typing.commit { backend.trimCaption(c.id, true, start.dt) } }) else null,
         onSplit = if (split) ({
             haptics.confirm()
@@ -591,7 +831,7 @@ private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend
     // (low, the reasons are in the menu: the line is there with the keyboard only, and goes with it)
     val air = !compact && !keys && typing.current()?.trim() == c.text.trim() && playheadInOther(state, c)
     WriteNote(tip = !compact && !air, keys = keys, room = !compact, way = way) {
-        if (!air && (!compact || keys)) captionKeysWhy(c, start.problem, end.problem)?.let { Text(stringResource(it), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.testTag("captionEdgeWhy")) }
+        if (!air && (if (keys) typed.note else !compact)) captionKeysWhy(c, start.problem, end.problem)?.let { Text(stringResource(it), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.testTag("captionEdgeWhy")) }
     }
 }
 
@@ -683,38 +923,41 @@ private fun RowScope.EdgeKey(label: String, time: String?, says: String, tag: St
     }
 }
 
-/** The new line: its field has the keyboard from the start, its times are said and can be changed once it is saved. */
+/**
+ * The new line at [slot]: its field has the keyboard from the start, its times are said and can be changed once it is saved.
+ * [typed], [settled]: see [CaptionTimes]. [leaving]: the text has been saved or thrown away, and is still seen on the way out.
+ */
 @Composable
-private fun DraftBody(state: EditorState, room: WriteTextRoom) {
+private fun DraftBody(state: EditorState, slot: CaptionSlot, leaving: Boolean, room: WriteTextRoom, count: WriteCount?, typed: TypedLayout, settled: Boolean, way: () -> Float) {
+    val linePx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // (the text's own height, and while there is none the hint's in its place, which is a little higher)
     val textPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val hintPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val w = state.captionWrite
-    val slot = w.draft ?: return
+    val text = kept(leaving) { state.captionDraft }
     val focus = remember { FocusRequester() }
     LaunchedEffect(slot) { runCatching { focus.requestFocus() } }
     // (the draft's text is the editor's: emptied when the line is saved, and there again when it is come back to)
     var field by remember { mutableStateOf(TextFieldValue(state.captionDraft, TextRange(state.captionDraft.length))) }
-    val shown = if (field.text == state.captionDraft) field else TextFieldValue(state.captionDraft, TextRange(state.captionDraft.length))
+    val shown = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
     val shape = RoundedCornerShape(14.dp)
-    BasicTextField(
-        shown, { field = it; state.captionDraft = it.text }, readOnly = w.saving, onTextLayout = { textPx.intValue = it.ownHeight() },
+    Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { WriteCounted(count) { beside -> BasicTextField(
+        shown, { if (!w.saving && !state.captionWriteLeaving) { field = it; state.captionDraft = it.text } }, onTextLayout = { textPx.intValue = it.ownHeight(); linePx.intValue = it.lineHeight() },
         textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().writeField(room, 52.dp, 132.dp, { if (state.captionDraft.isEmpty()) maxOf(textPx.intValue, hintPx.intValue) else textPx.intValue }).clip(shape)
-            .background(K.SurfaceHigh).border(1.5.dp, K.Primary, shape).padding(horizontal = 14.dp)
-            .paddingBetween(WRITE_FIELD_AIR, WRITE_FIELD_AIR, WRITE_FIELD_AIR_TYPED, WRITE_FIELD_AIR_TYPED, room.f).focusRequester(focus).testTag("captionDraftText"),
+        modifier = Modifier.fillMaxWidth().writeField(room, 52.dp, 132.dp, { if (text.isEmpty()) maxOf(textPx.intValue, hintPx.intValue) else textPx.intValue }, { linePx.intValue }).clip(shape)
+            .background(K.SurfaceHigh).border(1.5.dp, K.Primary, shape).padding(start = 14.dp, end = 14.dp + beside)
+            .paddingBetween(WRITE_FIELD_AIR, WRITE_FIELD_AIR, room.padding, room.padding, room.f).focusRequester(focus).testTag("captionDraftText"),
         decorationBox = { inner ->
             Box {
-                if (state.captionDraft.isEmpty()) Text(stringResource(R.string.titleui_caps_write_placeholder), color = K.OnSurfaceVar.copy(alpha = 0.6f), fontSize = 16.sp,
+                if (text.isEmpty()) Text(stringResource(R.string.titleui_caps_write_placeholder), color = K.OnSurfaceVar.copy(alpha = 0.6f), fontSize = 16.sp,
                     onTextLayout = { hintPx.intValue = it.ownHeight() })
                 inner()
             }
         },
-    )
-    CaptionEdgeKeys(slot.start, slot.end)
-    if (!captionWriteSlot(state.captions, w.track, slot.end, w.seconds(), CAPTION_NEW_MIN).ok) Text(stringResource(R.string.caption_write_no_next), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
-    Text(stringResource(R.string.caption_write_draft_hint, "%.2f".format(slot.length)), color = K.OnSurfaceVar, fontSize = 12.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("captionDraftHint"))
+    ) } }
+    if (typed.tools || !settled) CaptionEdgeKeys(slot.start, slot.end, if (typed.tools) Modifier else Modifier.stepAside(way))
+    if (typed.note || !settled) Text(stringResource(R.string.caption_write_draft_hint, "%.2f".format(slot.length)), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp,
+        modifier = (if (typed.note) Modifier else Modifier.stepAside(way)).padding(horizontal = 16.dp, vertical = 2.dp).testTag("captionDraftHint"))
 }
 
 /** The playhead in a gap: add a caption there – or why it can't go there, and where it can. */
@@ -727,14 +970,16 @@ private fun GapBody(state: EditorState, backend: PropsBackend, height: Dp, compa
     }
     val track = captionEditTrack(state, tracks)
     // the playhead moved into a caption: that one is shown (once it stands still)
-    val here = state.captions.firstOrNull { it.track == track && it.id != w.removing && state.playhead >= it.start - 1e-4f && state.playhead < it.end - 1e-4f }
+    val here = if (track == null) null else state.captionInPicture(track, except = w.removing)
     // (not while Write slides away)
     LaunchedEffect(here?.id, state.playing, state.scrubbing) {
         if (here != null && !state.playing && !state.scrubbing && state.editingCaption) showCaptionInWrite(state, here)
     }
     val p = captionPlaces(state.captions, track, state.playhead, w.seconds())
     // (no room here: the box asks where, as + does – the choices in the panel pushed the timeline down)
-    val elsewhere = p.here.problem == CaptionSlotProblem.NO_ROOM && (p.before != null || p.after != null)
+    // (nor on a frame a caption reaches into but isn't seen on: none is opened there, see [captionInPicture])
+    val unseen = p.here.problem == CaptionSlotProblem.INSIDE_CAPTION && here == null && w.removing == null
+    val elsewhere = (p.here.problem == CaptionSlotProblem.NO_ROOM || unseen) && (p.before != null || p.after != null)
     val usable = p.here.ok || elsewhere
     Box(
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(height)

@@ -57,6 +57,7 @@ object Ic {
     val Undo = shifted("undo", 0f, 0.5f, "M9 14L4 9l5-5", "M4 9h11a5 5 0 010 10h-3")
     val Redo = shifted("redo", 0f, 0.5f, "M15 14l5-5-5-5", "M20 9H9a5 5 0 000 10h3")
     val Play = filled("play", "M8 5v14l11-7z")
+    val PlayCaption = filled("playCaption", "M2 5h2v14H2zM8 5v14l10-7zM20 5h2v14h-2z")
     val Pause = filled("pause", "M7 5h4v14H7zM13 5h4v14h-4z")
     val Prev = stroke("prev", "M17 6l-7 6 7 6", "M7 6v12")
     val Next = stroke("next", "M7 6l7 6-7 6", "M17 6v12")

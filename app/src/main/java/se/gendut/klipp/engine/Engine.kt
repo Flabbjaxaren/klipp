@@ -397,7 +397,11 @@ data class TransitionSnap(val id: Long, val effect: String, val start: Double, v
     val end get() = start + duration
 }
 
-data class CaptionSnap(val id: Long, val start: Double, val duration: Double, val text: String, val track: Long = 0) {
+data class CaptionSnap(
+    val id: Long, val start: Double, val duration: Double, val text: String, val track: Long = 0,
+    /** As it lies on the timeline, when what is shown has its edges moved to the project's frames ([FrameEdges]); else null. */
+    val own: CaptionSnap? = null,
+) {
     val end get() = start + duration
 }
 
@@ -470,8 +474,16 @@ data class SequenceSnap(
     /** The auto captions' own word times, kept by the app ([CaptionWordTimes]) – apart from [words], the transcript's. */
     val captionWords: CaptionWordTimes = CaptionWordTimes.EMPTY,
 ) {
-    /** The words caption [c] is marked by: its own when it has them, otherwise the transcript's. */
-    fun wordsFor(c: CaptionSnap): List<SpeechLine> = captionWords.at(c) ?: words
+    /**
+     * The words caption [c] is marked by: its own when it has them, otherwise the transcript's. With its edges moved to the
+     * frames ([CaptionSnap.own]): those of the caption as it lies on the timeline, held inside the moved edges – they are
+     * found by its length, and one said in the part of a frame cut off would be left out.
+     */
+    fun wordsFor(c: CaptionSnap): List<SpeechLine> {
+        val own = c.own ?: return captionWords.at(c) ?: words
+        return (captionWords.at(own) ?: words.filter { (it.start + it.end) / 2 in own.start..own.end })
+            .map { it.copy(start = it.start.coerceIn(c.start, c.end), end = it.end.coerceIn(c.start, c.end)) }
+    }
 
     /** A Mono project: the program plays both sides the same and the export makes one channel (see CompositionBuilder). */
     val mono get() = mix == "Mono"
@@ -571,7 +583,7 @@ fun Snapshot.fpsOf(item: Long): Double = media.firstOrNull { it.id == item }?.fp
  * What is played and exported: disabled clips are removed (they become gaps), as are transitions to or from them.
  * Reversed clips play forward from their reversed files once those are ready ([Reversals.rewrite]); audio clips with
  * rendered effects play their rendered files once those are ready ([AudioRenders.rewrite]).
- * The video clips' edges lie on the project's frames ([FrameEdges]).
+ * The video clips' and the captions' edges lie on the project's frames ([FrameEdges]).
  * Without disabled or reversed clips or edges between frames it's the same object.
  */
 fun Snapshot.playable(): Snapshot {

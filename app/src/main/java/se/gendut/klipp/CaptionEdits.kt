@@ -79,7 +79,7 @@ fun captionBefore(c: UiCaption, all: List<UiCaption>): UiCaption? =
 
 /** [a] joined with the caption after it, [b], as the engine joins them (captions.merge): a line break between the texts. */
 fun captionMerged(a: UiCaption, b: UiCaption): UiCaption =
-    a.copy(end = maxOf(a.end, b.end), text = listOf(a.text.trim(), b.text.trim()).filter { it.isNotEmpty() }.joinToString("\n"))
+    a.copy(end = maxOf(a.end, b.end), text = listOf(a.text.trim(), b.text.trim()).filter { it.isNotEmpty() }.joinToString("\n"), shown = null)
 
 /** A caption's text changed from [before] to [after]. */
 data class CaptionTextEdit(val id: Long, val before: String, val after: String)
@@ -179,10 +179,10 @@ enum class CaptionSlotProblem {
  * How far (frames) [t] can be from the time it stands for: a Float rounds by half its last digit, 0.007 frames an hour
  * in at 60 fps. More than that past a frame is a time between two frames, not a rounding.
  */
-private fun frameSlack(t: Float): Double = Math.ulp(t) * 0.51 * projectFps + 1e-6
+private fun frameSlack(t: Float, fps: Double = projectFps): Double = Math.ulp(t) * 0.51 * fps + 1e-6
 
 /** The first project frame that is free after something ending at [end]: the one it ends on, or – between two – the later. */
-private fun freeFrame(end: Float): Long = kotlin.math.ceil(end * projectFps - frameSlack(end)).toLong().coerceAtLeast(0)
+internal fun freeFrame(end: Float, fps: Double = projectFps): Long = kotlin.math.ceil(end * fps - frameSlack(end, fps)).toLong().coerceAtLeast(0)
 
 /** [freeFrame] as a time: where the playhead snaps and a new line starts after a caption ending at [end]. */
 internal fun captionFree(end: Float): Float = (freeFrame(end) / projectFps).toFloat()

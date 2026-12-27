@@ -80,7 +80,34 @@ class CaptionWriteUiTest {
     private fun back() { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
     private fun gone(tag: String) = rule.onNodeWithTag(tag).assertDoesNotExist()
 
-    /** The line searched for opens in Write; Done – and the system back – come back to the search as it was. */
+    /** Done in Write is done with the captions: the timeline, whichever part Write was opened from, time after time. */
+    @Test fun doneGoesToTheTimelineFromEveryPart() {
+        val st = app(state(a, b).apply { playhead = 1f })
+        fun done(what: String, id: Long) {
+            gone("captionsSheet")
+            assertTrue("$what: Write is open", st.captionWriteShown)
+            tap("sheet:done")
+            assertFalse("$what: closed", st.captionWriteShown || st.captionWrite.open)
+            for (t in listOf("captionsSheet", "captionInspector", "capsPart:write")) gone(t)
+            assertEquals("$what: still selected", id, st.selectedCaption)
+        }
+        // (twice from the overview, where it opened again both times)
+        for (part in listOf("existing", "existing", "speech", "style", "file")) {
+            ui { st.onAddAction!!(AddAction.CAPTIONS) }
+            tap("capsPart:$part")
+            tap("capsPart:write")
+            done(part, 1)
+        }
+        // a line chosen in the list
+        repeat(2) {
+            ui { st.onAddAction!!(AddAction.CAPTIONS) }
+            rule.onNodeWithTag("caption:row:2").performScrollTo().performClick()
+            rule.waitForIdle()
+            done("the list", 2)
+        }
+    }
+
+    /** The line searched for opens in Write; the system back comes back to the search as it was. */
     @Test fun aLineFoundInTheProjectComesBackToItsSearch() {
         val st = app(state(a, b))
         ui { st.onAddAction!!(AddAction.CAPTIONS) }
@@ -89,12 +116,12 @@ class CaptionWriteUiTest {
         rule.onNodeWithTag("capFind:query").performTextReplacement("dag")
         rule.waitForIdle()
         gone("caption:row:1")
-        for (leave in listOf({ tap("sheet:done") }, { back() })) {
+        repeat(2) {
             rule.onNodeWithTag("caption:row:2").performScrollTo().performClick()
             rule.waitForIdle()
             gone("captionsSheet")
             rule.onNodeWithTag("captionText").assertTextEquals("I dag ska vi")
-            leave()
+            back()
             gone("captionText")
             rule.onNodeWithTag("captionsSheet").assertIsDisplayed()
             rule.onNodeWithTag("caption:row:2").assertExists()
@@ -121,8 +148,36 @@ class CaptionWriteUiTest {
         ui { st.playhead = 5.5f }
         rule.onNodeWithTag("captionText").assertTextEquals("I dag ska vi")
         rule.onRoot().captureRoboImage("build/shots/skriv_undertext.png")
-        tap("sheet:done")
+        // back: to the sheet; Done: to the timeline
+        back()
         rule.onNodeWithTag("captionsSheet").assertIsDisplayed()
+        tap("capsPart:write")
+        tap("sheet:done")
+        gone("captionsSheet")
+        assertFalse(st.captionWriteShown)
+    }
+
+    /** Two captions that meet 1.2 ms after frame 136, as the engine's project gives them: the second is seen from that frame on. */
+    @Test fun theGapOpensTheCaptionSeen() {
+        val one = UiCaption(1, 4.2f, 5.4412f, "Hej du där", track = 10, shown = ShownEdges(4.2, 5.44))
+        val two = UiCaption(2, 5.4412f, 7f, "Och välkommen", track = 10, shown = ShownEdges(5.44, 7.0))
+        val st = panel(state(one, two).apply { playhead = 2f; showGapInWrite(this) })
+        ui { st.playhead = 5.44f }
+        rule.onNodeWithTag("captionText").assertTextEquals("Och välkommen")
+        assertEquals("the playhead stays", 5.44f, st.playhead, 0f)
+        ui { showGapInWrite(st); st.playhead = 5.4f }
+        rule.onNodeWithTag("captionText").assertTextEquals("Hej du där")
+    }
+
+    /** The first caption alone: its last 1.2 ms aren't seen, so no text is opened there, and the box asks where a new one goes. */
+    @Test fun aFrameACaptionOnlyReachesIntoIsAGap() {
+        val one = UiCaption(1, 4.2f, 5.4412f, "Hej du där", track = 10, shown = ShownEdges(4.2, 5.44))
+        val st = panel(state(one, UiCaption(2, 9f, 10f, "Sen", track = 10)).apply { playhead = 5.44f; showGapInWrite(this) })
+        gone("captionText")
+        rule.onNodeWithTag("captionAddHere").assertIsEnabled()
+        tap("captionAddHere")
+        tap("captionPlaceAfter")
+        assertEquals("on the first free frame", 5.48f, st.captionWrite.draft!!.start, 1e-4f)
     }
 
     @Test fun aNewLineIsWrittenSavedAndShown() {
@@ -131,7 +186,9 @@ class CaptionWriteUiTest {
         tap("captionAddHere")
         rule.onNodeWithTag("captionDraftText").assertIsFocused()
         rule.onNodeWithTag("captionDone").assertIsNotEnabled()
-        gone("captionNext") // the next caption starts at the end of this slot
+        rule.onNodeWithTag("captionNewAfter").assertIsNotEnabled()
+        // (it stands between the two, and an empty line is left for either)
+        for (arrow in listOf("captionPrev", "captionNext")) rule.onNodeWithTag(arrow).assertIsEnabled()
         rule.onNodeWithTag("captionDraftText").performTextInput("Hamnen")
         rule.waitForIdle()
         assertEquals("nothing in the project yet", 2, st.captions.size)
@@ -143,13 +200,13 @@ class CaptionWriteUiTest {
         rule.onNodeWithTag("sheet:done").assertIsDisplayed()
     }
 
-    @Test fun nextKeepsTheFieldAndTheKeyboard() {
+    @Test fun plusKeepsTheFieldAndTheKeyboard() {
         val st = panel(state(a).apply { playhead = 3f; captionPlus(this) })
         rule.onNodeWithTag("captionDraftText").performTextInput("Ett")
-        tap("captionNext")
+        tap("captionNewAfter")
         rule.onNodeWithTag("captionDraftText").assertIsFocused()
         rule.onNodeWithTag("captionDraftText").performTextInput("Två")
-        tap("captionNext")
+        tap("captionNewAfter")
         assertEquals(listOf("Hej och välkommen", "Ett", "Två"), st.captions.map { it.text })
         assertEquals("", st.captionDraft)
         tap("captionCancel")

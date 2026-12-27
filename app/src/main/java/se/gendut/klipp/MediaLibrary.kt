@@ -1,13 +1,7 @@
 package se.gendut.klipp
 
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -173,21 +167,20 @@ fun MediaSheet(
     // back: the name card, then the selection, before the sheet itself (the app's handler, see Back.kt)
     androidx.activity.compose.BackHandler(enabled = visible && (ask != null || selecting)) { if (ask != null) ask = null else clearPick() }
 
-    AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+    // (the dimming and the sheet: one way, also from where a finger lets go of the sheet)
+    val pull = remember { PanelPull() }
+    val way = panelWay(visible, pull)
+    PanelSlide(visible, way = way, share = 0f, fade = true) {
         Box(
             Modifier.fillMaxSize().background(Color(0x99000000))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClose() }
         )
     }
-    AnimatedVisibility(
-        visible,
-        enter = slideInVertically(spring(0.75f, 380f)) { it },
-        exit = slideOutVertically(spring(1f, 500f)) { it },
-    ) {
+    PanelSlide(visible, pull = pull, way = way) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             Column(
                 // (pulled down it closes, as a tap beside it)
-                Modifier.fillMaxWidth().fillMaxHeight(0.72f).pullDownToClose { haptics.tick(); onClose() }
+                Modifier.fillMaxWidth().fillMaxHeight(0.72f).pullDownToClose(pull = pull) { haptics.tick(); onClose() }
                     .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(K.Surface)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .padding(top = 10.dp)

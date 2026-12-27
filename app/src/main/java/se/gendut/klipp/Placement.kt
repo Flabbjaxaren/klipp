@@ -44,6 +44,10 @@ data class Placement(
     val flushCaption: (() -> Unit)? = null,
     /** A finger held still on a caption's block in Write: its id. Neither the playhead nor the selection is changed by it. */
     val onCaptionHold: ((Long) -> Unit)? = null,
+    /** During text entry a tap selects another line. A drag remains a seek. */
+    val onCaptionTap: ((Long) -> Unit)? = null,
+    /** Two taps on an empty stretch of Write's lane: where the first put the playhead, and where the finger was (s). */
+    val onGapTwice: ((at: Float, touched: Float) -> Unit)? = null,
 ) {
     internal val editsCaptions: Boolean get() = captionEditing && task == PanelTask.CAPTION && !recording
     /** The strip at the foot of the Write page (also while its captions are locked): it goes on down behind undo and redo. */
@@ -77,11 +81,8 @@ internal fun writeSnapPoints(p: Placement, moving: UiCaption? = null): List<Floa
 }
 
 /** The caption a screen reader's "more actions" is for: the one at the playhead on [track], or else the open one. */
-internal fun captionForActions(state: EditorState, track: Long?): UiCaption? {
-    val here = state.captions.filter { track == null || it.track == track }
-    return here.firstOrNull { state.playhead >= it.start - 1e-4f && state.playhead < it.end - 1e-4f }
-        ?: here.firstOrNull { it.id == state.selectedCaption }
-}
+internal fun captionForActions(state: EditorState, track: Long?): UiCaption? =
+    state.captionInPicture(track) ?: state.captions.firstOrNull { it.id == state.selectedCaption && (track == null || it.track == track) }
 
 internal val LocalPlacementHost = compositionLocalOf { false }
 internal data class PlacementView(val placement: Placement, val bottom: androidx.compose.ui.unit.Dp)
@@ -331,14 +332,20 @@ internal val playheadSnapReach = 14.dp
 // timeline beneath (a caption while Write is open). [below]: from here down (px) lies the empty ground under the rows, where
 // the timeline itself is dragged as in the editor: it slides under a locked playhead, or past one that stays, and runs on
 // when let go ([glide], px a second). [stop] ends such a run, and says whether there was one. [onSnap]: in Write, the point
-// the playhead is held on right now; null when it lets go and when the gesture is over.
+// the playhead is held on right now; null when it lets go and when the gesture is over. [inGap]: a touch is on an empty
+// stretch of the caption lane; [gapTap] keeps the last tap there, shared with the timeline beneath, which takes some of them.
 @Composable
 internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, modifier: Modifier,
                             below: () -> Float = { Float.MAX_VALUE }, glide: (Float) -> Unit = {}, stop: () -> Boolean = { false },
                             onSnap: (Float?) -> Unit = {},
+                            captionAt: (Offset) -> Long? = { null },
+                            inGap: (Offset) -> Boolean = { false },
+                            gapTap: Array<GapTap?> = remember { arrayOfNulls(1) },
                             pass: AwaitPointerEventScope.(PointerInputChange) -> Boolean = { false }) {
     val state = p.editor
     val passes by rememberUpdatedState(pass)
+    val hitCaption by rememberUpdatedState(captionAt)
+    val hitGap by rememberUpdatedState(inGap)
     val ground by rememberUpdatedState(below)
     val runOn by rememberUpdatedState(glide)
     val halt by rememberUpdatedState(stop)
@@ -361,7 +368,7 @@ internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, mod
         contentDescription = desc
         val limit = max(end, state.playhead)
         progressBarRangeInfo = ProgressBarRangeInfo(state.playhead.coerceIn(0f, limit), 0f..limit)
-        setProgress { seek(it); true }
+        setProgress { if (p.inWrite) state.captionWrite.switchRequest = null; seek(it); true }
         // (the held finger's menu, for who can't hold a finger on a drawn block)
         val hold = p.onCaptionHold
         if (hold != null && p.editsCaptions) captionForActions(state, p.captionTrack)?.let { c ->
@@ -371,9 +378,15 @@ internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, mod
     Box(modifier.testTag("placementStrip").then(semantics).pointerInput(state, p.recording, end) {
         awaitEachGesture {
             val down = awaitFirstDown()
-            if (passes(this, down)) return@awaitEachGesture
+            // (the second tap of two on an empty stretch, wherever the first one has taken the timeline: no caption's touch)
+            val first = gapTap[0]?.takeIf { placement.onGapTwice != null && captionDoubleTap(it.tap, down.uptimeMillis, down.position.x, down.position.y,
+                viewConfiguration.doubleTapMinTimeMillis, viewConfiguration.doubleTapTimeoutMillis, 48.dp.toPx()) != null }
+            gapTap[0] = null
+            if (first == null && passes(this, down)) return@awaitEachGesture
             down.consume()
+            if (placement.inWrite) state.captionWrite.switchRequest = null
             val stopped = halt()
+            val block = if (placement.onCaptionTap != null) hitCaption(down.position) else null
             val free = !p.recording && down.position.y >= ground()
             val velocity = VelocityTracker()
             velocity.addPosition(down.uptimeMillis, down.position)
@@ -435,7 +448,28 @@ internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, mod
                     if (free && !ch.pressed && held == null && !leash.resting(ch.uptimeMillis)) runOn(-velocity.calculateVelocity().x)
                 } else if (!ch.pressed && !p.recording) {
                     // (a touch that only stopped the run doesn't also send the playhead there)
-                    if (!stopped) place((origin + ch.position.x) / pixels) else if (state.centerPlayhead) seek(state.playhead)
+                    val select = placement.onCaptionTap
+                    val quick = ch.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis
+                    val twice = placement.onGapTwice
+                    if (first != null && twice != null && quick) {
+                        haptics.confirm()
+                        // (the last thing the gesture does: a new line changes what the strip is about)
+                        ch.consume()
+                        twice(first.at, first.touched)
+                        break
+                    }
+                    if (!stopped && block != null && select != null &&
+                        (ch.position - down.position).getDistance() <= viewConfiguration.touchSlop) {
+                        if (ch.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)
+                            placement.onCaptionHold?.invoke(block)
+                        else if (block == state.selectedCaption) place((origin + ch.position.x) / pixels)
+                        else select(block)
+                    } else if (!stopped) {
+                        val touched = (origin + ch.position.x) / pixels
+                        val gap = twice != null && quick && hitGap(down.position)
+                        place(touched)
+                        if (gap) gapTap[0] = GapTap(CaptionTap(0, down.position.x, down.position.y, ch.uptimeMillis), state.playhead, touched)
+                    } else if (state.centerPlayhead) seek(state.playhead)
                 }
                 ch.consume()
                 if (!ch.pressed) break

@@ -85,9 +85,10 @@ private fun AddSheet(
     overTimeline: Boolean = false,
     timelineLeft: Float? = null,
     placement: Placement? = null,
+    panel: CaptionPanel? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    DockSheet(tag, onDismiss, canClose, tall, low, pinned, onClosing, overTimeline, timelineLeft, placement) { close ->
+    DockSheet(tag, onDismiss, canClose, tall, low, pinned, onClosing, overTimeline, timelineLeft, placement, panel) { close ->
         // a low screen (landscape): everything scrolls as one – the tabs and the button kept in view would leave the
         // content a sliver, and with the keyboard up the field being typed in no room at all
         val compact = tall && LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
@@ -194,6 +195,7 @@ private fun SimpleCaptionsEntry(onClick: () -> Unit) {
 internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
     val backend = state.props ?: return
     val write = state.captionWrite
+    val panel = state.captionPanel
     // (back from Write: the part it was opened from, its search and scroll as they were left)
     var part by remember { mutableStateOf(write.openSheet() ?: firstCaptionsPart(state)) }
     // over the editor the Write tab is Write itself, over the timeline with the picture in view; where the edit page isn't
@@ -204,17 +206,24 @@ internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
             openCaptionWriteHere(state, part)
             onDismiss()
         } else {
+            panel.turn(part, p)
             part = p
         }
     }
+    androidx.compose.runtime.SideEffect { panel.part = part }
+    // (Write's own way in is run by the edit page it lies in)
+    androidx.compose.runtime.LaunchedEffect(panel, panel.turns) { if (!panel.joined) panel.run() }
     // the style shows in the picture's captions: the sheet is as high as the style's controls only, with a low head (its
     // tabs and Done on one row), and the picture fits itself into the room above it – a portrait picture's captions,
     // at its bottom, were under the sheet
     val style = part == CaptionsPart.STYLE && backend.captionTracks.isNotEmpty()
     // (a low screen: the sheet takes all of it, as every tall sheet there – nothing to fit the picture above)
     val lowScreen = LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
-    androidx.compose.runtime.DisposableEffect(style && !lowScreen) {
-        if (style && !lowScreen) state.pinnedSheet = CAPTION_STYLE_SHEET.value
+    // (higher where it would else lie over a part of the timeline's ruler, see [stylePlace])
+    val styleHigh = if (style) state.stylePlace?.invoke()?.sheet ?: CAPTION_STYLE_SHEET else null
+    val pin = styleHigh.takeIf { !lowScreen }
+    androidx.compose.runtime.DisposableEffect(pin) {
+        if (pin != null) state.pinnedSheet = pin.value
         onDispose { state.pinnedSheet = null }
     }
     // a phone held sideways: the style lies over the timeline on the right – over the picture on the left, where the
@@ -234,12 +243,14 @@ internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
         top = { CaptionTabs(state, part, go) },
         scroll = write.scroll(part),
         bottom = if (part == CaptionsPart.WRITE) ({ CaptionWriteButton(state, backend) }) else null,
-        pinned = if (style) CAPTION_STYLE_SHEET else null,
-        head = if (style || (part == CaptionsPart.WRITE && !lowScreen)) ({ close -> CaptionStyleHead(part, go, close) }) else null,
+        pinned = styleHigh,
+        // (the same row of tabs over every part, as over Write: only what is under it changes)
+        head = if (style || !lowScreen) ({ close -> CaptionStyleHead(part, go, close) }) else null,
         // (the picture goes back to its height as the sheet starts to leave, not after it has gone)
         onClosing = { state.pinnedSheet = null; state.sheetOverTimeline = false },
         overTimeline = over, timelineLeft = if (over) state.timelineLeftPx else null,
+        panel = panel,
     ) {
-        CaptionsPartContent(state, backend, part, go, onDismiss)
+        Column(Modifier.fillMaxWidth().turning(panel)) { CaptionsPartContent(state, backend, part, go, onDismiss) }
     }
 }

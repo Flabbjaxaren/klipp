@@ -1,10 +1,6 @@
 package se.gendut.klipp
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -100,7 +97,7 @@ internal fun dockRestingPlace(frac: Float, velocity: Float): Float = when {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DockSheet(
+internal fun DockSheet(
     tag: String,
     onDismiss: () -> Unit,
     canClose: () -> Boolean = { true },
@@ -128,16 +125,32 @@ fun DockSheet(
     /** Where the timeline's column starts then (px from the left); null = not known: the column's usual share. */
     timelineLeft: Float? = null,
     placement: Placement? = null,
+    /** The captions' sheet: it can take over from Write, and give way to it, as the same panel (see [CaptionPanel]). */
+    panel: CaptionPanel? = null,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
-    val vis = remember { MutableTransitionState(false) }
+    // (taking over from another panel it is there from the first frame, as high as that one was)
+    val start = remember { panel?.takeStart() }
+    androidx.compose.runtime.DisposableEffect(panel) { onDispose { panel?.sheet = null } }
+    var open by remember { mutableStateOf(start != null) }
     var started by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { vis.targetState = true; started = true }
-    val close = { if (canClose()) vis.targetState = false }
+    LaunchedEffect(Unit) { open = true; started = true }
+    // (on the same move as the picture that makes room for it, also turned around halfway: see PanelMotion)
+    // (a short sheet pulled down goes on from the finger; a tall one has its own drag, see settle)
+    val pull = remember { PanelPull() }
+    val way = panelWay(open, pull)
+    val arrived by remember(way) { androidx.compose.runtime.derivedStateOf { way.value == 1f } }
+    val close = { if (canClose()) open = false }
+    val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    LaunchedEffect(open) { if (started && !open) onClosing() }
     // gone once it has slid away
-    LaunchedEffect(vis.currentState, vis.isIdle) { if (started && vis.isIdle && !vis.currentState && !vis.targetState) onDismiss() }
-    LaunchedEffect(vis.targetState) { if (started && !vis.targetState) onClosing() }
-    androidx.activity.compose.BackHandler(enabled = vis.targetState) { close() }
+    LaunchedEffect(open) {
+        if (started && !open) {
+            androidx.compose.runtime.snapshotFlow { way.value }.first { it <= 0f }
+            dismiss()
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = open) { close() }
     val compact = LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
     // landscape: over the left column (the picture and the tools, as the editor's bottom bar) – the timeline on the
     // right stays usable (or over the timeline, see [overTimeline])
@@ -152,7 +165,7 @@ fun DockSheet(
     val pinNow = androidx.compose.runtime.rememberUpdatedState(pinFrac)
     // the height as a fraction of the screen: the finger's while dragged, then animated from there (see dockRestingPlace)
     // (its "arrived" threshold well under a pixel: the default 0.01 of the screen is ~28 px – the last bit jumped)
-    val pos = remember { androidx.compose.animation.core.Animatable(pinFrac ?: if (low && tall) DOCK_LOW else DOCK_HIGH, visibilityThreshold = 0.0002f) }
+    val pos = remember { androidx.compose.animation.core.Animatable(start ?: pinFrac ?: if (low && tall) DOCK_LOW else DOCK_HIGH, visibilityThreshold = 0.0002f) }
     var rest by remember { mutableStateOf(if (low && tall) DOCK_LOW else DOCK_HIGH) }
     // lowered for the content (not by hand): raised again when the content no longer asks
     var loweredForContent by remember { mutableStateOf(low && tall) }
@@ -165,16 +178,7 @@ fun DockSheet(
     // the keyboard's height now (it slides): the sheet waits for it to be gone before it moves itself
     val imeBottom = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
     val imeNow = androidx.compose.runtime.rememberUpdatedState(imeBottom)
-    // keyboard up or a low screen: the whole room (the field being typed in stays in view); back to where it rested
-    // after – once the keyboard has slid away, not while it does (two movements at once read as a jump); and only when
-    // it rested lower (at the top it simply stays)
-    LaunchedEffect(locked) {
-        if (locked) { if (pos.value != DOCK_HIGH) pos.animateTo(DOCK_HIGH, spring(1f, 500f)) }
-        else if (pos.value != (pinNow.value ?: rest)) {
-            androidx.compose.runtime.snapshotFlow { imeNow.value }.first { it == 0 }
-            pos.animateTo(pinNow.value ?: rest, spring(1f, 500f))
-        }
-    }
+    // where it rests when nothing holds it: only decided here, the move there is made in one place below
     LaunchedEffect(task, low, locked, pinFrac != null) {
         if (locked || !tall || pinNow.value != null) return@LaunchedEffect
         val changed = lastTask[0] != task
@@ -182,37 +186,51 @@ fun DockSheet(
         if (changed && !manual.containsKey(task)) {
             rest = if (low) DOCK_LOW else DOCK_HIGH
             loweredForContent = low
-            if (pos.value != rest) pos.animateTo(rest, spring(1f, 500f))
         } else if (manual.containsKey(task)) {
             rest = manual.getValue(task)
             loweredForContent = false
-            if (pos.value != rest) pos.animateTo(rest, spring(1f, 500f))
-        } else if (low && rest == DOCK_HIGH) { rest = DOCK_LOW; loweredForContent = true; pos.animateTo(DOCK_LOW, spring(1f, 500f)) }
+        } else if (low && rest == DOCK_HIGH) { rest = DOCK_LOW; loweredForContent = true }
         else if (!low && loweredForContent) {
             loweredForContent = false
-            if (rest == DOCK_LOW) { rest = DOCK_HIGH; pos.animateTo(DOCK_HIGH, spring(1f, 500f)) }
+            if (rest == DOCK_LOW) rest = DOCK_HIGH
         }
     }
     val haptics = rememberHaptics()
     // the finger's own height, kept here at once (several moves can come in one frame – read back from the animation,
     // all but the last were lost); NaN = no drag going on
     val finger = remember { floatArrayOf(Float.NaN) }
-    // pinned: to its content's height; let go again: back to where it rested
-    // (not while the keyboard or a low screen holds it at the top: the effect above takes it from there)
-    val lockedNow = androidx.compose.runtime.rememberUpdatedState(locked)
-    LaunchedEffect(pinFrac) {
-        if (lockedNow.value || !tall) return@LaunchedEffect
-        val to = pinFrac ?: rest
-        if (pos.value != to && finger[0].isNaN()) pos.animateTo(to, spring(1f, 500f))
-    }
     // a drag or its settling under way: the sheet keeps its tallest layout and only moves (see the Column below) – not
     // for the keyboard's coming and going (the layout switched for a frame then: the sheet's bottom jumped)
     var dragging by remember { mutableStateOf(false) }
+    // who moves the sheet now: each new move takes a number, and only the last one ends [dragging] (an interrupted one
+    // cleared it under the finger that had just taken the sheet)
+    val mover = remember { intArrayOf(0) }
+    // the handle was tapped: the move to the other state is laid out as a drag is
+    val byHandle = remember { booleanArrayOf(false) }
+    // The one place the app itself moves the sheet from, to the one height it should have now: the whole room with the
+    // keyboard up or on a low screen (the field being typed in stays in view), else its content's height when pinned,
+    // else where it rests. A new height takes over from where the sheet is. A finger has it for itself until it lets go
+    // (see settle, which goes on with the finger's speed).
+    val target = if (locked) DOCK_HIGH else pinFrac ?: rest
+    LaunchedEffect(target, locked) {
+        if (!tall) return@LaunchedEffect
+        // (the keyboard takes the sheet from the finger: what the finger does then is a new drag)
+        if (locked) finger[0] = Float.NaN
+        // (once the keyboard has slid away, not while it does: two movements at once read as a jump)
+        else if (imeNow.value != 0) androidx.compose.runtime.snapshotFlow { imeNow.value }.first { it == 0 }
+        val underWay = pos.isRunning && pos.targetValue == target
+        if (!finger[0].isNaN() || underWay) return@LaunchedEffect
+        val me = ++mover[0]
+        try {
+            if (byHandle[0]) { byHandle[0] = false; dragging = true }
+            if (pos.value != target) pos.animateTo(target, panelMove())
+        } finally { if (mover[0] == me) dragging = false }
+    }
     // the height last shown for the finger (the animation may not have taken it yet when the finger lifts)
     val shown = remember { floatArrayOf(DOCK_HIGH) }
     fun dragBy(dyPx: Float) {
         if (locked) return
-        if (finger[0].isNaN()) { finger[0] = pos.value; dragging = true }
+        if (finger[0].isNaN()) { finger[0] = pos.value; mover[0]++; dragging = true }
         // (pinned: its one height is both its states – it only goes down from there)
         val lowAt = pinNow.value ?: DOCK_LOW
         val highAt = pinNow.value ?: DOCK_HIGH
@@ -233,13 +251,14 @@ fun DockSheet(
     suspend fun settle(velocityPxPerS: Float) {
         val dragged = !finger[0].isNaN()
         finger[0] = Float.NaN
+        val me = ++mover[0]
         try {
             if (locked) return
             val v = -velocityPxPerS / screenPx
             val from = if (dragged) shown[0] else pos.value
             // pulled down past its smaller state (or flung down from there): it closes – no Done needed
             val pin = pinNow.value
-            if (dockCloses(from, v, pin ?: DOCK_LOW, pin ?: DOCK_HIGH) && canClose()) { pos.snapTo(from); vis.targetState = false; return }
+            if (dockCloses(from, v, pin ?: DOCK_LOW, pin ?: DOCK_HIGH) && canClose()) { pos.snapTo(from); open = false; return }
             // (pinned: back to its height – where it rests when let go again is not changed by this)
             if (pin != null) { pos.snapTo(from); pos.animateTo(pin, spring(1f, 500f), initialVelocity = v); return }
             rest = dockRestingPlace(from, v)
@@ -249,7 +268,7 @@ fun DockSheet(
             pos.snapTo(from)
             // (critically damped: it arrives without overshooting)
             pos.animateTo(rest, spring(1f, 500f), initialVelocity = v)
-        } finally { dragging = false }
+        } finally { if (mover[0] == me) dragging = false }
     }
     // a finger on the sheet: only then does a scroll of its content move it – the content's own scrolling (the field
     // being typed in kept in view as the keyboard comes and goes) is no drag: it moved the sheet, which then stayed
@@ -286,18 +305,19 @@ fun DockSheet(
     val right = side && (overTimeline || placement != null)
     val splitLeft = timelineLeft ?: placement?.editor?.timelineLeftPx
     var boxW by remember { mutableStateOf(0) }
-    val sideBias by androidx.compose.animation.core.animateFloatAsState(if (right) 1f else -1f, spring(1f, 500f), label = "side")
-    val sideShare = when {
-        !side -> 1f
-        !right -> SIDE_WIDTH
-        splitLeft != null && boxW > 0 -> (1f - splitLeft / boxW).coerceIn(0.25f, 0.75f)
-        else -> 1f - SIDE_WIDTH
-    }
-    val sideWidth by androidx.compose.animation.core.animateFloatAsState(sideShare, if (side) spring(1f, 500f) else androidx.compose.animation.core.snap(), label = "sideWidth")
+    // (one way for its place and its width. The timeline's column can be on its way itself: its edge is followed as it is,
+    // never animated once more – and kept while the sheet slides back, when it is no longer given)
+    val across by androidx.compose.animation.core.animateFloatAsState(if (right) 1f else 0f, if (side) panelMove() else androidx.compose.animation.core.snap(), label = "side")
+    val sideBias = across * 2f - 1f
+    val lastLeft = remember { arrayOf<Float?>(null) }
+    if (right && splitLeft != null) lastLeft[0] = splitLeft
+    val columnLeft = splitLeft ?: lastLeft[0]
+    val overWidth = if (columnLeft != null && boxW > 0) (1f - columnLeft / boxW).coerceIn(0.25f, 0.75f) else 1f - SIDE_WIDTH
+    val sideWidth = if (side) SIDE_WIDTH + (overWidth - SIDE_WIDTH) * across else 1f
     var shortPx by remember { mutableStateOf(0) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val dockHeight = if (tall) boxPx * DOCK_LOW else shortPx.toFloat()
-    val fitting = placement != null && !side && !locked && vis.targetState &&
+    val fitting = placement != null && !side && !locked && open &&
         dockHeight > 0 && (!tall || (rest == DOCK_LOW && pinFrac == null))
     val heightDp = with(density) { dockHeight.toDp() }
     val free = with(density) { (boxPx - dockHeight).toDp().value }
@@ -305,7 +325,7 @@ fun DockSheet(
     // The edit page owns the timeline. On short landscape screens a full sheet
     // replaces that column, so the timeline lives inside the sheet instead.
     val unified = placement != null && placement.task != PanelTask.FILTER && placement.task != PanelTask.FOLLOW
-    val hosted = unified && LocalPlacementHost.current && vis.targetState && !ime &&
+    val hosted = unified && LocalPlacementHost.current && open && !ime &&
         (fitting || (side && !tall && shortPx > 0) || (side && tall && !compact && rest == DOCK_LOW))
     val timelineRoom = if (!hosted) strip else when (placement?.task) {
         PanelTask.VOICE -> 192.dp
@@ -326,10 +346,10 @@ fun DockSheet(
     }
     Box(Modifier.fillMaxSize().onSizeChanged { boxPx = it.height; boxW = it.width },
         contentAlignment = if (side) androidx.compose.ui.BiasAlignment(sideBias, 1f) else Alignment.BottomCenter) {
-        if (!hosted && strip > 0.dp && placement != null && !dragging && vis.isIdle) {
+        if (!hosted && strip > 0.dp && placement != null && !dragging && open && arrived) {
             PlacementStrip(placement, Modifier.align(Alignment.BottomCenter).padding(bottom = heightDp).height(strip))
         }
-        AnimatedVisibility(vis, enter = slideInVertically(spring(0.8f, 400f)) { it }, exit = slideOutVertically(spring(1f, 500f)) { it }) {
+        PanelSlide(open, pull = pull, way = way) {
             // while it moves the sheet is laid out at its tallest and only shifted down (a layer offset: no measuring of
             // its content in every frame – the drag stuttered on the OnePlus, 8 % of the frames late with a slow UI
             // thread); at rest it gets its own height, once
@@ -339,8 +359,9 @@ fun DockSheet(
                 // (pinned: shifted by the room it is laid out in, which its height is a fraction of)
                 (if (tall) Modifier.fillMaxHeight(layoutFrac).graphicsLayer { translationY = if (moving) (layoutFrac - pos.value) * (if (pinNow.value != null && boxPx > 0) boxPx.toFloat() else screenPx) else 0f }
                 // a short sheet keeps its height: pulled down it closes (unless [canClose] keeps it – a recording)
-                else Modifier.onSizeChanged { shortPx = it.height }.pullDownToClose(canClose = canClose) { haptics.tick(); vis.targetState = false })
+                else Modifier.onSizeChanged { shortPx = it.height }.pullDownToClose(canClose = canClose, pull = pull) { haptics.tick(); open = false })
                     .fillMaxWidth(sideWidth)
+                    .then(if (panel != null) Modifier.onGloballyPositioned { panel.sheet = it } else Modifier)
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Surface)
                     // (at the right edge: its content clear of a camera hole there)
                     .then(if (right) Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(androidx.compose.foundation.layout.WindowInsetsSides.End)) else Modifier)
@@ -374,7 +395,11 @@ fun DockSheet(
             ) {
                 // the handle: tap = the other state (dragged with the whole sheet); a short sheet has none
                 // (pinned: it has the one height – the handle only shows that it can be pulled down)
-                val handleH by androidx.compose.animation.core.animateDpAsState(if (pinFrac != null) DOCK_PINNED_HANDLE else 28.dp, label = "handle")
+                // (Write has none: taking over from it the handle grows in over the tabs, which don't leap)
+                var handled by remember { mutableStateOf(start == null) }
+                LaunchedEffect(Unit) { handled = true }
+                val handleH by androidx.compose.animation.core.animateDpAsState(if (!handled) 0.dp else if (pinFrac != null) DOCK_PINNED_HANDLE else 28.dp, panelMove(), label = "handle")
+                if (panel != null) androidx.compose.runtime.SideEffect { panel.handlePx = with(density) { (if (compact) 10.dp else handleH).toPx() } }
                 if (tall && !compact) Box(
                     Modifier.fillMaxWidth().height(handleH)
                         .clickable(enabled = pinFrac == null, onClickLabel = stringResource(if (rest > (DOCK_LOW + DOCK_HIGH) / 2f) R.string.dock_lower else R.string.dock_raise)) {
@@ -384,7 +409,7 @@ fun DockSheet(
                             manual[task] = rest
                             loweredForContent = false
                             // (moved as a drag is: laid out tall, only shifted)
-                            scope.launch { dragging = true; try { pos.animateTo(rest, spring(1f, 500f)) } finally { dragging = false } }
+                            byHandle[0] = true
                         }
                         .semantics { contentDescription = "dockHandle" }.testTag("dockHandle"),
                     contentAlignment = Alignment.Center,
@@ -413,13 +438,23 @@ fun DockSheet(
  * [hostSlides]: what shows the panel slides it away itself (and fades what it dims): [onClose] runs as the finger lets
  * go, so both go at once – run after the slide, the dimming stayed a moment after the panel had gone. False for a
  * panel that is simply replaced (it slides away here first). [canClose] can keep it (it goes back).
+ *
+ * [handOver]: what shows the panel moves it all the rest of the way. Right before [onClose] it is told how far down (px)
+ * the finger had it, and from then on nothing of the move is made here.
+ *
+ * [pull]: the same for a panel in a [PanelSlide] with this pull, which goes on with the finger's speed too. Should
+ * [onClose] not close it, it comes back.
  */
 @Composable
-internal fun Modifier.pullDownToClose(hostSlides: Boolean = true, canClose: () -> Boolean = { true }, onClose: () -> Unit): Modifier {
+internal fun Modifier.pullDownToClose(
+    hostSlides: Boolean = true, canClose: () -> Boolean = { true }, pull: PanelPull? = null, handOver: ((Float) -> Unit)? = null, onClose: () -> Unit,
+): Modifier {
     val off = remember { androidx.compose.animation.core.Animatable(0f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val haptics = rememberHaptics()
     val close by androidx.compose.runtime.rememberUpdatedState(onClose)
+    val give by androidx.compose.runtime.rememberUpdatedState(handOver)
+    val slide by androidx.compose.runtime.rememberUpdatedState(pull)
     val height = remember { intArrayOf(1) }
     // the finger's offset, kept here at once (several moves can come in one frame); NaN = no pull going on
     val finger = remember { floatArrayOf(Float.NaN) }
@@ -441,6 +476,20 @@ internal fun Modifier.pullDownToClose(hostSlides: Boolean = true, canClose: () -
         finger[0] = Float.NaN
         if (at <= 0f) return
         if ((closing(at) || velocity > flingPx) && canClose()) {
+            // (both before the next frame: the panel is where it was, now by its host's hand)
+            give?.let { it(at); close(); off.snapTo(0f); return }
+            slide?.let { p ->
+                p.letGo(at, velocity.coerceAtLeast(0f), height[0])
+                close()
+                off.snapTo(0f)
+                // (what shows it has been composed anew by then: still not closed, the panel is the finger's again)
+                repeat(3) { androidx.compose.runtime.withFrameNanos {} }
+                val back = p.takeBack() ?: return
+                if (!finger[0].isNaN()) { finger[0] += back; off.snapTo(finger[0]); return }
+                off.snapTo(off.value + back)
+                off.animateTo(0f, spring(1f, 600f))
+                return
+            }
             if (hostSlides) close()
             off.animateTo(height[0].toFloat(), spring(1f, 600f), initialVelocity = velocity.coerceAtLeast(0f))
             if (!hostSlides) close()
@@ -469,9 +518,10 @@ internal fun Modifier.pullDownToClose(hostSlides: Boolean = true, canClose: () -
             }
         }
     }
+    // (the touches are taken outside what moves: inside, a panel that kept up with the finger had it at the same place
+    // move after move, and those moves were never told of – it went half as far as the finger)
     return this
         .onSizeChanged { height[0] = it.height.coerceAtLeast(1) }
-        .graphicsLayer { translationY = off.value }
         .pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
@@ -484,4 +534,5 @@ internal fun Modifier.pullDownToClose(hostSlides: Boolean = true, canClose: () -
         }
         .nestedScroll(nested)
         .draggable(rememberDraggableState { dy -> by(dy) }, Orientation.Vertical, onDragStopped = { v -> release(v) })
+        .graphicsLayer { translationY = off.value }
 }

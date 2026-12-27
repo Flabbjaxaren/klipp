@@ -286,6 +286,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
     var captionCutPreview by remember { mutableStateOf<CaptionCut?>(null) }
     /** The last tap on a caption: a second one soon after opens it for writing. */
     val capTap = remember(state) { arrayOfNulls<CaptionTap>(1) }
+    /** In Write: the last tap on an empty stretch of the lane. A second one soon after begins a new line there. */
+    val gapTap = remember(state) { arrayOfNulls<GapTap>(1) }
+    /** What a line being written is called in the lane until it has a text. */
+    val newLineText = stringResource(R.string.caption_write_new)
     /** The opened lane's lines, broken once and not on every draw. */
     val capWraps = remember { CaptionLaneWraps() }
     LaunchedEffect(state.captions) { capWraps.clear(); capDrag = null; capGroupDt = null; capSwap = null; captionCutPreview = null }
@@ -1314,12 +1318,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     if (tapped == null) {
                                         state.playing = false
                                         state.playhead = snapFrame(t.coerceAtLeast(0f))
+                                        val up = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
+                                        if (up - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis)
+                                            gapTap[0] = GapTap(CaptionTap(0, start.x, start.y, up), state.playhead, t.coerceAtLeast(0f))
                                         return
                                     }
                                     val up = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
                                     if (up - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) capTap[0] = CaptionTap(tapped.id, start.x, start.y, up)
                                     // (the open one too when the playhead stands outside it: back into it)
-                                    if (state.selectedCaption != tapped.id || state.playhead < tapped.start || state.playhead >= tapped.end) openCaptionWrite(state, tapped.id, keyboard = false)
+                                    if (state.selectedCaption != tapped.id || !state.pictureHas(tapped)) openCaptionWrite(state, tapped.id, keyboard = false)
                                     if (state.selectedCaption == tapped.id) state.captionTrack = tapped.track
                                     return
                                 }
@@ -2923,7 +2930,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                     val single = capDrag
                     val group = capGroupDt
                     val right = size.width
-                    for (c0 in state.captions) {
+                    // (a line being written stands in its place as the open caption does, though it isn't in the project yet)
+                    val newLine = if (focus?.inWrite == true) state.newLine()?.copy(text = state.captionDraft.ifBlank { newLineText }) else null
+                    for (c0 in if (newLine == null) state.captions else state.captions + newLine) {
                         if (focus?.captionTrack != null && c0.track != focus.captionTrack) continue
                         val dt = if (group != null && c0.id in group.first) group.second else 0f
                         val dragged = single?.takeIf { it.first == c0.id }
@@ -2936,15 +2945,21 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         // the text it would have: a swap's or a cut's, shown before the finger lifts
                         val swapText = capSwap?.let { (a, b) -> when (c0.id) { a.id -> b.text; b.id -> a.text; else -> null } }
                         val cut = captionCutPreview?.takeIf { it.id == c0.id }
-                        val sel = state.selectedCaption == c0.id || c0.id in state.multiCaptions || c0.id in lassoCapLive || swapText != null || cut != null || capDrag?.first == c0.id
+                        val sel = c0 === newLine || state.selectedCaption == c0.id || c0.id in state.multiCaptions || c0.id in lassoCapLive || swapText != null || cut != null || capDrag?.first == c0.id
                         val wpx = (x1 - x0 - 1.dp.toPx()).coerceAtLeast(2f)
                         // a quiet blue block with light blue text (a clip's colors: told apart by hue); selected = the
                         // accent, as a selected clip; a hidden caption track: gray
                         drawRoundRect(if (c0.hidden) K.Outline.copy(alpha = 0.18f) else CaptionBg, Offset(x0, top), Size(wpx, h), CornerRadius(6.dp.toPx()))
                         if (sel) {
                             drawRoundRect(K.Primary, Offset(x0, top), Size(wpx, h), CornerRadius(6.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                            if (focus?.inWrite == true) state.captionPreview?.takeIf { it.id == c0.id }?.let { preview ->
+                                val inset = 5.dp.toPx()
+                                val width = (wpx - 2 * inset).coerceAtLeast(0f)
+                                if (width > 0f) drawRoundRect(K.Primary, Offset(x0 + inset, top + h - 6.dp.toPx()),
+                                    Size(width * preview.progress(state.playhead), 3.dp.toPx()), CornerRadius(1.5.dp.toPx()))
+                            }
                             // the (trim) handles only on a single selected caption
-                            if (state.selectedCaption == c0.id && swapText == null && cut == null && x1 - x0 >= capTrimPx) for (hx in listOf(x0 + 3.dp.toPx(), x0 + wpx - 3.dp.toPx())) drawRoundRect(K.Primary, Offset(hx - 2.dp.toPx(), top + h * 0.2f), Size(4.dp.toPx(), h * 0.6f), CornerRadius(2.dp.toPx()))
+                            if ((focus?.inWrite != true || focus.editsCaptions) && state.selectedCaption == c0.id && swapText == null && cut == null && x1 - x0 >= capTrimPx) for (hx in listOf(x0 + 3.dp.toPx(), x0 + wpx - 3.dp.toPx())) drawRoundRect(K.Primary, Offset(hx - 2.dp.toPx(), top + h * 0.2f), Size(4.dp.toPx(), h * 0.6f), CornerRadius(2.dp.toPx()))
                         }
                         fun label(text: String, from: Float, width: Float, part: Int = 0) {
                             if (width > 18.dp.toPx()) drawContext.canvas.nativeCanvas.let { cv ->
@@ -3113,6 +3128,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                 below = { if (focusNow?.inWrite == true) rulerPx + heightsPx.sum() else Float.MAX_VALUE },
                 glide = { v -> throwTimeline(v, settle = state.centerPlayhead) },
                 stop = { (flingJob?.isActive == true).also { flingJob?.cancel(); followJob?.cancel() } },
+                captionAt = { captionUnder(it)?.id },
+                inGap = { it.y >= rulerBasePx && it.y < rulerPx && captionUnder(it) == null }, gapTap = gapTap,
                 onSnap = { snapLine = it }) { down ->
                 // (the second tap of two may lie beside the caption: the first one moved the timeline)
                 focusNow?.editsCaptions == true && down.position.y >= rulerBasePx && down.position.y < rulerPx &&

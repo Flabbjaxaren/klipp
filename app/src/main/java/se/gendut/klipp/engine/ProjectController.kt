@@ -2244,8 +2244,13 @@ class ProjectController(
             if (state.selectedTransition != null && state.transitions.none { it.id == state.selectedTransition }) {
                 state.selectedTransition = selectedWas?.let { w -> state.transitions.firstOrNull { it.track == w.track && it.from == w.from && it.to == w.to }?.id }
             }
-            state.captions = (q.captions.map { se.gendut.klipp.UiCaption(it.id, it.start.toFloat(), it.end.toFloat(), it.text, it.track) } +
-                q.hiddenCaptions.map { se.gendut.klipp.UiCaption(it.id, it.start.toFloat(), it.end.toFloat(), it.text, it.track, hidden = true) })
+            // (their own times, and beside them when the picture has them: Write opens the caption that is seen)
+            fun captionUi(c: CaptionSnap, hidden: Boolean) = (c.own ?: c).let { o ->
+                se.gendut.klipp.UiCaption(o.id, o.start.toFloat(), o.end.toFloat(), o.text, o.track, hidden,
+                    shown = if (c.own == null && FrameEdges.onFrames(c, snap.fps)) null else se.gendut.klipp.ShownEdges(c.start, c.end))
+            }
+            state.captions = (FrameEdges.of(q, snap.fps).captions.map { captionUi(it, hidden = false) } +
+                FrameEdges.captions(q.hiddenCaptions, snap.fps, q.duration).map { captionUi(it, hidden = true) })
                 .sortedBy { it.start }
             state.hasCaptionLane = q.captionTracks.isNotEmpty()
             state.captionsOn = q.captionTracks.isEmpty() || q.captionTracks.any { it.enabled }
@@ -5178,6 +5183,36 @@ class ProjectController(
             engine.tryExec("captions.setText", JSONObject().put("caption", id).put("text", text))
         override suspend fun undo(): Result<*> = engine.tryExec("edit.undo", JSONObject())
         override suspend fun clearRedo() { engine.tryExec("klipp.clearRedo", JSONObject()) }
+    }
+
+    override fun splitAtCaptionCaret(expected: se.gendut.klipp.UiCaption, gap: Int, done: (Long?) -> Unit) {
+        val epoch = projectEpoch.takeIf { switching == 0 && snapshotOf == currentId }
+        scope.launch { editLock.toTheEnd {
+            var result: Long? = null
+            try {
+                if (epoch == null || epoch != projectEpoch || snapshotOf != currentId) return@toTheEnd
+                val before = captionsShown(expected.id)
+                val c = before.singleOrNull()
+                if (c == null || c.track != expected.track || c.text != expected.text ||
+                    c.start.toFloat() != expected.start || c.end.toFloat() != expected.end) {
+                    onMessage(Str.t(R.string.capfind_changed))
+                    return@toTheEnd
+                }
+                val cut = se.gendut.klipp.captionCaretCut(c.text, gap, c.start, c.end, snapshot.fps, wordTimes.starts(c))
+                if (cut == null) {
+                    onMessage(Str.t(R.string.caption_caret_invalid))
+                    return@toTheEnd
+                }
+                val e = captionEngine(R.string.capgesture_undo_split)
+                val right = captionStep(e) { splitWithTexts(e, c.id, cut.first, cut.second) }
+                    .onSuccess { carryWords(before, setOf(c.id, it)) }
+                    .onFailure { onMessage(friendly(it.message)) }.getOrNull()
+                refresh()
+                result = right
+            } finally {
+                done(result)
+            }
+        } }
     }
 
     override fun splitCaption(id: Long, at: Float) {

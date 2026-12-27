@@ -5,8 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.geometry.Offset
@@ -25,7 +29,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -117,13 +120,14 @@ class WriteMotionTest {
         }
     }
 
-    /** The same place for the same keyboard, up and down: it is carried once it is reached, and never covered. */
+    /** The same place for the same keyboard, up and down: on its way from the first step to the last, and never covered. */
     @Test fun theTimelineIsCarriedByTheKeyboard() {
         for (keys in listOf(900, 200)) {
             var last = 0
             for (now in 0..keys step 10) {
                 val over = writeStripOver(now, keys, typed = 264, rest = 546, f = now / keys.toFloat())
                 assertTrue("$keys/$now: over the keyboard", now == 0 || over >= now + 264)
+                assertEquals("$keys/$now: evenly all the way", 546 + (keys + 264 - 546) * now / keys.toFloat(), over.toFloat(), 1f)
                 if (keys == 900) assertTrue("one way only", over >= last)
                 last = over
             }
@@ -131,6 +135,29 @@ class WriteMotionTest {
             assertEquals("$keys: right over the keys", keys + 264, writeStripOver(keys, keys, 264, 546, 1f))
         }
         assertEquals("a floating keyboard moves nothing", 546, writeStripOver(0, 0, 264, 546, 1f))
+        assertEquals("nor one that has been docked", 546, writeStripOver(0, 900, 264, 546, 1f))
+        // up already, and told to grow or shrink: from where it is, with the keyboard
+        for (keys in listOf(1000, 700)) assertEquals("no leap to $keys", 900 + 264, writeStripOver(900, keys, 264, 546, 1f))
+        // a very low screen: less of it is seen without the keyboard than with it
+        for (now in 10..900 step 10) assertTrue("low, $now", writeStripOver(now, 900, 264, 100, now / 900f) >= now + 264)
+    }
+
+    /** The bars' room under the page holds nothing up: the keyboard takes room of the page from its first step to its last. */
+    @Test fun theBarsRoomGoesAlongTheWay() {
+        val m = state().apply { openCaptionWrite(this, 1, keyboard = false) }.writeMotion.apply { page = true }
+        val k = KeyboardInsets(now = { ime.intValue }, goal = { goal.intValue }, under = { 60 })
+        m.now = k.now
+        var time = 0L
+        fun step(now: Int) { ime.intValue = now; time += 16_000_000L; m.follow(k, "portrait", time) }
+        step(0)
+        for ((to, way) in listOf(900 to (0..900 step 90).toList(), 0 to (900 downTo 0 step 90).toList())) {
+            goal.intValue = to
+            for (now in way) {
+                step(now)
+                assertEquals("to $to at $now", now * 840 / 900f, m.covered().toFloat(), 1f)
+                assertTrue("never less than it covers", m.covered() >= now - 60)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- on the edit page
@@ -139,8 +166,10 @@ class WriteMotionTest {
     private val goal = mutableIntStateOf(0)
 
     private val floating = androidx.compose.runtime.mutableStateOf(false)
+    /** The phone's animations are off. */
+    private val still = androidx.compose.runtime.mutableStateOf(false)
     private val insets = KeyboardInsets(now = { ime.intValue }, goal = { goal.intValue },
-        seen = { ime.intValue > 0 || floating.value }, floating = { floating.value })
+        seen = { ime.intValue > 0 || floating.value }, floating = { floating.value }, still = { still.value })
 
     /** The edit page under what the app puts above it. Only the phone's insets are changed here: what follows from them is the app's. */
     private fun page(st: EditorState, bar: Int = 84): EditorState {
@@ -187,10 +216,10 @@ class WriteMotionTest {
      * One frame as the phone makes it: composed with the insets as they were, then they change, and only then it is laid
      * out. The held clock composes; what is changed after that reaches layout alone until the next frame.
      */
-    private fun frameWith(now: Int, to: Int = goal.intValue): Seen {
+    private fun frameWith(now: Int, to: Int = goal.intValue, bar: Int = bars.intValue): Seen {
         rule.mainClock.advanceTimeByFrame()
         rule.runOnUiThread {
-            goal.intValue = to; ime.intValue = now
+            goal.intValue = to; ime.intValue = now; bars.intValue = bar
             androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         }
         rule.waitForIdle()
@@ -209,6 +238,133 @@ class WriteMotionTest {
         }
         assertTrue("once: ${frames.map { it.typing }}", frames.zipWithNext().count { (a, b) -> a.typing != b.typing } <= 1)
         assertTrue("one height each way: ${frames.map { it.tall }}", frames.map { it.tall }.zipWithNext().count { (a, b) -> a != b } <= 1)
+    }
+
+    /**
+     * A move whose insets say nothing of the way there, or little: the same end, with no leap on any frame, one way only,
+     * and the head changed once and not on the first frame. (At its quickest the move takes a seventh of the way a frame.)
+     * [ways]: how far (0..1) the layout is on each of the [frames]. The timeline is as far on its own way on every one of
+     * them: it neither waits for the keyboard nor stops before the rest does.
+     */
+    private fun checkSmooth(frames: List<Seen>, ways: List<Float>, up: Boolean, what: String) {
+        val sign = if (up) -1 else 1
+        assertEquals("$what: from one end to the other", if (up) 0f to 1f else 1f to 0f, ways.first() to ways.last())
+        assertTrue("$what: more than a few steps: $ways", ways.distinct().size > 8)
+        for ((i, p) in ways.zipWithNext().withIndex())
+            assertTrue("$what $i: one way, a little at a time: $p", (p.first - p.second) * sign in 0f..0.16f)
+        val typed = minOf(frames.first().lane, frames.last().lane)
+        val rest = maxOf(frames.first().lane, frames.last().lane)
+        assertTrue("$what: the timeline itself in more than a few steps: ${frames.map { it.lane }}", frames.map { it.lane }.distinct().size > 8)
+        for ((i, s) in frames.withIndex())
+            assertEquals("$what $i: the timeline is as far on its way as the rest", rest + (typed - rest) * ways[i], s.lane, 1f)
+        for ((i, p) in frames.zipWithNext().withIndex()) {
+            val d = (p.second.lane - p.first.lane) * sign
+            assertTrue("$what $i: the timeline leaps $d px", d <= 150)
+            assertTrue("$what $i: it goes back $d px", d >= -2)
+            assertTrue("$what $i: the text leaps: $p", kotlin.math.abs(p.second.field - p.first.field) <= 90)
+        }
+        val turns = frames.zipWithNext().withIndex().filter { (_, p) -> p.first.typing != p.second.typing }.map { it.index }
+        assertEquals("$what: the head changes once", 1, turns.size)
+        assertTrue("$what: on the way, not as it begins: $turns", turns.single() > 3)
+    }
+
+    /** The insets stand still all the way, stop after a tenth of it, or give the end alone. */
+    @Test fun insetsThatSayNothingOfTheWayGiveTheSameMove() {
+        val st = page(state())
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        rule.mainClock.autoAdvance = false
+        val before = look()
+        var typed: Seen? = null
+        val ways = listOf<Pair<String, (Int) -> Float>>(
+            "still" to { _: Int -> 0f }, "stopped" to { i: Int -> minOf(i * 0.03f, 0.1f) }, "the end alone" to { _: Int -> 1f })
+        for ((what, way) in ways) {
+            val up = arrayListOf(look())
+            val upWays = arrayListOf(st.writeMotion.fraction())
+            for (i in 0 until 36) { up += frameWith((900 * way(i)).toInt(), 900); upWays += st.writeMotion.fraction() }
+            checkSmooth(up, upWays, true, "$what, up")
+            assertFalse("$what: there without the insets", st.writeMotion.moving)
+            repeat(3) { frameWith(900) }
+            assertEquals("$what: the late end moves nothing", up.last(), look())
+            typed = typed ?: look()
+            assertEquals("$what: the same place", typed, look())
+
+            val down = arrayListOf(look())
+            val downWays = arrayListOf(st.writeMotion.fraction())
+            for (i in 0 until 36) { down += frameWith((900 * (1 - way(i))).toInt(), 0); downWays += st.writeMotion.fraction() }
+            checkSmooth(down, downWays, false, "$what, down")
+            repeat(3) { frameWith(0) }
+            assertEquals("$what: as it was", before, look())
+        }
+    }
+
+    /** Turned round halfway with insets that stand still: on from where it is, and there. */
+    @Test fun aMoveOfItsOwnTurnsRoundWhereItIs() {
+        val st = page(state())
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        rule.mainClock.autoAdvance = false
+        val before = look()
+        val frames = arrayListOf(before)
+        repeat(10) { frames += frameWith(0, 900) }
+        assertTrue("on its way", st.writeMotion.moving && st.writeMotion.fraction() in 0.1f..0.95f)
+        repeat(36) { frames += frameWith(0, 0) }
+        for ((i, p) in frames.zipWithNext().withIndex())
+            assertTrue("$i: the timeline leaps: $p", kotlin.math.abs(p.second.lane - p.first.lane) <= 150)
+        assertEquals("up and down, no more", 1, frames.map { it.lane }.zipWithNext { a, b -> b - a }.filter { kotlin.math.abs(it) > 2f }
+            .zipWithNext().count { (a, b) -> a * b < 0 })
+        assertFalse(st.writeMotion.moving)
+        assertEquals("as it was", before, look())
+    }
+
+    /** The layout is there before the phone says that its keyboard is: the text is let go of when the phone says so. */
+    @Test fun theFocusWaitsForTheKeyboardItselfNotForTheLayout() {
+        val e = Late()
+        e.up()
+        calls.clear()
+        rule.onNodeWithTag("captionDone").performClick()
+        ui { goal.intValue = 0 }
+        assertFalse("laid out without it", e.st.writeMotion.moving)
+        assertEquals(listOf("hide"), calls)
+        rule.onNodeWithTag("captionText").assertIsFocused()
+        ui { ime.intValue = 0 }
+        assertEquals(listOf("hide", "clear"), calls)
+    }
+
+    /** The phone's animations off: no way there at all. */
+    @Test fun withoutAnimationsItIsThereAtOnce() {
+        val st = page(state())
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        still.value = true
+        rule.mainClock.autoAdvance = false
+        val before = look()
+        frameWith(900, 900)
+        repeat(2) { frameWith(900) }
+        assertFalse(st.writeMotion.moving)
+        assertEquals(1f, st.writeMotion.fraction(), 0f)
+        assertTrue(look().typing)
+        frameWith(0, 0)
+        repeat(2) { frameWith(0) }
+        assertEquals("as it was", before, look())
+    }
+
+    /** Edit right from the timeline: its own tools go with the panel's way in, a little on each frame, and Write's tabs are never there. */
+    @Test fun theTimelinesToolsLeaveWithThePanelsWayIn() {
+        val st = page(state())
+        assertTrue(there("tool:menu"))
+        rule.mainClock.autoAdvance = false
+        ui { openCaptionWrite(st, 1, keyboard = true) }
+        val gone = ArrayList<Float>()
+        val tall = HashSet<Int>()
+        repeat(30) {
+            frame()
+            gone += st.writeMotion.rowGone()
+            assertFalse("Write's tabs", there("capsPart:write"))
+            assertFalse("the tools aren't pressed on their way out", there("tool:menu"))
+            if (there("captionInspector")) tall += node("captionInspector").size.height
+        }
+        assertTrue("not at once: $gone", gone.count { it > 0f && it < 1f } > 5)
+        assertTrue("one way: $gone", gone.zipWithNext().all { (a, b) -> b >= a })
+        assertEquals(1f, gone.last(), 0f)
+        assertEquals("the panel is as high all the way: $tall", 1, tall.size)
     }
 
     /** The insets change between composition and layout, both ways: no frame in between shows the other layout, or half of each. */
@@ -283,7 +439,7 @@ class WriteMotionTest {
         // scrolled to the end
         rule.mainClock.autoAdvance = true
         val scroller = rule.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange) and
-            androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasTestTag("captionSetStart"))).fetchSemanticsNode()
+            androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasTestTag("captionTextBox"))).fetchSemanticsNode()
         ui { scroller.config[androidx.compose.ui.semantics.SemanticsActions.ScrollBy].action!!(0f, 5000f) }
         val scrolled = look()
         assertTrue("the lane is whole over the keys: $scrolled", scrolled.laneEnd <= bottom - keys + 1f)
@@ -725,12 +881,17 @@ class WriteMotionTest {
             ) { EditPage(st, Tool.SELECT, {}, Toaster()) }
         } } }
         ui { startCaptionDraft(st, CaptionSlot(4f, 2f, null), 10) }
+        // (frame by frame: insets left standing are gone on for without them)
+        rule.mainClock.autoAdvance = false
         ui { goal.intValue = 900 }
-        for (now in 100..800 step 100) ui { ime.intValue = now }
+        frame()
+        for (now in 100..800 step 100) { ui { ime.intValue = now }; frame() }
         ui { ime.intValue = 899 }
+        frame()
         assertTrue("still on its way", st.writeMotion.moving)
         val almost = node("captionDraftText").size.height
         ui { ime.intValue = 900 }
+        repeat(3) { frame() }
         assertFalse(st.writeMotion.moving)
         assertEquals(almost.toFloat(), node("captionDraftText").size.height.toFloat(), 3f)
     }
@@ -758,8 +919,319 @@ class WriteMotionTest {
         }
     }
 
-    /** Edit: Write stands there at once and takes the focus; Done: gone at once, nothing left over the timeline to touch. */
-    @Test fun writeIsThereAtOnceAndGoneAtOnce() {
+    @Test fun theWholeSheetRisesFromBelowTheTimelineWithoutBouncing() {
+        val st = page(state())
+        rule.mainClock.autoAdvance = false
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        val tops = mutableListOf<Float>()
+        repeat(30) {
+            frame()
+            if (there("captionInspector")) tops += node("captionInspector").positionInRoot.y
+        }
+        val height = node("captionInspector").size.height
+        assertTrue("starts below the timeline: $tops", tops.first() - tops.last() > height / 2)
+        assertTrue("single direction: $tops", tops.zipWithNext().all { (a,b) -> b <= a + 1 })
+        assertEquals(tops.last(), tops[tops.lastIndex - 2])
+        assertTrue(there("sheet:done"))
+    }
+
+    @Test fun directEditShowsOneHeaderFromFocusRequestUntilTheKeysArrive() {
+        val st = page(state())
+        rule.mainClock.autoAdvance = false
+        ui { openCaptionWrite(st, 1, keyboard = true) }
+        repeat(24) {
+            frame()
+            if (there("captionInspector")) {
+                assertTrue("edit actions on frame $it", there("captionDone"))
+                assertFalse("no intermediate Write actions", there("sheet:done"))
+                assertFalse("no flashing tabs", there("capsPart:write"))
+                assertFalse("no flashing picker", there("capTrackPicker"))
+            }
+        }
+        rule.onNodeWithTag("captionText").assertIsFocused()
+        for (now in 0..900 step 90) {
+            assertTrue(frameWith(now, 900).typing)
+            assertFalse(there("capsPart:write"))
+        }
+        repeat(3) { frameWith(900) }
+        for (now in 900 downTo 0 step 90) frameWith(now, 0)
+        repeat(4) { frame() }
+        assertFalse(there("captionDone"))
+        assertTrue(there("sheet:done"))
+        assertTrue(there("capsPart:write"))
+        assertTrue(there("capTrackPicker"))
+    }
+
+    /** What is seen of Write as it slides out, measured from its own top: the same on every frame. */
+    private data class Going(val tall: Int, val field: Int, val lane: Int, val text: String, val typing: Boolean, val tracks: Boolean)
+    private fun going(field: String = "captionText"): Pair<Float, Going> {
+        val panel = node("captionInspector")
+        val top = panel.positionInRoot.y
+        fun at(tag: String) = Math.round(node(tag).positionInRoot.y - top)
+        return top to Going(panel.size.height, at(field), at("captionLaneHead"),
+            node(field).config[SemanticsProperties.EditableText].text, there("captionTypedHead"), there("capTrackPicker"))
+    }
+    private fun press(tag: String) = rule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    /** Write opened without the keyboard, all the way up, with the clock held from here on. */
+    private fun standing(st: EditorState, from: CaptionsPart? = null) {
+        rule.mainClock.autoAdvance = false
+        ui { openCaptionWrite(st, 1, keyboard = false, from = from) }
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+    }
+    /** Closed just now: down it goes, evenly, with [was] in it, and is cleared away. */
+    private fun checkDown(what: String, was: Pair<Float, Going>, field: String = "captionText") {
+        val way = arrayListOf(was)
+        var gone = -1
+        for (i in 0 until 30) {
+            frame()
+            if (there("captionInspector")) { assertEquals("$what: never back", -1, gone); way += going(field) } else if (gone < 0) gone = i
+        }
+        val tops = way.map { it.first }
+        assertTrue("$what: as long as the monitor's $WRITE_ENTER_MS ms: gone on frame $gone", gone in 17..23)
+        for ((i, s) in way.withIndex()) assertEquals("$what: the same content on frame $i", was.second, s.second)
+        assertTrue("$what: one way, no leap: $tops", tops.zipWithNext().all { (a, b) -> b - a in -1f..was.second.tall / 4f })
+        assertTrue("$what: all the way down: $tops", tops.last() - tops.first() > was.second.tall * 0.8f)
+    }
+
+    /** Done and Back to the timeline: down the way it came, with all that it showed. */
+    @Test fun doneAndBackTakeItDownWithWhatItShowed() {
+        val st = page(state())
+        for ((what, leave) in listOf<Pair<String, () -> Unit>>("Done" to { press("sheet:done") }, "Back" to { ui { captionWriteBack(st) } })) {
+            standing(st)
+            val was = going()
+            assertTrue(was.second.tracks && !was.second.typing)
+            leave()
+            assertFalse("$what: closed at once", st.captionWriteShown)
+            checkDown(what, was)
+        }
+    }
+
+    /** Opened from a part of the captions sheet Done takes it down to the timeline just the same, and asks for no sheet. */
+    @Test fun doneTakesItDownAlsoWhenItCameFromTheSheet() {
+        val asked = ArrayList<AddAction>()
+        val st = page(state().apply { onAddAction = { asked += it } })
+        for (part in CaptionsPart.entries.filter { it != CaptionsPart.WRITE }) {
+            standing(st, from = part)
+            val was = going()
+            press("sheet:done")
+            assertFalse("$part: closed at once", st.captionWriteShown)
+            checkDown("$part", was)
+        }
+        assertEquals(emptyList<AddAction>(), asked)
+    }
+
+    /** Let go of, and changed in the project, while it goes down: neither is seen in it. */
+    @Test fun whatChangesMeanwhileIsNotSeenOnTheWayOut() {
+        val st = page(state())
+        standing(st)
+        val was = going().second
+        press("sheet:done")
+        repeat(3) { frame() }
+        ui { st.captions = listOf(a.copy(text = "Något annat")) }
+        frame()
+        assertEquals("another text", was, going().second)
+        ui { st.clearSelection() }
+        frame()
+        assertEquals("nothing selected", was, going().second)
+    }
+
+    /** A new line thrown away is seen until it is out of sight, and isn't in the editor any more. */
+    @Test fun aNewLineThrownAwayGoesDownWithItsText() {
+        val st = page(state())
+        rule.mainClock.autoAdvance = false
+        ui { startCaptionDraft(st, CaptionSlot(4f, 2f, null), 10); st.captionDraft = "Ny rad" }
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        val was = going("captionDraftText")
+        ui { st.captionDraft = ""; closeCaptionWrite(st) }
+        checkDown("a new line", was, "captionDraftText")
+        assertEquals("", st.captionDraft)
+        assertEquals(null, st.captionWrite.draft)
+    }
+
+    /** Nothing in it can be pressed on its way out, and Done once more does nothing. */
+    @Test fun nothingIsPressedOnTheWayOut() {
+        val st = page(state())
+        standing(st)
+        press("sheet:done")
+        repeat(3) { frame() }
+        val round = st.captionWrite.round
+        for (tag in listOf("captionWritePlus", "captionText", "sheet:done")) {
+            rule.onNodeWithTag(tag).performTouchInput { click() }
+            rule.waitForIdle()
+            assertFalse("$tag: stays closed", st.captionWriteShown || st.captionWrite.open || st.captionWrite.choosing)
+        }
+        rule.onNodeWithTag("captionText").assertIsNotFocused()
+        press("sheet:done")
+        repeat(30) { frame() }
+        assertFalse(there("captionInspector"))
+        assertEquals(round, st.captionWrite.round)
+        assertEquals("the caption is still selected", 1L, st.selectedCaption)
+    }
+
+    /** A space typed last holds nothing up: it is saved once, as Write closes and not as it is cleared away. */
+    @Test fun whatIsTypedLastIsSavedOnceOnTheWayOut() {
+        val e = Late()
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        e.type("Hej och välkommen ")
+        frame()
+        assertEquals("not saved yet", emptyList<String>(), e.saved)
+        val was = going().second
+        assertTrue("typed on keys of its own", was.typing)
+        ui { closeCaptionWrite(e.st) }
+        assertFalse(e.st.captionWriteShown)
+        repeat(3) { frame() }
+        assertEquals(listOf("Hej och välkommen "), e.saved)
+        rule.onNodeWithTag("captionText").assertIsNotFocused()
+        assertEquals("the same head and text", was, going().second)
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        assertFalse(there("captionInspector"))
+        assertEquals("once", listOf("Hej och välkommen "), e.saved)
+    }
+
+    /** Opened again halfway down: one panel, up from where it is, that works. */
+    @Test fun openedAgainOnTheWayOutItTurnsRound() {
+        val st = page(state())
+        standing(st)
+        val (rest, was) = going()
+        press("sheet:done")
+        val tops = arrayListOf(rest)
+        repeat(6) { frame(); tops += going().first }
+        assertTrue("on its way: $tops", tops.last() - rest > was.tall / 10f)
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        // (going() finds one panel, or fails)
+        repeat(60) { frame(); tops += going().first }
+        assertTrue("no leap: $tops", tops.zipWithNext().all { (a, b) -> kotlin.math.abs(b - a) <= was.tall / 4f })
+        assertEquals("where it was", rest, tops.last(), 1f)
+        assertEquals(was, going().second)
+        rule.onNodeWithTag("sheet:done").performTouchInput { click() }
+        rule.waitForIdle()
+        assertFalse("its keys are pressed again", st.captionWriteShown)
+    }
+
+    /** To the captions sheet, to a clip and to another project it is gone at once, also when it was on its way out. */
+    @Test fun toAnotherPanelOrProjectItIsGoneAtOnce() {
+        val asked = ArrayList<AddAction>()
+        val st = page(state().apply { onAddAction = { asked += it } })
+        ui { st.captionWrite.showProject(st, "a") }
+        standing(st, from = CaptionsPart.STYLE)
+        ui { captionWriteBack(st) }
+        repeat(3) { frame() }
+        assertEquals(listOf(AddAction.CAPTIONS), asked)
+        assertFalse("the sheet takes over", there("captionInspector"))
+
+        standing(st)
+        ui { st.captionWrite.open = false; st.editingCaption = false }
+        repeat(3) { frame() }
+        assertFalse("closed by something else", there("captionInspector"))
+
+        standing(st)
+        press("sheet:done")
+        repeat(3) { frame() }
+        assertTrue("on its way", there("captionInspector"))
+        ui { st.captionWrite.showProject(st, "b") }
+        repeat(2) { frame() }
+        assertFalse("nothing of the other project", there("captionInspector"))
+    }
+
+    /** The edit page (the first tab) with the app's row at the bottom: undo and redo, the dock and the selection's chip. */
+    private fun docked(tab: () -> Float = { 0f }): EditorState {
+        val st = state().apply { selectedCaption = 1; writeMotion.page = true }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) {
+            // (as in the app: a page further away than the next one isn't composed)
+            if (tab() < 1.1f) androidx.compose.runtime.CompositionLocalProvider(LocalBarSpace provides 84.dp) { EditPage(st, Tool.SELECT, {}, Toaster()) }
+            androidx.compose.foundation.layout.Column(Modifier.align(androidx.compose.ui.Alignment.BottomStart)) {
+                SelectionChip(st, tab)
+                androidx.compose.foundation.layout.Row { UndoRedo(st, {}, {}); Dock(st, tab, emptyList(), Modifier.weight(1f)) }
+            }
+        } } }
+        rule.waitForIdle()
+        assertTrue("before Write", there("captionBar") && there("selectionChip"))
+        return st
+    }
+    private fun noDock(what: String) {
+        assertFalse("$what: the dock", there("dock") || there("captionBar"))
+        assertFalse("$what: the chip", there("selectionChip") || there("selection:clear"))
+        assertTrue("$what: undo and redo stay", there("undo") && there("redo"))
+    }
+    /** Frame by frame until the caption's dock is back: never while Write is there, and right after it. */
+    private fun untilDock(what: String) {
+        var without = 0
+        for (i in 0 until 40) {
+            frame()
+            if (there("captionInspector")) noDock("$what, frame $i")
+            else if (there("captionBar")) return
+            else assertTrue("$what: the dock comes right after Write", ++without <= 3)
+        }
+        throw AssertionError("$what: the dock never came back")
+    }
+
+    /** The dock is gone with the first frame of Write, and fades in when Write is out of sight: after Done, Back and a pull. */
+    @Test fun theDockWaitsUntilWriteIsOutOfSight() {
+        val st = docked()
+        for ((what, leave) in listOf<Pair<String, () -> Unit>>("Done" to { press("sheet:done") }, "Back" to { ui { captionWriteBack(st) } },
+            "pulled" to { ui { st.captionWrite.pulled = true; closeCaptionWrite(st) } })) {
+            rule.mainClock.autoAdvance = false
+            ui { openCaptionWrite(st, 1, keyboard = false) }
+            repeat(30) { frame(); noDock("$what, opening") }
+            leave()
+            repeat(3) { frame() }
+            assertTrue("$what: on its way", there("captionInspector"))
+            noDock("$what, on its way")
+            untilDock(what)
+            val first = node("dock").boundsInRoot.width
+            rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+            assertTrue("$what: it grows and fades in, not at once", first < node("dock").boundsInRoot.width - 1f)
+            assertTrue("$what: the chip too", there("selectionChip"))
+        }
+    }
+
+    /** Write opened again as the dock is on its way in, or before it has begun: it is gone at once. */
+    @Test fun writeOpenedAgainTakesTheDockAwayAtOnce() {
+        val st = docked()
+        rule.mainClock.autoAdvance = false
+        for (halfway in listOf(true, false)) {
+            ui { openCaptionWrite(st, 1, keyboard = false) }
+            rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+            press("sheet:done")
+            if (halfway) repeat(6) { frame() } else { untilDock("closed"); repeat(2) { frame() } }
+            ui { openCaptionWrite(st, 1, keyboard = false) }
+            repeat(30) { frame(); noDock("opened again") }
+            press("sheet:done")
+            untilDock("and closed")
+        }
+    }
+
+    /** Whatever takes Write away on its way out, the dock comes back: another tab, another project, closed from elsewhere. */
+    @Test fun theDockIsNeverHiddenForGood() {
+        val tab = androidx.compose.runtime.mutableFloatStateOf(0f)
+        val st = docked { tab.floatValue }
+        ui { st.captionWrite.showProject(st, "a") }
+        rule.mainClock.autoAdvance = false
+        fun open() { ui { openCaptionWrite(st, 1, keyboard = false) }; rule.mainClock.advanceTimeBy(500); rule.waitForIdle(); noDock("open") }
+        fun leaving() { open(); press("sheet:done"); repeat(3) { frame() }; assertTrue(there("captionInspector")) }
+
+        leaving()
+        ui { tab.floatValue = 2f }
+        repeat(3) { frame() }
+        assertFalse(there("captionInspector"))
+        assertTrue("the sound page's own dock", there("dock"))
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        ui { tab.floatValue = 0f }
+        untilDock("another tab and back")
+
+        leaving()
+        ui { st.captionWrite.showProject(st, "b") }
+        untilDock("another project")
+
+        open()
+        ui { st.captionWrite.open = false; st.editingCaption = false }
+        untilDock("closed from elsewhere")
+        assertEquals("nothing left counted", 0, st.captionWrite.panels)
+    }
+
+    /** Edit: Write stands there at once and takes the focus; closed and opened again it is there too. */
+    @Test fun writeIsThereAtOnceAndAgain() {
         val st = page(state())
         rule.mainClock.autoAdvance = false
         ui { openCaptionWrite(st, 1, keyboard = true) }
@@ -771,8 +1243,8 @@ class WriteMotionTest {
         assertEquals("nothing holds it open", null, st.captionWrite.unfinished)
         ui { closeCaptionWrite(st) }
         assertFalse("Done was taken", st.captionWriteShown)
-        repeat(3) { frame() }
-        assertFalse("no picture of it on the way out", there("captionInspector"))
+        repeat(30) { frame() }
+        assertFalse("nothing left over the timeline", there("captionInspector"))
         // and in again, at once
         ui { openCaptionWrite(st, 1, keyboard = false) }
         repeat(3) { frame() }
@@ -799,6 +1271,275 @@ class WriteMotionTest {
         assertFalse(there("captionInspector"))
     }
 
+    // ---------------------------------------------------------------- undo and redo under Write's timeline
+
+    /** The phone's bar at the bottom (px): higher with the keyboard on some phones, and lower again only after it is gone. */
+    private val bars = mutableIntStateOf(60)
+
+    /** The edit page and undo and redo under it, on the feet the app gives them. */
+    private fun footed(st: EditorState) {
+        st.writeMotion.page = true
+        val k = KeyboardInsets(now = { ime.intValue }, goal = { goal.intValue }, under = { bars.intValue }, still = { still.value })
+        val phone = object : androidx.compose.foundation.layout.WindowInsets {
+            override fun getLeft(density: androidx.compose.ui.unit.Density, layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0
+            override fun getRight(density: androidx.compose.ui.unit.Density, layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0
+            override fun getTop(density: androidx.compose.ui.unit.Density) = 0
+            override fun getBottom(density: androidx.compose.ui.unit.Density) = bars.intValue
+        }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) {
+            val motion = st.writeMotion
+            FollowKeyboard(motion, "portrait", k)
+            val foot = if (motion.on) motion.under("portrait", bars.intValue) else null
+            Box(Modifier.fillMaxSize().windowInsetsPadding(if (foot == null) phone else androidx.compose.foundation.layout.WindowInsets(bottom = foot))) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalBarSpace provides 84.dp) { EditPage(st, Tool.SELECT, {}, Toaster()) }
+            }
+            Box(Modifier.align(androidx.compose.ui.Alignment.BottomStart).barFoot(motion, foot, phone, 84.dp).padding(start = 8.dp, bottom = 12.dp)) {
+                UndoRedo(st, {}, {})
+            }
+        } } }
+        rule.waitForIdle()
+    }
+    /** One frame: the TXT lane's end, and the top of undo and redo. */
+    private data class Foot(val lane: Float, val undo: Float) { val gap get() = undo - lane }
+    private fun foot() = Foot(look().laneEnd, node("undoRedo").positionInRoot.y)
+    private fun footWith(now: Int, to: Int, bar: Int = bars.intValue): Foot {
+        frameWith(now, to, bar)
+        return foot()
+    }
+
+    /** With the keyboard, up and down, they keep their place under the TXT lane; the bar's height moves nothing, however late it changes. */
+    @Test fun undoAndRedoGoWithTheTimelineWhateverThePhonesBarDoes() {
+        // (a bar that grows with the keyboard, and one of three keys that doesn't)
+        val st = state()
+        footed(st)
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        rule.mainClock.autoAdvance = false
+        val bottom = rule.onRoot().fetchSemanticsNode().size.height.toFloat()
+        for ((rest, high) in listOf(60 to 162, 144 to 144)) {
+            ui { bars.intValue = rest }
+            repeat(3) { frame() }
+            val before = foot()
+            assertTrue("under the lane: $before", before.gap > 0f)
+            val tops = (0..900 step 30).toList()
+            val up = listOf(before) + tops.map { footWith(it, 900, high) }
+            repeat(3) { footWith(900, 900) }
+            assertTrue("behind the keyboard", foot().undo >= bottom - 900)
+            val down = listOf(foot()) + tops.reversed().map { footWith(it, 0) }
+            for ((what, way) in listOf("up" to up, "down" to down)) {
+                for ((i, s) in way.withIndex()) assertEquals("$rest $what $i: as far under the lane", before.gap, s.gap, 1f)
+                for ((i, p) in way.zipWithNext().withIndex())
+                    assertTrue("$rest $what $i: a leap: $p", kotlin.math.abs(p.second.undo - p.first.undo) <= 75)
+            }
+            // the keyboard is gone, its bar a little later
+            repeat(3) { assertEquals("$rest: the bar is still high", before, footWith(0, 0, high)) }
+            repeat(3) { assertEquals("$rest: as it was", before, footWith(0, 0, rest)) }
+        }
+    }
+
+    /** Turned round halfway, and with insets that say nothing of the way: still under the lane on every frame. */
+    @Test fun undoAndRedoGoWithATurnedAndASilentKeyboard() {
+        val st = state()
+        footed(st)
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        rule.mainClock.autoAdvance = false
+        val before = foot()
+        val seen = ArrayList<Foot>()
+        fun go(from: Int, to: Int, goal: Int) { for (now in if (to > from) from..to step 90 else from downTo to step 90) seen += footWith(now, goal, 162) }
+        go(0, 450, 900); go(450, 180, 0); go(180, 900, 900); go(900, 0, 0)
+        repeat(3) { seen += footWith(0, 0, 60) }
+        assertEquals("as it was", before, seen.last())
+        // the insets stand still, and are turned round on the way; then the end alone
+        repeat(10) { seen += footWith(0, 900, 162) }
+        assertTrue("on its way", seen.last().undo < before.undo)
+        repeat(36) { seen += footWith(0, 0) }
+        repeat(36) { seen += footWith(900, 900) }
+        repeat(36) { seen += footWith(0, 0) }
+        repeat(3) { seen += footWith(0, 0, 60) }
+        for ((i, s) in seen.withIndex()) assertEquals("$i: as far under the lane", before.gap, s.gap, 1f)
+        for ((i, p) in seen.zipWithNext().withIndex()) assertTrue("$i: a leap: $p", kotlin.math.abs(p.second.undo - p.first.undo) <= 150)
+        assertEquals("as it was", before, seen.last())
+    }
+
+    /** Edit right from the timeline: the keyboard covers them where they are, the panel being on its way; down they come with it. */
+    @Test fun undoAndRedoStayAsThePanelComesWithItsKeyboard() {
+        val st = state()
+        footed(st)
+        rule.mainClock.autoAdvance = false
+        val rest = node("undoRedo").positionInRoot.y
+        val bottom = rule.onRoot().fetchSemanticsNode().size.height.toFloat()
+        ui { openCaptionWrite(st, 1, keyboard = true) }
+        repeat(3) { frame() }
+        for (now in 0..900 step 60) assertEquals("up at $now", rest, footWith(now, 900, 162).undo, 0f)
+        repeat(12) { footWith(900, 900) }
+        val down = (900 downTo 0 step 30).map { it to footWith(it, 0) }
+        repeat(6) { footWith(0, 0, 60) }
+        val end = foot()
+        assertEquals("where they were", rest, end.undo, 0f)
+        val seen = down.filter { (now, s) -> s.undo < bottom - now }
+        assertTrue("seen on the way", seen.size > 5)
+        for ((now, s) in seen) assertEquals("down at $now", end.gap, s.gap, 1f)
+    }
+
+    /** The bar's room is taken anew once the keyboard's own is gone, and follows the phone's when no keyboard is about. */
+    @Test fun theBarsRoomWaitsForTheKeyboardsBarToGo() {
+        val m = state().apply { openCaptionWrite(this, 1, keyboard = false) }.writeMotion.apply { page = true }
+        val k = KeyboardInsets(now = { ime.intValue }, goal = { goal.intValue }, under = { bars.intValue })
+        m.now = k.now
+        var time = 0L
+        fun at(now: Int, to: Int, bar: Int): Int {
+            ime.intValue = now; goal.intValue = to; bars.intValue = bar; time += 16_000_000L
+            m.follow(k, "portrait", time)
+            return m.under("portrait", -1)
+        }
+        assertEquals(60, at(0, 0, 60))
+        for (now in 0..900 step 90) assertEquals(60, at(now, 900, 162))
+        for (now in 900 downTo 0 step 90) assertEquals(60, at(now, 0, 162))
+        repeat(3) { assertEquals("a late bar", 60, at(0, 0, 162)) }
+        assertEquals(60, at(0, 0, 60))
+        assertEquals("other keys at the bottom", 144, at(0, 0, 144))
+    }
+
+    /** The edit page under a picture that makes room for Write, on the moves the app gives it. */
+    private fun pictured(st: EditorState) {
+        val m = st.writeMotion.apply { page = true }
+        rule.setContent { KlippTheme {
+            val target = if (st.captionWriteShown) 140.dp else 280.dp
+            val h = androidx.compose.animation.core.animateDpAsState(target, if (st.captionWritePulledOut) writePulledMove() else writeMove(), label = "picture")
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.SideEffect {
+                val end = with(density) { target.toPx() }
+                m.picture = WritePicture(end, end, end)
+                m.animated = { with(density) { h.value.toPx() } }
+            }
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+                Box(Modifier.layout { p, c ->
+                    val placed = p.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, h.value.roundToPx()))
+                    layout(placed.width, placed.height) { placed.place(0, 0) }
+                }.testTag("picture"))
+                Box(Modifier.weight(1f)) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalBarSpace provides 84.dp) { EditPage(st, Tool.SELECT, {}, Toaster()) }
+                }
+            }
+        } }
+        rule.waitForIdle()
+    }
+    private fun picture() = node("picture").size.height.toFloat()
+
+    /** Closed halfway up and opened again halfway down, the panel's edge stays with the picture's on every frame. */
+    @Test fun turnedRoundHalfwayThePanelStaysWithThePicture() {
+        val st = state()
+        pictured(st)
+        rule.mainClock.autoAdvance = false
+        val bottom = rule.onRoot().fetchSemanticsNode().size.height.toFloat()
+        val large = picture()
+        val way = ArrayList<Pair<Float, Float>>()
+        fun go(n: Int) = repeat(n) { frame(); if (there("captionInspector")) way += node("captionInspector").positionInRoot.y to picture() }
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        go(9)
+        val up = way.last().second
+        val closed = way.size
+        press("sheet:done")
+        // (the panel is still on its way up in the frame in which it is told, and the way down is slow at first: five frames
+        // had taken the picture back only a few px past where it was when Done was pressed)
+        go(9)
+        val turned = way.last().second
+        val back = way.drop(closed)
+        val peak = back.indices.minBy { back[it].second }
+        assertTrue("turned at once: $back", peak <= 2)
+        for ((a, b) in back.drop(peak).zipWithNext().drop(1)) assertTrue("both go down, frame by frame: $back", b.second > a.second && b.first > a.first)
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        go(40)
+        val (top, small) = way.last()
+        assertTrue("turned on its way up: $up", up < large - 10f && up > small + 10f)
+        assertTrue("and on its way down: $turned", turned > up + 10f && turned < large - 10f)
+        val seen = way.map { (y, h) -> (bottom - y) / (bottom - top) to (large - h) / (large - small) }
+        for ((i, p) in seen.withIndex()) assertEquals("frame $i: together: $seen", p.second, p.first, 0.04f)
+        for ((i, p) in seen.zipWithNext().withIndex()) assertTrue("frame $i: a leap: $seen", kotlin.math.abs(p.second.first - p.first.first) < 0.11f)
+        // and down again, all the way
+        press("sheet:done")
+        repeat(30) { frame() }
+        assertFalse(there("captionInspector"))
+        assertEquals(large, picture(), 0f)
+    }
+
+    /** Pulled down with the finger: from where it lets go the panel goes out in one move, and the picture with it, as long. */
+    @Test fun letGoOfThePanelGoesOnWithThePicture() {
+        val st = state()
+        pictured(st)
+        val large = picture()
+        standing(st)
+        val bottom = rule.onRoot().fetchSemanticsNode().size.height.toFloat()
+        val small = picture()
+        val top = node("captionInspector").positionInRoot.y
+        rule.onNodeWithTag("captionInspector").performTouchInput {
+            val from = Offset(width / 2f, 40f)
+            down(from)
+            for (i in 1..20) moveTo(Offset(from.x, from.y + height * 0.35f * i / 20))
+        }
+        repeat(3) { frame() }
+        val held = node("captionInspector").positionInRoot.y
+        assertTrue("it follows the finger: $held", held > top + 100f)
+        assertEquals("the picture waits", small, picture(), 0f)
+        // (held still first: let go of without speed)
+        rule.onNodeWithTag("captionInspector").performTouchInput { advanceEventTime(500); move(); up() }
+        val way = arrayListOf(held to small)
+        for (i in 0 until 40) {
+            frame()
+            if (!there("captionInspector")) break
+            way += node("captionInspector").positionInRoot.y to picture()
+        }
+        assertFalse("closed", st.captionWriteShown)
+        assertFalse("gone", there("captionInspector"))
+        val moving = way.dropWhile { it.second == small }
+        assertTrue("as long as $WRITE_PULLED_MS ms: $way", moving.size in 8..14)
+        assertTrue("one way: $way", way.zipWithNext().all { (a, b) -> b.first >= a.first - 1f })
+        for ((i, p) in moving.withIndex())
+            assertEquals("frame $i: together: $way", (p.second - small) / (large - small), (p.first - held) / (bottom - held), 0.05f)
+        repeat(3) { frame() }
+        assertEquals("the picture as it was", large, picture(), 0f)
+        // the next opening is the common move again, from below
+        assertFalse("over with it", st.captionWritePulledOut)
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        repeat(30) { frame() }
+        assertEquals("in its place", top, node("captionInspector").positionInRoot.y, 1f)
+    }
+
+    /** The picture and the panel are one move, both ways: as far on their way on every frame, no part hurrying, and none after the other. */
+    @Test fun thePanelAndThePictureAreOneMove() {
+        val st = state()
+        pictured(st)
+        rule.mainClock.autoAdvance = false
+        val bottom = rule.onRoot().fetchSemanticsNode().size.height.toFloat()
+        val large = picture()
+        fun check(what: String, way: List<Pair<Float, Float>>) {
+            for ((i, p) in way.withIndex()) assertEquals("$what $i: together: $way", p.second, p.first, 0.1f)
+            for ((i, p) in way.zipWithNext().withIndex())
+                assertTrue("$what $i: evenly: $way", p.second.first - p.first.first in -0.01f..0.11f)
+            assertTrue("$what: at once: $way", way[minOf(4, way.lastIndex)].first > 0.03f)
+        }
+        for (round in 1..2) {
+            ui { openCaptionWrite(st, 1, keyboard = false) }
+            val up = ArrayList<Pair<Float, Float>>()
+            repeat(30) { frame(); if (there("captionInspector")) up += node("captionInspector").positionInRoot.y to picture() }
+            val (top, small) = up.last()
+            assertTrue("the picture made room", small < large)
+            check("up", up.map { (y, h) -> (bottom - y) / (bottom - top) to (large - h) / (large - small) })
+            press("sheet:done")
+            val down = ArrayList<Pair<Float, Float>>()
+            var gone = -1
+            for (i in 0 until 40) {
+                frame()
+                if (there("captionInspector")) down += node("captionInspector").positionInRoot.y to picture() else { gone = i; break }
+            }
+            assertTrue("gone on frame $gone", gone in 17..23)
+            val out = down.map { (y, h) -> (y - top) / (bottom - top) to (h - small) / (large - small) }
+            check("down", out)
+            assertTrue("seen until it is over: $out", out.last().first in 0.9f..1.01f)
+            repeat(10) { frame() }
+            assertEquals("the picture as it was", large, picture(), 0f)
+        }
+    }
+
     /** Sideways, and on the page on its own, the keyboard is the page's: nothing here moves. */
     @Test fun withoutThePortraitPageNothingMoves() {
         val st = state().apply { openCaptionWrite(this, 1, keyboard = false) }
@@ -812,73 +1553,5 @@ class WriteMotionTest {
         assertEquals(0, m.monitorShift())
         assertEquals("the page makes the room", WriteRoom(typing = true, keys = 0), m.room)
         assertFalse("and the picture's size waits for nothing", m.moving)
-    }
-
-    // ---------------------------------------------------------------- the picture's surface
-
-    private val measured = androidx.compose.runtime.mutableStateOf(IntSize.Zero)
-    private val given = ArrayList<IntSize>()
-
-    /** The monitor's size as [settledSizes] gives it on, with the clock held; Write is open and its keyboard down. */
-    private fun sizes(): WriteMotion {
-        val m = state().apply { openCaptionWrite(this, 1, keyboard = false) }.writeMotion
-        m.page = true
-        rule.mainClock.autoAdvance = false
-        rule.setContent {
-            FollowKeyboard(m, "portrait", insets)
-            androidx.compose.runtime.LaunchedEffect(Unit) { settledSizes({ measured.value }, m) { given += it } }
-        }
-        pass(50)
-        assertEquals("not measured yet", emptyList<IntSize>(), given)
-        size(500)
-        pass(50)
-        assertEquals("the first at once", listOf(IntSize(900, 500)), given)
-        given.clear()
-        return m
-    }
-    private fun size(h: Int) = ui { measured.value = IntSize(900, h) }
-    private fun pass(ms: Long) { rule.mainClock.advanceTimeBy(ms); rule.waitForIdle() }
-
-    /** A slow frame on the way, and turned round halfway: one size, when the keyboard has arrived. */
-    @Test fun thePictureGetsOneSizeWhenTheKeyboardHasArrived() {
-        sizes()
-        ui { goal.intValue = 900 }
-        for (now in 100..500 step 100) { ui { ime.intValue = now }; size(500 - now / 10); pass(16) }
-        pass(400)
-        assertEquals("a slow frame is no arrival", emptyList<IntSize>(), given)
-        ui { goal.intValue = 0 }
-        for (now in 400 downTo 200 step 100) { ui { ime.intValue = now }; size(500 - now / 10); pass(16) }
-        ui { goal.intValue = 900 }
-        for (now in 300..900 step 100) { ui { ime.intValue = now }; size(500 - now / 10); pass(16) }
-        assertEquals("not before it stands still", emptyList<IntSize>(), given)
-        pass(200)
-        assertEquals(listOf(IntSize(900, 410)), given)
-    }
-
-    /** The animations off, a floating keyboard, the monitor's handle: as before, a tenth of a second after the last change. */
-    @Test fun withoutAMovingKeyboardTheSizeComesAsBefore() {
-        sizes()
-        ui { goal.intValue = 900; ime.intValue = 900 }
-        size(410)
-        pass(50)
-        assertEquals(emptyList<IntSize>(), given)
-        pass(100)
-        assertEquals(listOf(IntSize(900, 410)), given)
-    }
-
-    /** Turned on its side midway the keyboard is no longer Write's; and one that never says it has arrived holds nothing for good. */
-    @Test fun thePictureNeverWaitsForGood() {
-        val m = sizes()
-        ui { goal.intValue = 900; ime.intValue = 300 }
-        size(470)
-        pass(300)
-        assertEquals(emptyList<IntSize>(), given)
-        ui { m.page = false }
-        pass(50)
-        assertEquals("turned", listOf(IntSize(900, 470)), given)
-        ui { m.page = true }
-        size(460)
-        pass(MONITOR_STILL_MS + KEYS_HOLD_MS + 100)
-        assertEquals("stuck", listOf(IntSize(900, 470), IntSize(900, 460)), given)
     }
 }

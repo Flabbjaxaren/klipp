@@ -13,6 +13,9 @@ internal data class CaptionCut(val id: Long, val at: Float, val left: String, va
 /** The last tap on a caption: which one, where the finger was (px) and when it lifted (ms). */
 internal data class CaptionTap(val id: Long, val x: Float, val y: Float, val upAt: Long)
 
+/** A tap on an empty stretch of Write's lane: the playhead went to [at] (the magnet counted in), the finger was at [touched] (s). */
+internal class GapTap(val tap: CaptionTap, val at: Float, val touched: Float)
+
 /**
  * The caption a second tap opens: the one the first tap was on – that tap moves the playhead, and with it the timeline,
  * so another caption may lie under the finger by now. Null when it is no double tap: too soon (a bounce) or too late
@@ -34,6 +37,32 @@ internal fun captionCutAt(c: UiCaption, t: Float, playhead: Float?, reach: Float
 }
 
 private val captionWord = Regex("\\S+")
+
+/** Number of complete words before a collapsed caret in a word gap. */
+internal fun captionCaretGap(text: String, offset: Int): Int? {
+    if (offset !in 1 until text.length) return null
+    var count = 0
+    for (word in captionWord.findAll(text)) {
+        if (word.range.first >= offset) return count.takeIf { it > 0 }
+        if (word.range.last >= offset) return null
+        count++
+    }
+    return null
+}
+
+/** Word identity determines the two texts. Rounding affects only their shared frame. */
+internal fun captionCaretCut(text: String, gap: Int, start: Double, end: Double, fps: Double,
+                             starts: List<Double>?): Pair<Long, Pair<String, String>>? {
+    val words = captionWord.findAll(text).map { it.range.first }.toList()
+    if (gap !in 1 until words.size || fps <= 0.0 || !fps.isFinite()) return null
+    val lo = Math.round(start * fps) + 1
+    val hi = Math.round(end * fps) - 1
+    if (lo > hi) return null
+    val pos = words[gap]
+    val at = starts?.takeIf { it.size == words.size }?.get(gap)?.takeIf { it > start && it < end }
+        ?: (start + (end - start) * (pos - words.first()) / (text.trimEnd().length - words.first()))
+    return Math.round(at * fps).coerceIn(lo, hi) to (text.take(pos).trim() to text.drop(pos).trim())
+}
 
 /** Whether [text] can be divided between two captions: it has at least two words. The one rule for every way to split. */
 internal fun captionCanSplit(text: String): Boolean = captionWord.findAll(text).take(2).count() == 2

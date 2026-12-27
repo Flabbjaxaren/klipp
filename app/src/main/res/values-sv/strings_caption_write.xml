@@ -5,7 +5,15 @@
     <string name="caption_write_edit">Redigera undertext</string>
     <string name="caption_write_new">Ny undertext</string>
     <string name="caption_write_more">Mer</string>
-    <string name="caption_write_next">Nästa</string>
+    <!-- medan en text skrivs: knapparna i huvudet och "2 av 3" vid texten (även så skärmläsaren säger det) -->
+    <string name="caption_write_restore">Återställ den här texten</string>
+    <string name="caption_write_drop_new">Släng den nya undertexten</string>
+    <string name="caption_write_go_previous">Föregående undertext</string>
+    <string name="caption_write_go_next">Nästa undertext</string>
+    <string name="caption_write_new_after">Ny undertext efter</string>
+    <string name="caption_write_position">%1$d av %2$d</string>
+    <string name="caption_write_position_says">Undertext %1$d av %2$d</string>
+    <string name="caption_write_blank">Skriv en text eller återställ med ×.</string>
     <string name="caption_write_set_start">Sätt start</string>
     <string name="caption_write_set_end">Sätt slut</string>
     <string name="caption_write_add_here">Lägg till undertext här</string>
@@ -15,7 +23,6 @@
     <string name="caption_write_before">Före</string>
     <string name="caption_write_after">Efter</string>
     <string name="caption_write_no_room_there">Ingen ledig plats där</string>
-    <string name="caption_write_no_next">Det finns ingen plats för en undertext direkt efter den här.</string>
     <string name="caption_write_place_taken">Platsen hann bli upptagen. Undertexten flyttades till närmaste lediga plats – kontrollera tiden och spara igen.</string>
     <string name="caption_write_unsaved_first">Spara eller avbryt den nya undertexten först.</string>
     <string name="caption_write_unsaved_title">Spara den nya undertexten?</string>
@@ -31,7 +38,5 @@
     <string name="caption_write_duplicate">Duplicera</string>
     <string name="caption_write_duplicate_none">Det finns ingen plats för en kopia direkt efter den här.</string>
     <string name="caption_write_swap">Byt text med nästa</string>
-    <string name="caption_write_finish">Texten är inte sparad. Tryck på Klar för att försöka igen eller Avbryt för att återställa.</string>
-    <string name="caption_write_short_new">Ny</string>
-    <string name="caption_write_short_edit">Text</string>
+    <string name="caption_write_finish">Texten är inte sparad. Tryck på Klar för att försöka igen eller × för att återställa.</string>
 </resources>

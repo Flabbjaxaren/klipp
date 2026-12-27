@@ -101,6 +101,8 @@
     <string name="app_markers_removed">Alla markörer borttagna</string>
     <string name="app_prev_frame">Föregående bildruta</string>
     <string name="app_pause">Pausa</string>
+    <string name="app_play_caption">Spela undertext</string>
+    <string name="app_play_timeline">Spela tidslinjen</string>
     <string name="app_play">Spela</string>
     <string name="app_next_frame">Nästa bildruta</string>
     <string name="app_next_edit">Nästa klippkant</string>

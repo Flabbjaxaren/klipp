@@ -84,7 +84,7 @@ internal fun selectCaptionTrack(state: EditorState, id: Long) {
         return
     }
     state.playing = false
-    val here = state.captions.firstOrNull { it.track == id && it.id != w.removing && state.playhead >= it.start - 1e-4f && state.playhead < it.end - 1e-4f }
+    val here = state.captionInPicture(id, except = w.removing)
     if (here != null) showCaptionInWrite(state, here) else showGapInWrite(state)
 }
 
@@ -659,8 +659,10 @@ internal fun CaptionsStylePart(state: EditorState, backend: PropsBackend, onPart
     CaptionStyleTabs(st, tab) { tab = it }
     // (each part keeps its own place)
     val scroll = key(tab) { androidx.compose.foundation.rememberScrollState() }
+    // (a sheet raised over the ruler: its room is the part's)
+    val more = ((state.pinnedSheet ?: 0f) - CAPTION_STYLE_SHEET.value).coerceAtLeast(0f).dp
     androidx.compose.runtime.CompositionLocalProvider(LocalSliderInset provides 12.dp) {
-        Column(Modifier.fillMaxWidth().height(CAPTION_STYLE_PART).scrollStaysInside(scroll).fadingEdges(scroll, length = 12.dp).verticalScroll(scroll).padding(top = 2.dp).testTag("capStylePart")) {
+        Column(Modifier.fillMaxWidth().height(CAPTION_STYLE_PART + more).scrollStaysInside(scroll).fadingEdges(scroll, length = 12.dp).verticalScroll(scroll).padding(top = 2.dp).testTag("capStylePart")) {
             CaptionStyleContent(backend, current, tab, state.captionFitZone) { state.captionFitZone = it }
         }
     }

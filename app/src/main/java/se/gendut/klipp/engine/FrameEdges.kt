@@ -1,6 +1,7 @@
 package se.gendut.klipp.engine
 
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /**
  * The video clips' edges on the project's frames, for what is shown and exported ([playable]) – the timeline keeps its
@@ -12,6 +13,9 @@ import kotlin.math.abs
  * with the same source frame, and never reads a frame past its out point: its last frame lies less than its length in.
  * Left as they are: the edges of a transition (its own times go by them), the film's end (its length goes by it) and a
  * clip too short to reach another frame (with its neighbours' edges there).
+ *
+ * The captions' edges go to the same frames: one starting with a clip between two frames wasn't on the clip's first frame –
+ * the caption before still lay over the new picture there, in the preview and the export.
  */
 internal object FrameEdges {
     /** Closer than this is on the frame: the engine's times as decimals, the player's whole microseconds. */
@@ -22,13 +26,58 @@ internal object FrameEdges {
         // (asked for on every recomposition: the same timeline gets the same answer)
         last?.let { if (it.from === q && it.fps == fps) return it.to }
         val video = q.video.map { track(it, fps, q.duration) }
-        val to = if (video.indices.all { video[it] === q.video[it] }) q else q.copy(video = video)
+        val captions = captions(q.captions, fps, q.duration)
+        val to = if (captions === q.captions && video.indices.all { video[it] === q.video[it] }) q else q.copy(video = video, captions = captions)
         last = Done(q, fps, to)
         return to
     }
 
     private class Done(val from: SequenceSnap, val fps: Double, val to: SequenceSnap)
     @Volatile private var last: Done? = null
+
+    /** Both of [c]'s edges are on frames: it is shown at the times it has. */
+    fun onFrames(c: CaptionSnap, fps: Double): Boolean {
+        if (!fps.isFinite() || fps < 1.0) return true
+        fun on(s: Double) = abs(Math.round(s * fps) / fps - s) <= ON_FRAME_S
+        return on(c.start) && on(c.end)
+    }
+
+    /**
+     * The captions with their edges on the frames, each knowing its own times ([CaptionSnap.own]: its words go by them).
+     * One that lasts to the film's end lasts through its last frame, begun or whole: rounded down it was gone from that one.
+     * Other edges less than half a frame from the film's end are left, as the clips' are ([track]).
+     */
+    fun captions(all: List<CaptionSnap>, fps: Double, filmEnd: Double): List<CaptionSnap> {
+        if (!fps.isFinite() || fps < 1.0) return all
+        fun slot(s: Double) = Math.round(s * fps)
+        fun on(s: Double) = abs(slot(s) / fps - s) <= ON_FRAME_S
+        if (all.all { on(it.start) && on(it.end) }) return all
+        class Line(own: List<CaptionSnap>) {
+            private val starts = own.map { it.start }.sorted()
+            // (an end is a sum: halfway between two frames it could round to another one than the caption starting there)
+            fun end(c: CaptionSnap): Double {
+                val i = starts.binarySearch(c.end - ON_FRAME_S).let { if (it < 0) -it - 1 else it }
+                return starts.getOrNull(i)?.takeIf { it <= c.end + ON_FRAME_S } ?: c.end
+            }
+            // (too short to reach another frame: it and its neighbours keep their edges there, as the clips do)
+            private val kept = own.filter { slot(it.start) == slot(end(it)) }.mapTo(HashSet()) { slot(it.start) }
+            fun edge(s: Double) = when {
+                on(s) -> s
+                // (to the end of the last frame: what is drawn over it ends a little before its own end, see OverlayItem.MARGIN)
+                abs(filmEnd - s) <= ON_FRAME_S -> ceil(s * fps) / fps
+                slot(s) in kept || abs(filmEnd - s) * fps < 0.5 -> s
+                else -> slot(s) / fps
+            }
+        }
+        val lines = all.groupBy { it.track }.mapValues { Line(it.value) }
+        return all.map { c ->
+            val line = lines.getValue(c.track)
+            val a = line.edge(c.start)
+            val b = line.edge(line.end(c))
+            if (abs(a - c.start) <= ON_FRAME_S && abs(b - c.end) <= ON_FRAME_S || b - a <= ON_FRAME_S) c
+            else c.copy(start = a, duration = b - a, own = c)
+        }
+    }
 
     private fun track(t: TrackSnap, fps: Double, filmEnd: Double): TrackSnap {
         fun slot(s: Double) = Math.round(s * fps)

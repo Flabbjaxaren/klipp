@@ -46,6 +46,49 @@ internal fun captionPlaceNear(captions: List<UiCaption>, track: Long?, at: Float
     return p.here.takeIf { it.ok } ?: p.after ?: p.before ?: CaptionSlot(captionFree(linesOn(captions, track).maxOfOrNull { it.end } ?: 0f), length, null)
 }
 
+/**
+ * Plus while a text is typed: the first gap from [from] on that has room for a new line, never one before it. After the
+ * track's last caption there is always one. (One walk over the lines: a track can hold thousands without a gap.)
+ */
+internal fun captionFreeAfter(captions: List<UiCaption>, track: Long?, from: Float, length: Float): CaptionSlot {
+    var at = from
+    for (c in linesOn(captions, track).filter { it.end > from }.sortedBy { it.start }) {
+        val start = maxOf(at, captionFree(at))
+        val room = c.start - start
+        if (room >= CAPTION_NEW_MIN - 1e-4f) return CaptionSlot(start, minOf(length, room), null)
+        at = maxOf(at, c.end)
+    }
+    return CaptionSlot(maxOf(at, captionFree(at)), length, null)
+}
+
+/**
+ * Where a line goes that was asked for with two taps in a gap: at [at], where the first one put the playhead – or, when the
+ * magnet took that to a place where no line can start, in the gap at the finger itself, [touched]. Null: it is too short.
+ */
+internal fun captionGapSlot(captions: List<UiCaption>, track: Long?, at: Float, touched: Float, length: Float): CaptionSlot? {
+    captionPlaces(captions, track, at, length).here.takeIf { it.ok }?.let { return it }
+    val p = captionPlaces(captions, track, snapFrame(touched).coerceAtLeast(0f), length)
+    return p.here.takeIf { it.ok } ?: p.before.takeIf { p.here.problem == CaptionSlotProblem.NO_ROOM }
+}
+
+/** Which of its track's texts one is, counted from 1, and its neighbours. A new line counts as one of them. */
+internal data class CaptionPosition(val number: Int, val total: Int, val previous: UiCaption?, val next: UiCaption?)
+
+private val byTime = compareBy<UiCaption>({ it.start }, { it.id })
+
+internal fun captionPosition(captions: List<UiCaption>, c: UiCaption): CaptionPosition {
+    val lines = captions.filter { it.track == c.track }.sortedWith(byTime)
+    val i = lines.indexOfFirst { it.id == c.id }
+    return CaptionPosition(i + 1, lines.size, lines.getOrNull(i - 1), if (i < 0) null else lines.getOrNull(i + 1))
+}
+
+/** The same for a new line at [slot] on [track] (null: a track that isn't made yet). */
+internal fun captionPosition(captions: List<UiCaption>, track: Long?, slot: CaptionSlot): CaptionPosition {
+    val lines = captions.filter { track != null && it.track == track }.sortedWith(byTime)
+    val i = lines.count { it.start < slot.start }
+    return CaptionPosition(i + 1, lines.size + 1, lines.getOrNull(i - 1), lines.getOrNull(i))
+}
+
 /** The dialog belongs to the project editor. Switching between portrait and landscape
  * replaces the whole panel without replacing the open project. */
 internal class CaptionRename(val project: Any?, val id: Long, name: String, val fromList: Boolean = false) {
@@ -61,14 +104,27 @@ internal class CaptionRename(val project: Any?, val id: Long, name: String, val 
 
 /** What Write keeps while it is open, and what the captions sheet needs to come back as it was left. */
 internal class CaptionWriteState {
+    var cursorAtStart: Long? = null
+    /** Only the latest navigation can be completed by an asynchronous save. */
+    var switchRequest: Any? = null
     /** Write has been opened and not left ([EditorState.editingCaption] can be turned off under it, by an undo). */
     var open by mutableStateOf(false)
-    /** Pulled down with the finger: it slides on out. (Done just gives the timeline back.) */
+    /** Pulled down with the finger: it slides on out. */
     var pulled by mutableStateOf(false)
+    /** Left for the timeline with Done or Back: it goes down the way it came up. (To another panel it is gone at once.) */
+    var lowered by mutableStateOf(false)
+    /** It slides out, or did as it was last closed. */
+    val slides: Boolean get() = pulled || lowered
+    /** Write's panels on the screen, one on its way out too: each counts itself in and out (see EditPage). */
+    var panels by mutableStateOf(0)
+    /** Direct entry from the timeline. Keep Write's navigation out of the way until
+     * the keyboard has arrived or focus is released without an on-screen keyboard. */
+    var enteringText by mutableStateOf<Long?>(null)
     /** Another round: opened again while it slides out it starts anew, not from where the finger let it go. */
     var round by mutableStateOf(0)
-    fun opened() {
-        if (pulled) { pulled = false; round++ }
+    fun opened(direct: Long? = null) {
+        enteringText = direct
+        if (slides) { pulled = false; lowered = false; round++ }
         open = true
     }
     /** The part of the captions sheet Write goes back to; null = the timeline. */
@@ -142,7 +198,9 @@ internal class CaptionWriteState {
         if (state.captionDraft.isNotBlank()) drafts[old] = state.captionDraft
         state.captionDraft = drafts.remove(id).orEmpty()
         removing = null
-        unfinished = null; open = false; back = null; empty = false; draft = null; track = null; before = null; shown = null; keyboard = null
+        // (still on its way out: what it shows is the other project's)
+        pulled = false; lowered = false
+        switchRequest = null; enteringText = null; unfinished = null; open = false; back = null; empty = false; draft = null; track = null; before = null; shown = null; keyboard = null
         choosing = false; menu = null; asking = false; saving = false; saveToken = null; returning = null
         return true
     }
@@ -150,6 +208,15 @@ internal class CaptionWriteState {
 
 /** Write shows over the timeline. */
 internal val EditorState.captionWriteShown: Boolean get() = editingCaption && (selectedCaption != null || captionWrite.empty)
+
+/** Write is closed and slides out: a picture of what it showed, which takes no touches and follows nothing. */
+internal val EditorState.captionWriteLeaving: Boolean get() = !captionWriteShown && captionWrite.slides
+
+/** It was pulled down and is still on its way out: the picture goes with it, on [writePulledMove]. (Not once it is gone.) */
+internal val EditorState.captionWritePulledOut: Boolean get() = captionWriteLeaving && captionWrite.pulled && captionWrite.panels > 0
+
+/** Write shows, or something of it is still on the screen: the dock and the selection's chip wait until it is gone. */
+internal val EditorState.captionWriteInTheWay: Boolean get() = captionWriteShown || captionWrite.panels > 0
 
 /** The track Write is on: the shown caption's, the new line's, else the one the captions sheet edits. */
 internal fun captionWriteTrack(state: EditorState): Long? {
@@ -159,18 +226,21 @@ internal fun captionWriteTrack(state: EditorState): Long? {
     return captionEditTrack(state, state.props?.captionTracks.orEmpty())
 }
 
-/** Shows [c] in Write. */
-internal fun showCaptionInWrite(state: EditorState, c: UiCaption, keyboard: Boolean = false) {
+/** Shows [c] in Write. [still]: the playhead and the playback are left as they are. */
+internal fun showCaptionInWrite(state: EditorState, c: UiCaption, keyboard: Boolean = false, still: Boolean = false) {
     val w = state.captionWrite
-    state.playing = false
+    if (!still) state.playing = false
+    val direct = keyboard && !state.captionWriteShown
+    state.captionPanel.toWrite(direct)
     // the picture shows what is typed: the playhead into the caption when it stands outside it
-    if (state.playhead < c.start || state.playhead >= c.end) state.playhead = c.start
+    if (!still && !state.pictureHas(c)) state.playhead = c.start
     state.clearSelection()
     state.selectedCaption = c.id
     // (its track is the one edited from here on, wherever captions are)
     state.captionTrack = c.track
     w.empty = false; w.draft = null; w.choosing = false; w.asking = false; w.removing = null
-    w.shown = c.id; w.opened()
+    w.shown = c.id; w.opened(if (direct) c.id else null)
+    if (direct) state.writeMotion.enter()
     w.keyboard = if (keyboard) c.id else null
     state.editingCaption = true
 }
@@ -178,6 +248,7 @@ internal fun showCaptionInWrite(state: EditorState, c: UiCaption, keyboard: Bool
 /** Write with no caption: the playhead stands in a gap. */
 internal fun showGapInWrite(state: EditorState) {
     val w = state.captionWrite
+    state.captionPanel.toWrite(direct = false)
     state.clearSelection()
     w.empty = true; w.draft = null; w.choosing = false; w.asking = false; w.shown = null; w.opened()
     state.editingCaption = true
@@ -186,9 +257,11 @@ internal fun showGapInWrite(state: EditorState) {
 /** Begins (or goes on with) a new line at [slot] on [track]: nothing is in the project until it is saved. */
 internal fun startCaptionDraft(state: EditorState, slot: CaptionSlot, track: Long?) {
     val w = state.captionWrite
+    state.captionPanel.toWrite(direct = false)
     // (open, though hidden: the project read anew while a line was saved – the way back stays)
     if (!w.open) w.back = null
-    w.before = state.selectedCaption
+    // (a new line in place of another: Cancel goes back past both)
+    w.before = state.selectedCaption ?: w.before.takeIf { w.empty && w.draft != null }
     state.playing = false
     state.playhead = slot.start
     state.clearSelection()
@@ -266,12 +339,16 @@ internal fun saveCaptionLine(state: EditorState, backend: PropsBackend, slot: Ca
     }
 }
 
-/** Done and Next on a new line: saved, then shown in Write – or, with [next], a new line right after it when there is room. */
-internal fun finishCaptionDraft(state: EditorState, next: Boolean, close: Boolean = false) {
+/**
+ * Done and plus on a new line: saved, then shown in Write – or, with [next], a new line in the first gap after it. [go]:
+ * where to instead, once it is saved (false: nowhere, the saved line is shown). Has the user meanwhile played, dragged or
+ * asked for something else, the saved line is shown with the playhead and the playback left alone.
+ */
+internal fun finishCaptionDraft(state: EditorState, next: Boolean, close: Boolean = false, go: (() -> Boolean)? = null) {
     val w = state.captionWrite
     val backend = state.props ?: return
     val asked = w.draft ?: return
-    if (state.captionDraft.isBlank()) return
+    if (state.captionDraft.isBlank() || w.saving) return
     // (the captions may have changed since the line was begun)
     val slot = captionWriteSlot(state.captions, w.track, asked.start, asked.length, CAPTION_NEW_MIN)
     if (!slot.ok) {
@@ -281,24 +358,69 @@ internal fun finishCaptionDraft(state: EditorState, next: Boolean, close: Boolea
         state.onNotice?.invoke(Str.t(R.string.caption_write_place_taken))
         return
     }
+    val request = Any()
+    w.switchRequest = request
     saveCaptionLine(state, backend, slot, w.track) { id, track ->
+        val latest = w.switchRequest === request
+        if (latest) w.switchRequest = null
         // (left meanwhile: the caption is saved, Write stays closed)
         if (w.open) {
             val c = state.captions.firstOrNull { it.id == id }
-            val shown = { if (c != null) showCaptionInWrite(state, c) else showGapInWrite(state) }
-            if (close) closeCaptionWrite(state)
-            else if (!next || !writeCaptionAfter(state, c?.end ?: slot.end, track, id)) shown()
+            when {
+                close -> closeCaptionWrite(state)
+                // (a listen to the new line goes on as one to the caption it became)
+                !latest && c != null -> { state.captionPreview?.saved(id); showCaptionInWrite(state, c, keyboard = state.typingInPanel, still = true) }
+                latest && go != null && go() -> {}
+                latest && next -> writeCaptionAfter(state, c?.end ?: slot.end, track, id)
+                c != null -> showCaptionInWrite(state, c)
+                else -> showGapInWrite(state)
+            }
         }
     }
 }
 
-/** A new line from [end] on, with [from] to go back to on Cancel; false – and why is said – when there is no room. */
-internal fun writeCaptionAfter(state: EditorState, end: Float, track: Long?, from: Long): Boolean {
-    val slot = captionWriteSlot(state.captions, track, end, state.captionWrite.seconds(), CAPTION_NEW_MIN)
-    if (!slot.ok) { state.onNotice?.invoke(Str.t(R.string.caption_write_no_next)); return false }
-    startCaptionDraft(state, slot, track)
+/** A new line in the first gap from [end] on, with [from] to go back to on Cancel. */
+internal fun writeCaptionAfter(state: EditorState, end: Float, track: Long?, from: Long) {
+    startCaptionDraft(state, captionFreeAfter(state.captions, track, end, state.captionWrite.seconds()), track)
     state.captionWrite.before = from
+}
+
+/** From the text being typed to [c]: at its start, and the keyboard stays up. */
+internal fun goToCaption(state: EditorState, c: UiCaption) {
+    showCaptionInWrite(state, c, keyboard = true)
+    state.playhead = c.start
+}
+
+/** From a new line to caption [to] on its track: the line is saved first, an empty one is let go of. */
+internal fun leaveCaptionDraft(state: EditorState, to: Long) {
+    val w = state.captionWrite
+    val track = w.track
+    if (w.saving || w.draft == null) return
+    fun go(): Boolean {
+        val c = state.captions.firstOrNull { it.id == to && it.track == track } ?: return false
+        goToCaption(state, c)
+        return true
+    }
+    if (state.captionDraft.isNotBlank()) finishCaptionDraft(state, next = false, go = ::go)
+    else if (state.captions.any { it.id == to && it.track == track }) { state.captionDraft = ""; go() }
+}
+
+/** Two taps in a gap: a new line there ([at] and [touched]: see [captionGapSlot]). False, and why is said, when it is too short. */
+internal fun writeInGap(state: EditorState, track: Long?, at: Float, touched: Float): Boolean {
+    val slot = captionGapSlot(state.captions, track, at, touched, state.captionWrite.seconds())
+    if (slot == null) { state.onNotice?.invoke(Str.t(R.string.titleui_caps_write_no_room)); return false }
+    startCaptionDraft(state, slot, track)
     return true
+}
+
+/** The same with a new line already begun: that one is saved first, an empty one moves here. Inside its own place nothing happens. */
+internal fun leaveDraftForGap(state: EditorState, at: Float, touched: Float) {
+    val w = state.captionWrite
+    val draft = w.draft ?: return
+    val track = w.track
+    if (w.saving || touched >= draft.start && touched < draft.end) return
+    if (state.captionDraft.isNotBlank()) finishCaptionDraft(state, next = false, go = { writeInGap(state, track, at, touched) })
+    else { state.captionDraft = ""; writeInGap(state, track, at, touched) }
 }
 
 // ---------------------------------------------------------------- the layout (dp)
@@ -370,6 +492,43 @@ internal data class WriteSizes(val strip: Float, val text: Float, val ground: Fl
  */
 internal fun typedRows(room: Float, rest: WriteSizes): Float = if (room >= 388f) rest.strip - rest.ground else WRITE_STRIP
 
+/** From this width plus is in the head while a text is typed; narrower it is in the menu beside it. */
+internal const val WRITE_PLUS_WIDTH = 360f
+/** Up to this text size Done is a word in the typed head, larger it is a check mark. */
+internal const val WRITE_DONE_WORD = 1.15f
+/** Under the text, between it and the keys: the air a field of whole lines has inside it, over and under together. */
+private const val WRITE_TYPED_AIR = 28f
+
+/**
+ * What stands over the keyboard, each part whole or not at all: the timeline's [strip], the [track] chosen for a new line,
+ * the [tools] (start, split, end) and the [note] under them. What isn't there is in the menu, and the timeline is scrolled
+ * up. [field]: the most the text's box is high (dp). [word]: there is room under an empty text to say it isn't saved.
+ */
+internal data class TypedLayout(val field: Float, val strip: Boolean, val tools: Boolean, val note: Boolean, val track: Boolean = false, val word: Boolean = true)
+
+/** The position's own line under the text, when the text is too large to share its box with it. */
+internal fun typedCountHeight(scale: Float): Float = if (scale > WRITE_LARGE_TEXT) 16f * scale else 0f
+
+/**
+ * [TypedLayout] for [room] (dp) over the keys. It follows from the height the panel will have, not from where the keyboard
+ * is on its way: nothing comes or goes under the move. [strip]: the timeline's height, [track] the row's (0: none asked for).
+ */
+internal fun typedLayout(room: Float, strip: Float, scale: Float, track: Float = 0f): TypedLayout {
+    val large = scale > WRITE_LARGE_TEXT
+    val least = maxOf(WRITE_TEXT_MIN, WRITE_TYPED_AIR + 21f * scale)
+    val wanted = maxOf(88f * scale.coerceIn(1f, WRITE_LARGE_TEXT), least)
+    var left = room - WRITE_HEAD_TYPING - WRITE_TEXT_AIR - typedCountHeight(scale)
+    val seen = left - least >= strip
+    if (seen) left -= strip
+    val field = minOf(wanted, left).coerceAtLeast(least)
+    left -= wanted
+    fun fits(height: Float): Boolean = (seen && left >= height).also { if (it) left -= height }
+    val picker = track > 0f && fits(if (large) track * scale / WRITE_LARGE_TEXT else track)
+    val tools = fits(12f + maxOf(48f, 40f * scale))
+    val note = tools && fits(36f * maxOf(1f, scale))
+    return TypedLayout(field, seen, tools, note, picker, field - least >= 20f * scale)
+}
+
 /**
  * How much (px) of the timeline's [strip] stands in a panel [panel] high: what the [head] and the text's least room
  * ([body]) leave. The rest lies under the panel's foot, or the keyboard, and comes up as the text is scrolled away.
@@ -410,10 +569,13 @@ internal fun Density.writeKeysTop(): Dp = (WRITE_GAP.dp.roundToPx() - (WRITE_TEX
 
 // ---------------------------------------------------------------- the menu of a caption, shown or held
 
-/** Caption [id] was held in Write's timeline: its menu opens. Nothing while a line or a text isn't saved, or something is asked. */
-internal fun holdCaption(state: EditorState, id: Long) {
+/**
+ * Caption [id] was held in Write's timeline: its menu opens. Nothing while a line or a text isn't saved, or something is
+ * asked. [saved]: the engine has just taken the text, which Write knows of only when it is composed.
+ */
+internal fun holdCaption(state: EditorState, id: Long, saved: Boolean = false) {
     val w = state.captionWrite
-    if (!state.captionWriteShown || w.draft != null || w.saving || w.unfinished != null || w.asking || w.choosing) return
+    if (!state.captionWriteShown || w.draft != null || w.saving || !saved && w.unfinished != null || w.asking || w.choosing) return
     if (state.captions.none { it.id == id }) return
     w.menu = id
 }
@@ -459,17 +621,26 @@ internal fun deleteInWrite(state: EditorState, backend: PropsBackend, c: UiCapti
     backend.deleteCaption(c.id)
 }
 
-/** Leaves Write for where it was opened from. A line not saved is asked about first. */
-internal fun closeCaptionWrite(state: EditorState) {
+/**
+ * Leaves Write for where it was opened from – or, with [toTimeline] (Done in its head), always for the timeline. A line not
+ * saved is asked about first; kept open, Write still knows its way back.
+ */
+internal fun closeCaptionWrite(state: EditorState, toTimeline: Boolean = false) {
     val w = state.captionWrite
-    if (w.saving) return
+    // (closed already: Done once more on its way out)
+    if (w.saving || state.captionWriteLeaving) return
     if (w.unfinished != null && w.unfinished == state.selectedCaption) {
         state.onNotice?.invoke(Str.t(R.string.caption_write_finish))
         return
     }
     if (state.captionWriteShown && w.empty && w.draft != null && state.captionDraft.isNotBlank()) { w.asking = true; return }
-    // (what it showed stays while it slides away: [CaptionWriteState.empty] is set anew when it is opened)
-    w.open = false; w.draft = null; w.choosing = false; w.menu = null; w.rename = null; w.asking = false; w.keyboard = null
+    if (toTimeline) w.back = null
+    // (what it showed stays while it slides away: [CaptionWriteState.empty] is set anew when it is opened, and the panel
+    // keeps the rest itself)
+    if (state.captionWriteShown && w.back == null && !w.pulled) w.lowered = true
+    // (to another part of the captions: the sheet goes on from where Write's edge is. Pulled down, Write is on its way out)
+    if (!w.pulled && state.onAddAction != null) w.back?.let { state.captionPanel.toSheet(it) }
+    w.enteringText = null; w.open = false; w.draft = null; w.choosing = false; w.menu = null; w.rename = null; w.asking = false; w.keyboard = null
     state.editingCaption = false
     val part = w.back
     w.back = null

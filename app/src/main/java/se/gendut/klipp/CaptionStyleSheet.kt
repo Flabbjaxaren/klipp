@@ -7,11 +7,13 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +41,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -47,8 +51,11 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
 import se.gendut.klipp.engine.CaptionStyle
@@ -86,15 +93,36 @@ internal object CaptionLines {
 }
 
 /**
- * The captions sheet's head while the style shows: its five parts as words on one row (the chosen one on the accent's
- * soft color) and Done – in place of the title and the tabs with icons, which took a third of the low sheet.
+ * How wide the captions' tabs are (px), for names [texts] wide in a row with [room] for them: as much air beside every
+ * name as there is room for, [least] to [most], and none narrower than [touch]. Where even the least doesn't fit (large
+ * text) they have [most], and the row scrolls.
+ */
+internal fun captionTabWidths(texts: List<Int>, room: Int, least: Int, most: Int, touch: Int): List<Int> {
+    fun at(air: Int) = texts.map { maxOf(it + 2 * air, touch) }
+    return at((most downTo least).firstOrNull { at(it).sum() <= room } ?: most)
+}
+
+/** The largest text of a tab: its line (1.3 of it) is whole in the 44 dp row. Reached at about 2.4 times the usual size. */
+private val TAB_TEXT_MOST = 30.dp
+
+/**
+ * The captions' head, the same over all five parts: their names on one row (the chosen one on the accent's soft color)
+ * and Done, a check. (A title and tabs with icons took a third of the low sheet, and made another panel of it. A low
+ * screen has them still, over the parts that scroll as one.)
+ *
+ * All five are in view on a 360 dp phone, and each has one place: its name is as bold chosen as not (the colors tell),
+ * and Write, which has a Done of its own ([onDone] null), leaves the check's place empty.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun CaptionStyleHead(part: CaptionsPart, onPart: (CaptionsPart) -> Unit, onDone: (() -> Unit)?) {
     val haptics = rememberHaptics()
-    Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).sideScroll(), horizontalArrangement = Arrangement.spacedBy(1.dp), verticalAlignment = Alignment.CenterVertically) {
+    // (as large as the user has set text, up to what a whole line of has room in the row)
+    val size = with(LocalDensity.current) { if (12.5.sp.toPx() > TAB_TEXT_MOST.toPx()) TAB_TEXT_MOST.toSp() else 12.5.sp }
+    Row(Modifier.fillMaxWidth().height(WRITE_TABS).padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        BoxWithConstraints(Modifier.weight(1f)) {
+          val room = constraints.maxWidth
+          Layout(modifier = Modifier.sideScroll(), content = {
             for ((p, label, tag) in listOf(
                 Triple(CaptionsPart.EXISTING, stringResource(R.string.titleui_caps_existing_short), "capsPart:existing"),
                 Triple(CaptionsPart.WRITE, stringResource(R.string.titleui_caps_write), "capsPart:write"),
@@ -110,21 +138,36 @@ internal fun CaptionStyleHead(part: CaptionsPart, onPart: (CaptionsPart) -> Unit
                         .semantics { selected = on }.testTag(tag),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(if (on) K.PrimaryContainer else Color.Transparent).padding(horizontal = if (on) 12.dp else 7.dp),
+                    // (34 dp high; with large text as high as its line)
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 1.dp).heightIn(min = 34.dp).clip(RoundedCornerShape(22.dp)).background(if (on) K.PrimaryContainer else Color.Transparent),
                         contentAlignment = Alignment.Center) {
-                        Text(label, color = if (on) K.PrimarySoft else K.OnSurfaceVar, fontSize = 12.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
+                        Text(label, color = if (on) K.PrimarySoft else K.OnSurfaceVar, fontSize = size, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
+          }) { tabs, _ ->
+            val high = WRITE_TABS.roundToPx()
+            val wide = captionTabWidths(tabs.map { it.maxIntrinsicWidth(high) }, room, 3.dp.roundToPx(), 12.dp.roundToPx(), 44.dp.roundToPx())
+            val placed = tabs.mapIndexed { i, t -> t.measure(Constraints.fixed(wide[i], high)) }
+            layout(wide.sum(), high) {
+                var x = 0
+                for (t in placed) { t.placeRelative(x, 0); x += t.width }
+            }
+          }
         }
-        if (onDone == null) return@Row
-        Spacer(Modifier.width(8.dp))
+        if (onDone == null) { Spacer(Modifier.width(48.dp)); return@Row }
         val src = remember { MutableInteractionSource() }
+        val done = stringResource(R.string.properties_done)
         Box(
-            Modifier.pressPop(src, 0.9f).height(36.dp).clip(RoundedCornerShape(18.dp)).background(K.SurfaceHighest)
-                .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onDone).padding(horizontal = 14.dp).testTag("sheet:done"),
+            Modifier.size(48.dp, 44.dp).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onDone)
+                .semantics { contentDescription = done }.testTag("sheet:done"),
             contentAlignment = Alignment.Center,
-        ) { Text(stringResource(R.string.properties_done), color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+        ) {
+            Box(Modifier.pressPop(src, 0.9f).size(36.dp).clip(CircleShape).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
+                Icon(Ic.Check, null, tint = K.OnSurface, modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }
 

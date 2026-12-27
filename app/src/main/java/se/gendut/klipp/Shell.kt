@@ -3,16 +3,12 @@ package se.gendut.klipp
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -61,6 +57,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -75,7 +72,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -85,6 +86,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -93,8 +95,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import se.gendut.klipp.engine.MediaProbe
@@ -243,6 +247,18 @@ private fun Workspace(name: String, icon: ImageVector, selected: Boolean, first:
     }
 }
 
+private enum class PlayAction(val icon: androidx.compose.ui.graphics.vector.ImageVector, val label: Int) {
+    TIMELINE(Ic.Play, R.string.app_play),
+    CAPTION(Ic.PlayCaption, R.string.app_play_caption),
+    PAUSE(Ic.Pause, R.string.app_pause),
+}
+
+private fun EditorState.playAction() = when {
+    playing -> PlayAction.PAUSE
+    captionToPlay() != null -> PlayAction.CAPTION
+    else -> PlayAction.TIMELINE
+}
+
 /**
  * Simple mode's transport: to the start, play / pause, to the end – each with its name under it. The frame steps, edit
  * jumps and timecode confused beginners (the time is over the strip's playhead).
@@ -251,10 +267,12 @@ private fun Workspace(name: String, icon: ImageVector, selected: Boolean, first:
 private fun SimpleTransport(state: EditorState, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     @Composable
-    fun Labelled(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tag: String, primary: Boolean = false, onClick: () -> Unit) {
+    fun Labelled(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tag: String, primary: Boolean = false, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
         Column(
             Modifier.width(88.dp).clip(RoundedCornerShape(16.dp))
-                .clickable(onClickLabel = label) { haptics.press(); onClick() }.padding(vertical = 2.dp).testTag(tag),
+                .combinedClickable(onClickLabel = label, onLongClick = onHold,
+                    onLongClickLabel = if (onHold != null) stringResource(R.string.app_play_timeline) else null
+                ) { haptics.press(); onClick() }.padding(vertical = 2.dp).testTag(tag),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
@@ -268,11 +286,10 @@ private fun SimpleTransport(state: EditorState, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Labelled(Ic.Prev, stringResource(R.string.simple_go_start), "simple:start") { state.playing = false; state.playhead = 0f }
         Spacer(Modifier.width(12.dp))
-        val playing = state.playing
-        Labelled(if (playing) Ic.Pause else Ic.Play, stringResource(if (playing) R.string.app_pause else R.string.app_play), "simple:play", primary = true) {
-            if (!state.playing && state.playhead >= state.projectEnd - 0.05f) state.playhead = 0f
-            state.playing = !state.playing
-        }
+        val action = state.playAction()
+        Labelled(action.icon, stringResource(action.label), "simple:play", primary = true,
+            onHold = if (action == PlayAction.CAPTION) ({ haptics.heavy(); state.transportPlay(wholeTimeline = true) }) else null
+        ) { state.transportPlay() }
         Spacer(Modifier.width(12.dp))
         Labelled(Ic.Next, stringResource(R.string.simple_go_end), "simple:end") { state.playing = false; state.playhead = state.projectEnd }
     }
@@ -331,23 +348,28 @@ internal fun EditorState.toEdit(d: Int, haptics: Haptics) {
 internal fun PlayButton(state: EditorState, modifier: Modifier) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
+    val action = state.playAction()
+    val caption = action == PlayAction.CAPTION
     val playR by animateDpAsState(if (state.playing) 24.dp else 18.dp, spring(0.45f, 500f), label = "pr")
     Box(
         Modifier.pressPop(src, 0.86f)
             .then(modifier).clip(RoundedCornerShape(playR)).background(K.Primary)
-            .combinedClickable(interactionSource = src, indication = null, onLongClick = longHelp(stringResource(R.string.app_play), HelpTexts.of("play"))) {
+            .testTag("transportPlay")
+            .combinedClickable(interactionSource = src, indication = null, role = Role.Button,
+                onLongClickLabel = if (caption) stringResource(R.string.app_play_timeline) else null,
+                onLongClick = if (caption) ({ haptics.heavy(); state.transportPlay(wholeTimeline = true) })
+                    else longHelp(stringResource(R.string.app_play), HelpTexts.of("play"))) {
                 haptics.press()
-                if (!state.playing && state.playhead >= state.projectEnd - 0.05f) state.playhead = 0f
-                state.playing = !state.playing
+                state.transportPlay()
             },
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
-            state.playing,
+            action,
             transitionSpec = { (scaleIn(spring(0.4f, 600f)) + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
             label = "playicon",
-        ) { playing ->
-            Icon(if (playing) Ic.Pause else Ic.Play, stringResource(if (playing) R.string.app_pause else R.string.app_play), tint = K.OnPrimary, modifier = Modifier.size(26.dp))
+        ) { shown ->
+            Icon(shown.icon, stringResource(shown.label), tint = K.OnPrimary, modifier = Modifier.size(26.dp))
         }
     }
 }
@@ -366,16 +388,20 @@ internal fun TransportTime(state: EditorState, modifier: Modifier = Modifier, ce
                 // (on a narrow phone the numbers shrink to the room they have – never cut. The monospaced face is about
                 // a quarter wider than the phone's tabular figures these sizes were first set for, so each size is that
                 // much smaller: 14 sp here is as wide as 16–17 was, and the smallest as wide as the smallest was)
-                val tabular = LocalTextStyle.current.merge(TextStyle(fontFamily = Type.Mono, letterSpacing = 0.sp))
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val largeWrite = state.captionWriteShown && density.fontScale > 1f
+                fun floor(size: Float) = if (largeWrite) with(density) { size.dp.toSp() } else size.sp
+                val tabular = LocalTextStyle.current.merge(TextStyle(fontFamily = Type.Mono, letterSpacing = 0.sp,
+                    lineHeight = if (largeWrite) 1.2.em else androidx.compose.ui.unit.TextUnit.Unspecified))
                 BasicText(
                     formatTc(state.playhead), color = { K.OnSurface }, maxLines = 1, softWrap = false,
                     style = tabular.merge(TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium)),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 8.5.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+                    autoSize = TextAutoSize.StepBased(minFontSize = floor(8.5f), maxFontSize = 14.sp, stepSize = 0.5.sp),
                 )
                 BasicText(
                     stringResource(R.string.design_of_total, formatTc(state.projectEnd)), color = { K.OnSurfaceVar }, maxLines = 1, softWrap = false,
                     style = tabular.merge(TextStyle(fontSize = 11.sp)),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
+                    autoSize = TextAutoSize.StepBased(minFontSize = floor(6f), maxFontSize = 11.sp, stepSize = 0.5.sp),
                 )
             }
         }
@@ -433,6 +459,9 @@ internal fun EditPage(
     onAppSettings: () -> Unit = {},
     /** The sequence's transcript, the timeline's other view (null without a project). */
     transcript: (@Composable (Modifier) -> Unit)? = null,
+    /** The clip sheet's pull and way: the app's own, where the bar at the bottom goes along the same one. */
+    clipPull: PanelPull = remember { PanelPull() },
+    clipWay: State<Float> = panelWay(state.inspecting && state.selected != null, clipPull),
 ) {
     // the cards sit above the dock (portrait); in landscape the dock is elsewhere
     val bar = LocalBarSpace.current
@@ -447,24 +476,33 @@ internal fun EditPage(
     val rowGoing by remember(state) { androidx.compose.runtime.derivedStateOf { state.sideTransport > 0f } }
     // (for Write in portrait the row goes and comes with the keyboard, see WriteMotion)
     val motion = state.writeMotion
-    val rowShown = placing == null && (if (motion.on) !motion.rowsGone else !state.typingInPanel)
+    val rowShown = placing == null && (if (motion.on) !motion.rowAway else !state.typingInPanel)
+    // (a text opened right from the timeline: the timeline's own tools leave with the panel's way in – Write's tabs were
+    // never there, and the timeline didn't leap up under the panel)
+    val direct = motion.directEntry
+    LaunchedEffect(direct, motion.entries) { motion.enterRow() }
+    val tabsPx = with(androidx.compose.ui.platform.LocalDensity.current) { WRITE_TABS.roundToPx() }
     val toolRow = rowShown && !rowGoing
-    Column(Modifier.fillMaxSize().then(if (toolRow) Modifier else Modifier.clip(sheetShape)).background(K.Surface, sheetShape)) {
+    // (a new line too: the timeline's tools came for a moment as the keyboard was on its way; leaving asks about it)
+    val tabs = !direct && state.captionWriteShown && (state.captionWrite.draft == null || motion.on)
+    // Write and the captions sheet are one panel: Write takes over with its edge where the sheet had its own
+    val panel = state.captionPanel
+    val rising by remember(panel) { derivedStateOf { panel.rising } }
+    // (on its way it is over the page's top, also where the keyboard has already taken the tabs away: not cut off there)
+    val joining by remember(panel) { derivedStateOf { panel.joining } }
+    LaunchedEffect(panel, panel.turns) { if (panel.joined) panel.run() }
+    androidx.compose.runtime.DisposableEffect(panel) { onDispose { panel.page = null } }
+    Column(Modifier.fillMaxSize().onPlaced { panel.page = it }.panelOver(panel, K.Surface).then(if (toolRow || joining) Modifier else Modifier.clip(sheetShape)).background(K.Surface, sheetShape)) {
       // the row's room: on a narrow phone the tool shows its icon only (its name is in its menu and read out)
       // (typing in a panel over the timeline: the row steps aside, the panel's text field gets its room)
       // (the clip sheet in a portrait project takes the row's place, the picture growing over it: see App.kt)
-      if (rowShown) BoxWithConstraints(Modifier.stepAside({ motion.fraction() }) { motion.rowPx = it }.fillMaxWidth().collapseBy { state.sideTransport }) {
+      // (the tabs can be on their way over the page, or up over the timeline: over both, and not clipped)
+      if (rowShown) BoxWithConstraints(Modifier.zIndex(if (tabs) 1f else 0f).stepAside({ motion.rowGone() }) { if (direct) { motion.toolsPx = it; motion.rowPx = tabsPx } else motion.rowPx = it }
+          .then(if (direct) Modifier.untouched().clearAndSetSemantics {} else Modifier).fillMaxWidth().then(if (tabs) Modifier else Modifier.collapseBy { state.sideTransport })) {
         val narrow = maxWidth < 400.dp
-        // (a new line too: the timeline's tools came for a moment as the keyboard was on its way; leaving asks about it)
-        if (state.captionWriteShown && (state.captionWrite.draft == null || motion.on)) {
-            // Keep the five destinations in reach without taking any height from the timeline.
-            CaptionStyleHead(CaptionsPart.WRITE, { part ->
-                if (part != CaptionsPart.WRITE) {
-                    if (state.captionWrite.unfinished == null) state.captionWrite.back = part
-                    closeCaptionWrite(state)
-                }
-            }, null)
-        } else if (inTranscript) Row(
+        // (under the tabs while they are on their way up from a lower sheet: the page's row doesn't go blank)
+        if (!tabs || rising) Box(if (tabs) Modifier.fillMaxWidth().height(WRITE_TABS).untouched().clearAndSetSemantics {} else Modifier) {
+          if (inTranscript) Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -615,6 +653,16 @@ internal fun EditPage(
                 }
             }
             ShellButton(Ic.Gear, stringResource(R.string.app_app_settings), 14.dp, K.SurfaceHigh, Modifier.testTag("appSettings"), tint = K.OnSurfaceVar, helpTag = "appSettings") { onAppSettings() }
+          }
+        }
+        // Keep the five destinations in reach without taking any height from the timeline.
+        if (tabs) Box(Modifier.offset { IntOffset(0, panel.tabs().roundToInt()) }.panelHead(panel, K.Surface)) {
+            CaptionStyleHead(CaptionsPart.WRITE, { part ->
+                if (part != CaptionsPart.WRITE) {
+                    if (state.captionWrite.unfinished == null) state.captionWrite.back = part
+                    closeCaptionWrite(state)
+                }
+            }, null)
         }
       }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -649,43 +697,63 @@ internal fun EditPage(
             val cutReady = tips && bareCut
             TipCard(placing == null && tips && nothingSelected && state.clips.isNotEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = barPad, start = 12.dp, end = 12.dp), simple = state.simple, cutReady = cutReady)
             // Properties slide up over the timeline; the picture above stays visible
-            androidx.compose.animation.AnimatedVisibility(
-                visible = state.inspecting && state.selected != null,
-                enter = slideInVertically(spring(0.75f, 420f)) { it } + fadeIn(),
-                exit = slideOutVertically(spring(1f, 500f)) { it } + fadeOut(),
-                modifier = Modifier.fillMaxSize(),
-            ) {
+            // (on one move with the picture, the transport and the bar at the bottom, also closed halfway up)
+            PanelSlide(state.inspecting && state.selected != null, Modifier.fillMaxSize(), pull = clipPull, way = clipWay, fade = true) {
                 // (the sheet takes the touches on its empty parts too: the timeline lies under it; pulled down it
                 // closes, as Done – all of it follows the finger, its ground too)
                 val haptics = rememberHaptics()
-                Box(Modifier.fillMaxSize().pullDownToClose { haptics.tick(); state.inspecting = false }
-                    .background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).pointerInput(Unit) {}) {
+                Box(Modifier.fillMaxSize().pullDownToClose(pull = clipPull) { haptics.tick(); state.inspecting = false }
+                    .background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).pointerInput(Unit) {}
+                    // (the grip over the page is higher with the sheet: the page's foot is out of sight then, the sheet's isn't)
+                    .then(if (LocalMonitorDivider.current) Modifier.background(K.Bg).aboveGripFoot() else Modifier)) {
                     PropertiesPanel(state) { state.inspecting = false }
                 }
             }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = state.captionWriteShown,
-                // Opaque and in place from the first frame – never two timelines through each other – with the content
-                // coming to rest in a short move. Done takes it away at once; only a pull slides on out.
-                enter = EnterTransition.None,
-                exit = if (state.captionWrite.pulled) slideOutVertically(tween(WRITE_PULLED_MS)) { it } else ExitTransition.None,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                val settle = transition.animateFloat({ tween(WRITE_SETTLE_MS, easing = LinearOutSlowInEasing) }, label = "writeSettle") { if (it == EnterExitState.PreEnter) 1f else 0f }
-                // (Done: gone with the next frame, whenever the visibility gets round to clearing up – nothing left over the
-                // timeline takes its touches. Hidden but still open, as the project is read anew, it stays.)
-                val write = state.captionWrite
-                if (state.captionWriteShown || write.open || write.pulled) androidx.compose.runtime.key(write.round) {
+            // Write: header, field, background and caption lane travel together. The original timeline stays visible above
+            // the incoming edge, never through the sheet.
+            val write = state.captionWrite
+            // (hidden but still open for a moment, as the project is read anew, it stays where it is)
+            val wasUp = remember { BooleanArray(1) }
+            val writeUp = state.captionWriteShown || wasUp[0] && write.open && !write.slides && state.selected == null
+            wasUp[0] = writeUp
+            // (on the picture's own curve, also turned around halfway: the two are one move)
+            val writeWay = panelWay(writeUp, when {
+                // (from the captions sheet: there at once, its edge going on from the sheet's)
+                writeUp -> if (panel.joined) androidx.compose.animation.core.snap() else writeMove()
+                // (Done and Back: the same way down. To another panel, a clip or another project: gone at once)
+                write.pulled -> writePulledMove()
+                write.lowered -> writeMove()
+                else -> androidx.compose.animation.core.snap()
+            })
+            val writeThere by remember(writeWay) { derivedStateOf { writeWay.value > 0f } }
+            // (gone at once it is gone with this very frame: nothing left over the timeline takes its touches)
+            if (writeUp || writeThere && write.slides) {
+                // (how far down it goes is settled once, as it begins: the page's height changes on every frame with the picture's)
+                val fall = remember { PanelFall() }
+                Box(
+                    // (right under its tabs while they are on their way, up or down: placed, never measured anew)
+                    Modifier.panelFoot(panel, K.Bg).offset { IntOffset(0, panel.tabs().roundToInt()) }.fillMaxSize().layout { m, c ->
+                        val p = m.measure(c)
+                        layout(p.width, p.height) {
+                            val now = if (writeUp && panel.joined) 1f else writeWay.value
+                            p.placeWithLayer(0, fall.at(writeUp, now, p.height) { motion.fall(p.height) }.roundToInt())
+                        }
+                    },
+                ) { androidx.compose.runtime.key(write.round) {
+                    // (the dock comes back when this is gone, whatever took it away)
+                    androidx.compose.runtime.DisposableEffect(write) { write.panels++; onDispose { write.panels-- } }
                     val haptics = rememberHaptics()
                     val held = remember { IntArray(1) }
-                    // (pulled down it closes as Done does; with a line not saved it goes back up – Cancel, Next and Done are there)
-                    Box(Modifier.fillMaxSize().pullDownToClose(canClose = { state.captionWrite.canPullDown(state.captionDraft) }) {
+                    // (pulled down it closes as Back does; with a line not saved it goes back up – Cancel, Next and Done are there)
+                    // (all the way down is made above, from where the finger let go: one move, the picture's too)
+                    Box(Modifier.fillMaxSize().pullDownToClose(canClose = { state.captionWriteShown && state.captionWrite.canPullDown(state.captionDraft) }, handOver = { fall.pulled = it }) {
                         haptics.tick(); state.captionWrite.pulled = true; closeCaptionWrite(state)
                     }.background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Bg).pointerInput(Unit) {}) {
-                        Box(Modifier.graphicsLayer { translationY = settle.value * WRITE_SETTLE.dp.toPx() }
-                            .writeSettled(motion, held) { state.captionWriteShown }) { CaptionInspector(state) }
+                        Box(Modifier.turning(panel).writeSettled(motion, held) { state.captionWriteShown }) { CaptionInspector(state) }
+                        // (on its way out nothing in it is pressed; the timeline it has left already is)
+                        if (state.captionWriteLeaving) Box(Modifier.matchParentSize().untouched())
                     }
-                }
+                } }
             }
         }
     }
@@ -701,22 +769,23 @@ val LocalBarSpace = compositionLocalOf { 0.dp }
  * Undo and redo at the bottom (within the thumb's reach), next to the dock. The pill is narrow (72 dp) so the dock has
  * the width for six actions on a narrow phone; each half is pressed over the pill's whole height. [inPanel]: on the
  * color page, beside the tools' rail in the tool's own panel – one low, wide pill, as tall as the tool's main control
- * beside it.
+ * beside it. [way]: how far (0..1) it has come from the one to the other; its whole shape follows from that, and what makes
+ * room for it beside the rail goes along the same way (see App).
  */
 @Composable
-internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit, inPanel: Boolean = false) {
-    val move = spring<Dp>(0.8f, 500f)
-    val h by animateDpAsState(if (inPanel) 52.dp else 72.dp, move, label = "urh")
-    val half by animateDpAsState(if (inPanel) 50.dp else 36.dp, move, label = "urw")
-    // (a spring may pass its end: these three can't go under zero)
-    val gap = animateDpAsState(if (inPanel) 0.dp else 2.dp, move, label = "urg").value.coerceAtLeast(0.dp)
-    val joint = animateDpAsState(if (inPanel) 0.dp else 8.dp, move, label = "urj").value.coerceAtLeast(0.dp)
-    val lift = animateDpAsState(if (inPanel) 0.dp else 10.dp, move, label = "urs").value.coerceAtLeast(0.dp)
-    val fill by animateColorAsState(if (inPanel) K.SurfaceHigh else K.SurfaceHighest, label = "urf")
+internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit, inPanel: Boolean = false, way: State<Float> = panelWay(inPanel)) {
+    val f = way.value.coerceIn(0f, 1f)
+    val h = lerp(72.dp, 52.dp, f)
+    val half = lerp(36.dp, 50.dp, f)
+    val gap = lerp(2.dp, 0.dp, f)
+    val joint = lerp(8.dp, 0.dp, f)
+    val lift = lerp(10.dp, 0.dp, f)
+    val fill = lerp(K.SurfaceHighest, K.SurfaceHigh, f)
+    val ground = lerp(K.Bg, K.SurfaceHigh, f)
     // two halves joined into one pill: each its own surface, a thin gap between them (none in the panel: one surface)
     Row(
         // (the gap between the halves is the page's ground, not a hole: the pill lies over a panel's content)
-        Modifier.height(h).shadow(lift, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(if (inPanel) fill else K.Bg).testTag("undoRedo"),
+        Modifier.height(h).shadow(lift, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(ground).testTag("undoRedo"),
         horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = joint, bottomEnd = joint)).background(fill)) {
@@ -926,17 +995,23 @@ private enum class DockKind { NONE, ADD, CLIP, MULTI, CAPTION, TRANSITION, AUDIO
  * The dock: on the edit page the actions for what is selected (a clip, several, a caption, a transition) or, with
  * nothing selected, the things to add; on the sound page its tabs. Hidden on the color page (its tools are
  * in the page) and while a sheet is open over the timeline.
+ *
+ * [withRow]: for the clip's sheet the whole row it lies in goes away (portrait). It then stays as it was and goes with the
+ * row, as undo and redo do, and nothing in it is pressed on the way.
  */
 @Composable
-internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolTab>, modifier: Modifier = Modifier, colorDock: ColorDock? = null) {
+internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolTab>, modifier: Modifier = Modifier, colorDock: ColorDock? = null, withRow: Boolean = false) {
     val pageNow by rememberUpdatedState(pageOf)
     val page by remember { derivedStateOf { pageNow().roundToInt() } }
-    val kind = when {
+    // (not from Write, which it would come up over)
+    val leaving = withRow && page == 0 && state.inspecting && state.selected != null && !state.captionWriteInTheWay
+    val held = remember { arrayOfNulls<DockKind>(1) }
+    val kind = held[0]?.takeIf { leaving } ?: when {
         // the color page: the selected tool's main control (a slider, the dropper, tracking), where it has one
         page == 1 -> if (colorDock?.content != null) DockKind.COLOR else DockKind.NONE
         page == 2 -> DockKind.AUDIO
         state.inspecting && state.selected != null -> DockKind.NONE
-        state.captionWriteShown -> DockKind.NONE
+        state.captionWriteInTheWay -> DockKind.NONE
         state.selected != null -> DockKind.CLIP
         state.groupSelected -> DockKind.MULTI
         state.selectedCaption != null && state.props != null && state.captions.any { it.id == state.selectedCaption } -> DockKind.CAPTION
@@ -945,22 +1020,23 @@ internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolT
         state.onAddAction != null -> DockKind.ADD
         else -> DockKind.NONE
     }
+    held[0] = kind
     // a row of steps belongs to what was selected: another kind of dock starts without it
     LaunchedEffect(kind) { state.dockRow = DockRow.NONE }
-    // (to and from Write at once: the dock faded away over Write's own timeline)
-    val wrote = remember { booleanArrayOf(false) }
-    val write = state.captionWriteShown
-    val cut = write || wrote[0]
-    androidx.compose.runtime.SideEffect { wrote[0] = write }
+    // (and so does the dock when it comes back with its row)
+    androidx.compose.runtime.DisposableEffect(state) { onDispose { state.dockRow = DockRow.NONE } }
+    // (to Write at once: the dock faded away over Write's own timeline. Back it fades in, when Write is out of sight)
+    val cut = kind == DockKind.NONE && state.captionWriteShown
     AnimatedContent(
-        kind, modifier,
+        kind, modifier.then(if (leaving) Modifier.untouched().clearAndSetSemantics {} else Modifier),
         transitionSpec = {
             if (cut) EnterTransition.None togetherWith ExitTransition.None
             else (fadeIn() + scaleIn(spring(0.6f, 500f), initialScale = 0.94f)) togetherWith fadeOut()
         },
         label = "dock",
     ) { k ->
-        if (k == DockKind.NONE) Spacer(Modifier.fillMaxWidth().height(72.dp))
+        // (cut: a dock still fading in as Write is opened again would go on doing so over it)
+        if (k == DockKind.NONE || cut) Spacer(Modifier.fillMaxWidth().height(72.dp))
         // (no dock surface: the control lies on the page's own ground, as the tool's other controls do)
         else if (k == DockKind.COLOR) colorDock?.let { ColorDockContent(it) } ?: Spacer(Modifier.fillMaxWidth().height(72.dp))
         else Box(
@@ -1387,13 +1463,16 @@ private fun TransitionDock(state: EditorState) {
     DockItems(items)
 }
 
-/** What is selected, above the dock: its name and length, and a way to let go of it. */
+/**
+ * What is selected, above the dock: its name and length, and a way to let go of it. [withRow]: as the [Dock]'s – for the
+ * clip's sheet it stays as it was and goes with the row, if it was there.
+ */
 @Composable
-internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Modifier = Modifier) {
+internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Modifier = Modifier, withRow: Boolean = false) {
     val haptics = rememberHaptics()
     val pageNow by rememberUpdatedState(pageOf)
     val page by remember { derivedStateOf { pageNow().roundToInt() } }
-    val sheet = state.inspecting && state.selected != null || state.captionWriteShown
+    val sheet = state.inspecting && state.selected != null || state.captionWriteInTheWay
     val sel = state.clips.firstOrNull { it.id == state.selected }
     val cap = state.selectedCaption?.let { id -> state.captions.firstOrNull { it.id == id } }
     val text = when {
@@ -1415,13 +1494,17 @@ internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Mo
     // (the last text stays while the chip fades out)
     val last = remember { arrayOf("") }
     if (text != null) last[0] = text
+    val held = remember { BooleanArray(1) }
+    val leaving = held[0] && withRow && page == 0 && state.inspecting && state.selected != null && !state.captionWriteInTheWay
+    held[0] = text != null || leaving
     AnimatedVisibility(
-        text != null, modifier,
+        text != null || leaving, modifier.then(if (leaving) Modifier.untouched().clearAndSetSemantics {} else Modifier),
         enter = fadeIn() + scaleIn(spring(0.6f, 500f), initialScale = 0.9f),
         exit = if (state.captionWriteShown) ExitTransition.None else fadeOut() + scaleOut(targetScale = 0.9f),
     ) {
         // the chip is 32 dp high; its cross is pressed over 44 (the area reaches a little past the chip's end and edges)
-        Box(Modifier.padding(bottom = 2.dp).height(44.dp)) {
+        // (never over Write, also when it was still fading in)
+        if (!state.captionWriteShown) Box(Modifier.padding(bottom = 2.dp).height(44.dp)) {
             Row(
                 Modifier.align(Alignment.CenterStart).padding(end = 6.dp).height(32.dp).shadow(6.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(K.SurfaceHighest)
                     .padding(start = 12.dp, end = 32.dp).testTag("selectionChip"),
@@ -1464,8 +1547,8 @@ internal fun CutBar(state: EditorState, modifier: Modifier) {
     var len by remember { mutableStateOf(1f) }
     AnimatedVisibility(
         visible = valid && state.props != null,
-        enter = slideInVertically(spring(0.6f, 500f)) { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
+        enter = slideInVertically(panelMove()) { it } + fadeIn(panelMove()),
+        exit = slideOutVertically(panelMove()) { it } + fadeOut(panelMove()),
         modifier = modifier,
     ) {
         fun add(effect: String) {
@@ -1511,8 +1594,8 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
     if (now != null) kept[0] = now
     AnimatedVisibility(
         visible = now != null && state.props != null,
-        enter = slideInVertically(spring(0.6f, 500f)) { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
+        enter = slideInVertically(panelMove()) { it } + fadeIn(panelMove()),
+        exit = slideOutVertically(panelMove()) { it } + fadeOut(panelMove()),
         modifier = modifier,
     ) {
         val tr = kept[0] ?: return@AnimatedVisibility
