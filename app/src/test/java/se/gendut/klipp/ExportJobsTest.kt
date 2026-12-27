@@ -254,19 +254,25 @@ class ExportJobsTest {
         val intent = Shadows.shadowOf(c).nextStartedService
         assertEquals(ExportService::class.java.name, intent?.component?.className)
         val controller = Robolectric.buildService(ExportService::class.java, intent).create()
-        val service = controller.get()
-        service.onStartCommand(intent, 0, 1)
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("run by the service", Phase.RUNNING, ExportJobs.status?.phase)
-        assertTrue(BackgroundWork.exporting)
-        service.onTimeout(1, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("the job itself stopped", cancelled)
-        assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
-        assertEquals(ExportJobs.Reason.TIMEOUT, ExportJobs.status?.reason)
-        assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
-        assertFalse(BackgroundWork.exporting)
-        assertNull(peekMark())
+        try {
+            val service = controller.get()
+            service.onStartCommand(intent, 0, 1)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("run by the service", Phase.RUNNING, ExportJobs.status?.phase)
+            assertTrue(BackgroundWork.exporting)
+            service.onTimeout(1, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("the job itself stopped", cancelled)
+            assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+            assertEquals(ExportJobs.Reason.TIMEOUT, ExportJobs.status?.reason)
+            assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
+            assertFalse(BackgroundWork.exporting)
+            assertNull(peekMark())
+        } finally {
+            // Robolectric records stopSelf without calling onDestroy, leaving ExportService.current set.
+            controller.destroy()
+        }
+        assertNull(ExportService.current)
     }
 
     @Test fun theServiceStoppedFromOutsideStopsTheJob() {

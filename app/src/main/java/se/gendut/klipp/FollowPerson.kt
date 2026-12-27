@@ -175,9 +175,10 @@ object FollowPerson {
                 val lo = c.sourceIn; val hi = c.sourceIn + c.duration * speed
                 val aspect = withContext(Dispatchers.IO) { StabService.aspectOf(ctx, uri) } ?: error(Str.t(R.string.reframe_no_picture))
                 val frames = withContext(Dispatchers.Default) { analyse(ctx, Proxies.videoUri(uri), lo, hi) { p -> scope.launch { if (progress != null) progress = p } } }
-                // the chosen frame among the analysed ones, the chosen person in it
-                val all = (frames + PersonFollow.Frame(ch.at, listOf(start))).sortedBy { it.t }
-                val at = all.indexOfFirst { it.t == ch.at && it.boxes.size == 1 && it.boxes[0] === start }
+                // the chosen frame among the analysed ones, with everyone in it: who the others are is known from the start
+                val from = PersonFollow.Frame(ch.at, ch.boxes)
+                val all = (frames + from).sortedBy { it.t }
+                val at = all.indexOfFirst { it === from }
                 // (the chosen frame can be the one at the clip's end – a reversed clip's start: followed from, not panned to)
                 val track = PersonFollow.follow(all, at, start).filter { Reframe.inClip(it.first, hi) }
                 val q = controller.snapshot.sequence ?: return@launch

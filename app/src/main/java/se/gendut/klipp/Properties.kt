@@ -296,6 +296,22 @@ fun EditorState.setLive(p: ClipProps) { live = p; liveToken++ }
 /** A drag on clip [id] called off before it was let go: its live values go (nothing was saved). */
 fun EditorState.dropLive(id: Long) { if (live?.id == id) { live = null; liveToken++ } }
 
+/**
+ * A drag on clip [id] called off, back to what was live when it began ([before]): a change let go just before, still being
+ * saved (or a title's text still being typed), stays shown its moment out; nothing live then – nothing now. Another
+ * clip's live values (it was selected mid-drag) are never touched.
+ */
+private fun EditorState.backToLive(id: Long, before: ClipProps?) {
+    if (live?.id != id) return
+    if (before == null) dropLive(id) else { setLive(before); endLiveSoon() }
+}
+
+/** The clip the sheet's slider drag is on (null: no drag), and its live values when it began ([EditorState.backToLive]). */
+private class DragStart { var id: Long? = null; var before: ClipProps? = null }
+
+/** A drag on clip [id]'s layer (mask, crop, key) called off: the saved grade shows again; another clip's live grade stays. */
+private fun GradeState.dropLive(id: Long) { if (live?.first == id) dropLive() }
+
 /** Keep the live image a moment after release, until playback has had time to reload. */
 suspend fun EditorState.endLive() {
     val tok = liveToken
@@ -353,6 +369,20 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         fun cur(): ClipProps = state.live?.takeIf { it.id == p.id } ?: p
         fun live(f: (ClipProps) -> ClipProps) = state.setLive(f(cur()))
         fun done() = state.endLiveSoon()
+        // a slider's drag: its live values, let go, and called off
+        // (not remembered per clip: called off after another clip was selected, it is the dragged clip's values that go)
+        val dragStart = remember { DragStart() }
+        fun drag(f: (ClipProps) -> ClipProps) {
+            if (dragStart.id != p.id) { dragStart.id = p.id; dragStart.before = state.live?.takeIf { it.id == p.id } }
+            live(f)
+        }
+        fun dragDone() { dragStart.id = null; dragStart.before = null; done() }
+        fun dragOff() {
+            val dragged = dragStart.id ?: return
+            val before = dragStart.before
+            dragStart.id = null; dragStart.before = null
+            state.backToLive(dragged, before)
+        }
         // keyframes: stopwatch, lane and ◀ ◆ ▶ per property; one zoom for all the clip's lanes, its bar under the lowest
         val kfView = remember(p.id) { KfView() }
         // a dragged keyframe catches on the other properties' keyframes
@@ -452,7 +482,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         LaunchedEffect(state.openTab) { tabs.indexOfFirst { it.tag == state.openTab }.takeIf { it >= 0 }?.let { tab = it; state.openTab = null } }
         val current = tab.coerceIn(0, tabs.lastIndex)
         @Composable fun opacitySlider() = PropSlider(stringResource(R.string.properties_opacity), p.opacity, 0f, 100f, 100f, { fmtNum(it, " %") }, "opacity", anim = anim("opacity"),
-            onLive = { v -> live { it.copy(opacity = v) } }) { backend.setProps(p.id, opacity = it); done() }
+            onLive = { v -> drag { it.copy(opacity = v) } }, onCancel = ::dragOff) { backend.setProps(p.id, opacity = it); dragDone() }
         @Composable fun motion() = Column(Modifier.padding(top = 2.dp)) {
             val w = p.seqW.toFloat()
             val h = p.seqH.toFloat()
@@ -462,18 +492,18 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             // X and Y side by side; keyed, one above the other (their ◀ ◆ ▶ beside Y need the width)
             SliderPair(stack = !simple && keyed("position"), {
                 PropSlider(stringResource(R.string.properties_position_x), p.x ?: w / 2, -w / 2, w * 1.5f, w / 2, { "%.0f".format(it) }, "x", anim = anim("position"), lane = false,
-                    onLive = { v -> live { it.copy(x = v) } }, enabled = !moving) { backend.setProps(p.id, x = it); done() }
+                    onLive = { v -> drag { it.copy(x = v) } }, enabled = !moving, onCancel = ::dragOff) { backend.setProps(p.id, x = it); dragDone() }
             }, {
                 PropSlider(stringResource(R.string.properties_position_y), p.y ?: h / 2, -h / 2, h * 1.5f, h / 2, { "%.0f".format(it) }, "y", anim = anim("position"),
-                    onLive = { v -> live { it.copy(y = v) } }, enabled = !moving) { backend.setProps(p.id, y = it); done() }
+                    onLive = { v -> drag { it.copy(y = v) } }, enabled = !moving, onCancel = ::dragOff) { backend.setProps(p.id, y = it); dragDone() }
             })
             PropSlider(stringResource(R.string.properties_scale), p.scale, 0f, 400f, 100f, { fmtNum(it, " %") }, "scale", anim = anim("scale"),
-                onLive = { v -> live { it.copy(scale = v) } }, enabled = !moving) { backend.setProps(p.id, scale = it); done() }
+                onLive = { v -> drag { it.copy(scale = v) } }, enabled = !moving, onCancel = ::dragOff) { backend.setProps(p.id, scale = it); dragDone() }
             if (!simple || p.rotation != 0f || keyed("rotation")) PropSlider(stringResource(R.string.properties_rotation), p.rotation, -180f, 180f, 0f, { fmtNum(it, "°") }, "rotation", anim = anim("rotation"),
-                onLive = { v -> live { it.copy(rotation = v) } }, enabled = !moving) { backend.setProps(p.id, rotation = it); done() }
+                onLive = { v -> drag { it.copy(rotation = v) } }, enabled = !moving, onCancel = ::dragOff) { backend.setProps(p.id, rotation = it); dragDone() }
             // (a title's opacity as a clip – keyframes, fades – beside the text's own opacity in Style)
             if (p.isTitle && (!simple || p.opacity != 100f)) PropSlider(stringResource(R.string.properties_clip_opacity), p.opacity, 0f, 100f, 100f, { fmtNum(it, " %") }, "opacity", anim = anim("opacity"),
-                onLive = { v -> live { it.copy(opacity = v) } }, enabled = !(simple && keyed("opacity"))) { backend.setProps(p.id, opacity = it); done() }
+                onLive = { v -> drag { it.copy(opacity = v) } }, enabled = !(simple && keyed("opacity")), onCancel = ::dragOff) { backend.setProps(p.id, opacity = it); dragDone() }
             if (moving) DisabledReason(stringResource(R.string.simple_reason_motion_keys), "reason:motion")
             // back to the middle at full size, and ready-made movement: Scale keyframes over the whole clip (they can
             // still be changed; not for a title)
@@ -806,11 +836,11 @@ private fun LayerSection(gs: GradeState, clip: Long, state: EditorState, part: I
             color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("key:neutral"),
         )
         PropSlider(stringResource(R.string.properties_key_tolerance), key.tolerance, 0f, 1f, 0.35f, ::pct, "keyTol",
-            onLive = { v -> live(fx.copy(key = key.copy(tolerance = v))) }) { set(fx.copy(key = key.copy(tolerance = it))); done() }
+            onLive = { v -> live(fx.copy(key = key.copy(tolerance = v))) }, onCancel = { gs.dropLive(clip) }) { set(fx.copy(key = key.copy(tolerance = it))); done() }
         PropSlider(stringResource(R.string.properties_key_softness), key.softness, 0f, 0.6f, 0.15f, ::pct, "keySoft",
-            onLive = { v -> live(fx.copy(key = key.copy(softness = v))) }) { set(fx.copy(key = key.copy(softness = it))); done() }
+            onLive = { v -> live(fx.copy(key = key.copy(softness = v))) }, onCancel = { gs.dropLive(clip) }) { set(fx.copy(key = key.copy(softness = it))); done() }
         PropSlider(stringResource(R.string.properties_key_spill), key.spill, 0f, 1f, 0.6f, ::pct, "keySpill", enabled = !key.neutral,
-            onLive = { v -> live(fx.copy(key = key.copy(spill = v))) }) { set(fx.copy(key = key.copy(spill = it))); done() }
+            onLive = { v -> live(fx.copy(key = key.copy(spill = v))) }, onCancel = { gs.dropLive(clip) }) { set(fx.copy(key = key.copy(spill = it))); done() }
         Text(
             stringResource(R.string.properties_key_hint),
             color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
@@ -1100,20 +1130,20 @@ private fun CropSection(gs: GradeState, p: ClipProps, state: EditorState, backen
         // (in pairs; keyed, one above the other – the ◀ ◆ ▶ and the lane under Bottom need the width)
         SliderPair(stack = crop.animated, {
             PropSlider(stringResource(R.string.properties_crop_left), cur.cx - cur.w / 2f, 0f, 1f, 0f, ::pct, "cropL", anim = anim, lane = false,
-                stop = 1f - edges()[2], onLive = { live(edit(l = it)) }) { set(edit(l = it)); done() }
+                stop = 1f - edges()[2], onLive = { live(edit(l = it)) }, onCancel = { gs.dropLive(clip) }) { set(edit(l = it)); done() }
         }, {
             PropSlider(stringResource(R.string.properties_crop_right), 1f - cur.cx - cur.w / 2f, 0f, 1f, 0f, ::pct, "cropR", anim = anim, lane = false,
-                stop = 1f - edges()[0], onLive = { live(edit(r = it)) }) { set(edit(r = it)); done() }
+                stop = 1f - edges()[0], onLive = { live(edit(r = it)) }, onCancel = { gs.dropLive(clip) }) { set(edit(r = it)); done() }
         })
         SliderPair(stack = crop.animated, {
             PropSlider(stringResource(R.string.properties_crop_top), cur.cy - cur.h / 2f, 0f, 1f, 0f, ::pct, "cropT", anim = anim, lane = false,
-                stop = 1f - edges()[3], onLive = { live(edit(t = it)) }) { set(edit(t = it)); done() }
+                stop = 1f - edges()[3], onLive = { live(edit(t = it)) }, onCancel = { gs.dropLive(clip) }) { set(edit(t = it)); done() }
         }, {
             PropSlider(stringResource(R.string.properties_crop_bottom), 1f - cur.cy - cur.h / 2f, 0f, 1f, 0f, ::pct, "cropB", anim = anim,
-                stop = 1f - edges()[1], onLive = { live(edit(b = it)) }) { set(edit(b = it)); done() }
+                stop = 1f - edges()[1], onLive = { live(edit(b = it)) }, onCancel = { gs.dropLive(clip) }) { set(edit(b = it)); done() }
         })
         PropSlider(stringResource(R.string.properties_mask_feather), crop.feather, 0f, 0.5f, 0f, ::pct, "cropFeather", lane = false,
-            onLive = { live(crop.copy(feather = it)) }) { set(crop.copy(feather = it)); done() }
+            onLive = { live(crop.copy(feather = it)) }, onCancel = { gs.dropLive(clip) }) { set(crop.copy(feather = it)); done() }
     }
     if (fx.crop != null) PillButton(stringResource(R.string.properties_crop_fill), {
         haptics.confirm()
@@ -1406,20 +1436,20 @@ private fun MaskControls(
     // (in pairs; keyed, one above the other – the ◀ ◆ ▶ and the lane under Height need the width)
     SliderPair(stack = mask.animated, {
         PropSlider(stringResource(R.string.properties_mask_center_x), cur.cx, 0f, 1f, 0.5f, ::pct, "maskX", anim = anim, lane = false,
-            onLive = { v -> live(edit { it.copy(cx = v) }) }) { v -> set(edit { it.copy(cx = v) }); done() }
+            onLive = { v -> live(edit { it.copy(cx = v) }) }, onCancel = { gs.dropLive(clip) }) { v -> set(edit { it.copy(cx = v) }); done() }
     }, {
         PropSlider(stringResource(R.string.properties_mask_center_y), cur.cy, 0f, 1f, 0.5f, ::pct, "maskY", anim = anim, lane = false,
-            onLive = { v -> live(edit { it.copy(cy = v) }) }) { v -> set(edit { it.copy(cy = v) }); done() }
+            onLive = { v -> live(edit { it.copy(cy = v) }) }, onCancel = { gs.dropLive(clip) }) { v -> set(edit { it.copy(cy = v) }); done() }
     })
     SliderPair(stack = mask.animated, {
         PropSlider(stringResource(R.string.properties_mask_width), cur.w, 0.02f, 1.5f, 0.6f, ::pct, "maskW", anim = anim, lane = false,
-            onLive = { v -> live(edit { it.copy(w = v) }) }) { v -> set(edit { it.copy(w = v) }); done() }
+            onLive = { v -> live(edit { it.copy(w = v) }) }, onCancel = { gs.dropLive(clip) }) { v -> set(edit { it.copy(w = v) }); done() }
     }, {
         PropSlider(stringResource(R.string.properties_mask_height), cur.h, 0.02f, 1.5f, 0.6f, ::pct, "maskH", anim = anim,
-            onLive = { v -> live(edit { it.copy(h = v) }) }) { v -> set(edit { it.copy(h = v) }); done() }
+            onLive = { v -> live(edit { it.copy(h = v) }) }, onCancel = { gs.dropLive(clip) }) { v -> set(edit { it.copy(h = v) }); done() }
     })
     PropSlider(stringResource(R.string.properties_mask_feather), mask.feather, 0f, 0.5f, 0.03f, ::pct, "maskFeather",
-        onLive = { v -> live(fx.copy(mask = mask.copy(feather = v))) }) { set(fx.copy(mask = mask.copy(feather = it))); done() }
+        onLive = { v -> live(fx.copy(mask = mask.copy(feather = v))) }, onCancel = { gs.dropLive(clip) }) { set(fx.copy(mask = mask.copy(feather = it))); done() }
     // tracking: the mask follows an object through the clip (from the frame at the playhead, in both directions) → keyframes
     if (info != null && info.hold == null && info.uri != null) {
         val busy = MaskTrackService.target == clip

@@ -569,6 +569,7 @@ class PanelRowTest {
         val way = mutableFloatStateOf(0f)
         var composed = 0
         var measured = 0
+        var room = 0
         var dragged = 0f
         rule.setContent {
             KlippTheme {
@@ -577,6 +578,7 @@ class PanelRowTest {
                     UnderGrip(Modifier.weight(1f).fillMaxWidth(), more = { gripPx(way.floatValue) - gripPx(0f) }) {
                         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().testTag("under")) {
                             composed++
+                            room = constraints.maxHeight
                             Box(Modifier.fillMaxSize().layout { m, c ->
                                 measured++
                                 val p = m.measure(c)
@@ -590,6 +592,7 @@ class PanelRowTest {
         rule.waitForIdle()
         val first = composed to measured
         val foot = rule.onNodeWithTag("editor").fetchSemanticsNode().size.height
+        assertEquals("composed for the height under the low grip", foot - 42, room)
         for (f in listOf(0.1f, 0.5f, 0.9f, 1f, 0.6f, 0f)) {
             rule.set { way.floatValue = f }
             rule.waitForIdle()
