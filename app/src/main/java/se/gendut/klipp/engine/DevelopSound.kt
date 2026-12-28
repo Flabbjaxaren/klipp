@@ -81,12 +81,39 @@ internal class DevelopSound<F : Any, S : Any>(
     fun stop() = stopping.set(true)
 
     /**
-     * The develop [job] is done with the sound (told to [stop]): a sound still running after the grace time counts as
-     * stuck for that develop ([RawJobs.linger]) until it ends – in a native read or its codec's stop/release, with its own
-     * handle and codec, which it lets go itself if it ever returns.
+     * The develop [job] is done with the sound: told to [stop] and waited for a moment, as the frame readers are, so a
+     * develop that has ended (a failed one too) has let its sound's handle and codec go. True when it has ended. One still
+     * running then (in a native read or its codec's stop/release) goes on by itself and counts as stuck for that develop
+     * after the grace time ([RawJobs.linger]), until it ends – it lets its own handle and codec go if it ever returns.
      */
-    internal fun lingerAs(job: RawJobs.Job) = RawJobs.linger(job, thread, "the sound (${thread.name}: its own handle and codec)")
+    internal fun end(job: RawJobs.Job): Boolean {
+        stop()
+        job.step("waiting for the sound to end")
+        if (join(END_WAIT_MS)) return true
+        RawJobs.linger(job, thread, "the sound (${thread.name}: its own handle and codec)")
+        return false
+    }
 
-    /** Waits at most [ms] for the thread to end (tests, diagnostics); true when it has. */
-    internal fun join(ms: Long): Boolean { thread.join(ms); return !thread.isAlive }
+    /** Waits at most [ms] for the thread to end; true when it has. */
+    internal fun join(ms: Long): Boolean { joinThrough(thread, ms); return !thread.isAlive }
+
+    private companion object {
+        /** How long [end] waits for a sound told to stop (as long as for a frame reader). */
+        const val END_WAIT_MS = 2_000L
+    }
+}
+
+/**
+ * Waits at most [ms] for [t] to end. An interrupt doesn't cut the wait short – what [t] holds would still be open when the
+ * develop goes on, and what is let go after the wait never would be: it is set again once the wait is over.
+ */
+internal fun joinThrough(t: Thread, ms: Long) {
+    val until = System.nanoTime() + ms * 1_000_000
+    var interrupted = false
+    while (t.isAlive) {
+        val left = (until - System.nanoTime()) / 1_000_000
+        if (left <= 0) break
+        try { t.join(left) } catch (_: InterruptedException) { interrupted = true }
+    }
+    if (interrupted) Thread.currentThread().interrupt()
 }

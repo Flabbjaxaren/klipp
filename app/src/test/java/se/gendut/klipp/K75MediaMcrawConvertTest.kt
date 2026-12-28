@@ -17,6 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import se.gendut.klipp.engine.DevelopSound
 import se.gendut.klipp.engine.Mcraw
 import se.gendut.klipp.engine.McrawConvert
 import se.gendut.klipp.engine.McrawConvert.SoundLoss
@@ -49,8 +50,15 @@ object K75MediaRawTake {
     @Volatile var rate = 0
     val open = AtomicInteger()
     val opened = AtomicInteger()
+    /** The handles closed, in order (the develop's own is 1, the first opened). */
+    val closed = CopyOnWriteArrayList<Long>()
+    /** Run by the thread that reads the sound, as it reads. */
+    @Volatile var onSoundRead: () -> Unit = {}
+    /** Told of each handle closed. */
+    @Volatile var onClosed: (Long) -> Unit = {}
 
     fun reset() {
+        closed.clear(); onSoundRead = {}; onClosed = {}
         opens = true; value = 94
         times = List(5) { T0 + it * 40_000_000L }
         container = JSONObject().put("blackLevel", JSONArray(listOf(64, 64, 64, 64))).put("whiteLevel", 1023).put("sensorArrangment", "rggb").put("sensorOrientation", 90)
@@ -71,7 +79,7 @@ class K75MediaMcrawShadow {
     companion object {
         private val take = K75MediaRawTake
         @JvmStatic @Implementation fun nativeOpen(fd: Int): Long = if (!take.opens) 0L else { take.open.incrementAndGet(); take.opened.incrementAndGet().toLong() }
-        @JvmStatic @Implementation fun nativeClose(h: Long) { take.open.decrementAndGet() }
+        @JvmStatic @Implementation fun nativeClose(h: Long) { take.closed += h; take.open.decrementAndGet(); take.onClosed(h) }
         @JvmStatic @Implementation fun nativeInfo(h: Long): String = take.json()
         @JvmStatic @Implementation fun nativeDecodeTo(h: Long, index: Int, out: ByteBuffer): String? {
             if (index in take.unreadable) return null
@@ -80,7 +88,7 @@ class K75MediaMcrawShadow {
             return take.frame.toString()
         }
         @JvmStatic @Implementation fun nativeEmptyBottomRows(h: Long, limit: Int): Int = take.emptyRows
-        @JvmStatic @Implementation fun nativeLoadAudio(h: Long): Long = take.sound.size.toLong()
+        @JvmStatic @Implementation fun nativeLoadAudio(h: Long): Long { take.onSoundRead(); return take.sound.size.toLong() }
         @JvmStatic @Implementation fun nativeAudioStart(h: Long): Long = take.soundStart
         @JvmStatic @Implementation fun nativeAudioCopy(h: Long, out: ShortArray) { take.sound.copyInto(out) }
         @JvmStatic @Implementation fun nativeAudioBlocks(h: Long): LongArray? = null
@@ -121,9 +129,16 @@ class K75MediaMcrawConvertTest {
     /** Everything the develop opened is let go, whatever became of it. */
     private fun nothingOpen() {
         assertEquals("open RAW handles", 0, take.open.get())
+        assertEquals("RAW handles closed once each", take.closed.distinct(), take.closed.toList())
         assertEquals("open EGL displays", 0, K75MediaPlatform.openDisplays.get())
         assertTrue("codecs left", K75MediaPlatform.codecs.all { it.released })
         assertTrue("muxers left", K75MediaPlatform.muxers.all { it.released })
+    }
+
+    private fun soon(what: () -> Boolean): Boolean {
+        val until = System.nanoTime() + 10_000_000_000L
+        while (!what() && System.nanoTime() < until) Thread.sleep(5)
+        return what()
     }
 
     private fun failed(r: McrawConvert.Result, words: String, unreadable: Boolean) {
@@ -272,6 +287,86 @@ class K75MediaMcrawConvertTest {
         K75MediaPlatform.shadersCompile = true
         assertNotNull("and the next develop is made", develop().uri)
         nothingOpen()
+    }
+
+    /**
+     * A develop that fails while its sound is still being read ends after the sound has let its handle go. The read is held
+     * until the develop waits for the sound – or, if it doesn't, until it has closed its own source and gone on without it.
+     */
+    @Test fun aDevelopThatFailsWhileItsSoundIsReadWaitsForTheSoundToLetGo() {
+        K75MediaPlatform.addHevc(hevc)
+        sound(4800, take.T0)
+        K75MediaPlatform.behaviour(hevc).configureError = IllegalArgumentException("not this size")
+        val read = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        take.onSoundRead = { read.countDown(); letGo.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        take.onClosed = { if (it == 1L) letGo.countDown() }
+        // (each step of the develop asks the clock: the one DevelopSound takes is its wait for the sound)
+        RawJobs.now = {
+            if (Throwable().stackTrace.any { it.className == DevelopSound::class.java.name }) letGo.countDown()
+            System.nanoTime() / 1_000_000
+        }
+        val r = develop()
+        assertEquals("the sound was being read", 0L, read.count)
+        failed(r, "not this size", unreadable = false)
+        assertEquals("the develop's own source goes last", 1L, take.closed.last())
+    }
+
+    /** An interrupt while the develop waits for its threads doesn't cut the wait short: all is let go, and its own error stands. */
+    @Test fun anInterruptWhileTheDevelopWaitsForItsSoundLeavesNothingOpen() {
+        K75MediaPlatform.addHevc(hevc)
+        sound(4800, take.T0)
+        K75MediaPlatform.behaviour(hevc).configureError = IllegalArgumentException("not this size")
+        val interrupted = CountDownLatch(1)
+        take.onSoundRead = {
+            // (the develop's only waits with a limit here are those for its readers and its sound)
+            val develop = Thread.getAllStackTraces().keys.first { it.name.startsWith("raw-develop-") }
+            if (soon { develop.state == Thread.State.TIMED_WAITING }) { develop.interrupt(); interrupted.countDown() }
+            Thread.sleep(300)
+        }
+        val r = develop()
+        assertEquals("the develop was interrupted", 0L, interrupted.count)
+        failed(r, "not this size", unreadable = false)
+        assertEquals("the develop's own source goes last", 1L, take.closed.last())
+    }
+
+    /**
+     * A sound that doesn't end within its wait: the develop ends without it and says so. It counts as stuck after its grace,
+     * and lets its own handle go when its read returns.
+     */
+    @Test fun aSoundStillReadingAfterItsWaitIsLeftWithItsHandleUntilTheReadReturns() {
+        K75MediaPlatform.addHevc(hevc)
+        sound(4800, take.T0)
+        K75MediaPlatform.behaviour(hevc).configureError = IllegalArgumentException("not this size")
+        RawJobs.graceMs = 50
+        val letGo = CountDownLatch(1)
+        take.onSoundRead = { letGo.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        try {
+            val r = develop()
+            assertNull(r.uri)
+            assertTrue(r.summary, r.summary.contains("not this size"))
+            assertTrue(r.log, r.log.contains("sound: still running after its stop"))
+            assertFalse(r.codecStuck)
+            assertEquals("only the sound's own handle is open", 1, take.open.get())
+            assertTrue("the develop's own source is closed", 1L in take.closed)
+            assertTrue("counted as stuck after its grace", soon { RawJobs.stuckThreads == 1 })
+        } finally {
+            letGo.countDown()
+        }
+        assertTrue("no longer counted", soon { RawJobs.stuckThreads == 0 })
+        assertEquals("files left", emptyList<String>(), dir.list()!!.toList())
+        nothingOpen()
+    }
+
+    /** The output file can't be made: neither the sound nor a reader has been started – only the develop's own source was opened. */
+    @Test fun anOutputFileThatCantBeMadeStartsNothing() {
+        K75MediaPlatform.addHevc(hevc)
+        sound(4800, take.T0)
+        // (a place under a file, on a phone with room)
+        val to = object : File(File(ctx.cacheDir, "take.mcraw"), "take.mp4") { override fun getParentFile(): File = dir }
+        failed(develop(to = to), "Conversion failed", unreadable = false)
+        assertEquals("sources opened", 1, take.opened.get())
+        assertTrue(K75MediaPlatform.codecs.isEmpty() && K75MediaPlatform.muxers.isEmpty())
     }
 
     @Test fun anEncoderThatForgetsToSayItsEndHasStillGivenEveryPicture() {

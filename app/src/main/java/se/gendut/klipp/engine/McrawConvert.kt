@@ -247,18 +247,15 @@ object McrawConvert {
             val camToOut = colorMatrix(c, ff, outIn.gamut)
             line("cfa $cfa  camera → ${outIn.label}: ${camToOut.joinToString { "%.4f".format(it) }}")
 
-            job.step("creating the output file")
-            part.parentFile?.mkdirs()
-            val outPfd = android.os.ParcelFileDescriptor.open(part, android.os.ParcelFileDescriptor.MODE_CREATE or
-                android.os.ParcelFileDescriptor.MODE_TRUNCATE or android.os.ParcelFileDescriptor.MODE_READ_WRITE)
-
-            val tStart = System.nanoTime()
-            line("before the frames: ${ms(tStart - tCall)} ms (open, picture height, EI, colour, output file)")
+            // prepared first, nothing of it started: the buffers, the sound, the readers. The output file is opened and the
+            // threads are started right at the try below, whose finally lets them go – memory running out on a buffer here
+            // left the sound reading and the file open
+            job.step("preparing the frame buffers")
             // the sound: AAC, encoded on its own thread while the frames are developed (it took 2-4 s before them), through
             // a handle of its own on the source (DevelopSound: never this one, closed when the develop ends). The muxer
             // needs its format to start, which the encoder gives at once; the samples are written at the end.
             val rate = info.optInt("audioRate"); val channels = info.optInt("audioChannels")
-            val sound = soundFor(lib, ctx, src, rate, channels, t0ns)?.start()
+            val sound = soundFor(lib, ctx, src, rate, channels, t0ns)
             // (the sound is in the file only when its track was added and its samples written – the summary says so)
             var soundMuxed = false
             // (the source has sound but the file is made without it: why – said, and kept with the develop)
@@ -299,7 +296,7 @@ object McrawConvert {
                     } catch (e: Throwable) {
                         android.util.Log.e("KlippMcraw", "reader", e)
                     } finally { rs?.close() }
-                }.apply { this.name = "mcraw-read-$t"; start() }
+                }.apply { this.name = "mcraw-read-$t" }
             }
             // a develop given up on as stuck (its own thread left where it hangs): its readers and its sound are told to stop
             // – a flag and an interrupt, nothing closed – and let their own handles and codec go as they end
@@ -313,7 +310,7 @@ object McrawConvert {
                 stop.set(true)
                 readers.forEach { it.interrupt() }
                 job.step("waiting for the frame readers")
-                readers.forEach { it.join(2000) }
+                readers.forEach { joinThrough(it, 2000) }
                 readers.filter { it.isAlive }.forEach {
                     line("${it.name}: still reading after 2 s – left with its own handle")
                     RawJobs.linger(job, it, "${it.name} (a native read of the RAW file, on its own handle)")
@@ -327,7 +324,16 @@ object McrawConvert {
             var openCodec: MediaCodec? = null
             var openSurface: android.view.Surface? = null
             var openMuxer: MediaMuxer? = null
+            job.step("creating the output file")
+            part.parentFile?.mkdirs()
+            val outPfd = android.os.ParcelFileDescriptor.open(part, android.os.ParcelFileDescriptor.MODE_CREATE or
+                android.os.ParcelFileDescriptor.MODE_TRUNCATE or android.os.ParcelFileDescriptor.MODE_READ_WRITE)
+            val tStart = System.nanoTime()
             try {
+                line("before the frames: ${ms(tStart - tCall)} ms (open, picture height, EI, colour, buffers, output file)")
+                // (a thread that couldn't be started isn't alive: the waits in the finally pass it by)
+                sound?.start()
+                readers.forEach { it.start() }
                 val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, ow, oh).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)
@@ -442,6 +448,7 @@ object McrawConvert {
                 }
                 // every frame read: the readers go before the encoder's end (one hanging there would leave them waiting)
                 stopReaders()
+                if (Thread.interrupted()) throw InterruptedException("interrupted while waiting for the frame readers")
                 if (stepped > 0) line("frame times: $stepped did not move on – each put one frame after the one before")
                 val tEnd = System.nanoTime()
                 job.call("video encoder: signalEndOfInputStream()") { codec.signalEndOfInputStream() }?.let { throw it }
@@ -480,6 +487,8 @@ object McrawConvert {
                 letGo(job, listOf(Open("muxer", null, muxer::release))).forEach { (what, e) -> line("$what: $e") }
                 muxErr?.let { throw it }
             } finally {
+                // (told first: it winds down while the rest is let go; one that ended in time is not touched by it)
+                sound?.stop()
                 // what is still open after a failure on the way, let go on this thread – the same calls, each with its time
                 // (one that hangs leaves the develop stuck, and what comes after it stays open: never closed under it)
                 letGo(job, listOfNotNull(
@@ -488,11 +497,14 @@ object McrawConvert {
                     openMuxer?.let { m -> Open("muxer", null, m::release) },
                 )).forEach { (what, e) -> line("$what: $e") }
                 openCodec = null; openSurface = null; openMuxer = null
-                stopReaders()
-                // (the sound reads its own handle and encodes with its own codec – nothing here is closed under it; one
-                // still running after its grace counts as stuck)
-                sound?.stop()
-                sound?.lingerAs(job)
+                // (each on its own: an error in one never leaves out the next, nor takes the place of the develop's own)
+                runCatching { stopReaders() }.onFailure { line("frame readers: $it") }
+                // (the sound reads its own handle and encodes with its own codec – nothing here is closed under it. Waited
+                // for like the readers: a develop that failed early returned while its sound still held both; one still
+                // running after its grace counts as stuck)
+                runCatching {
+                    if (sound?.end(job) == false) line("sound: still running after its stop – left with its own handle and codec")
+                }.onFailure { line("sound: $it") }
                 job.call("output file: close()") { outPfd.close() }?.let { line("output file close: $it") }
             }
             val secs = (System.nanoTime() - tStart) / 1e9
@@ -760,8 +772,8 @@ object McrawConvert {
     /** [h] the frame's rows (texture), [ch] the rows with picture (from the top), [ow] × [oh] the output (10-bit, the encoder's surface). */
     internal class Gl(surface: android.view.Surface, val w: Int, val h: Int, val ch: Int, val ow: Int, val oh: Int) {
         val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        val context: EGLContext
-        val eglSurface: EGLSurface
+        private var context: EGLContext? = null
+        private var eglSurface: EGLSurface? = null
         var program = 0
         // three raw and shading textures in turn, so a frame's upload doesn't wait for the GPU to finish drawing the one
         // before from the same texture
@@ -776,6 +788,11 @@ object McrawConvert {
         val colorAt = IntArray(4); val shadeAt = IntArray(4)
 
         init {
+            // (a set-up that fails half-way lets go what it has: the develop has no Gl to release then)
+            try { open(surface) } catch (e: Throwable) { runCatching { release() }; throw e }
+        }
+
+        private fun open(surface: android.view.Surface) {
             val v = IntArray(2); EGL14.eglInitialize(display, v, 0, v, 1)
             val attrs = intArrayOf(
                 EGL14.EGL_RED_SIZE, 10, EGL14.EGL_GREEN_SIZE, 10, EGL14.EGL_BLUE_SIZE, 10, EGL14.EGL_ALPHA_SIZE, 2,
@@ -915,8 +932,8 @@ object McrawConvert {
 
         fun release() {
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-            EGL14.eglDestroySurface(display, eglSurface)
-            EGL14.eglDestroyContext(display, context)
+            eglSurface?.let { EGL14.eglDestroySurface(display, it) }
+            context?.let { EGL14.eglDestroyContext(display, it) }
             EGL14.eglTerminate(display)
         }
 
