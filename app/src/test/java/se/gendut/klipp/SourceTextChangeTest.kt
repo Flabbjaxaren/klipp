@@ -20,7 +20,8 @@ import se.gendut.klipp.engine.SpeechLine
 
 /**
  * The source clip's transcript changing under the marked sentences: a transcription of the timeline that finishes, an Undo.
- * The marks are numbers into the sentences – with fewer of them the view crashed, with as many it marked others.
+ * The marks are numbers into the sentences – with fewer of them the view crashed, with as many it marked others (also
+ * when the transcript changed while the view was away: the marks now carry the words they were made in).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-xxhdpi")
@@ -30,7 +31,7 @@ class SourceTextChangeTest {
 
     private var words = listOf(SpeechLine(1.0, 1.5, "Ett."), SpeechLine(2.0, 2.5, "Två."), SpeechLine(3.0, 3.5, "Tre."))
     private var revision by mutableIntStateOf(0)
-    private var selection by mutableStateOf<IntRange?>(null)
+    private var selection by mutableStateOf<SentenceMarks?>(null)
     private var there by mutableStateOf(true)
 
     private fun show() {
@@ -46,7 +47,7 @@ class SourceTextChangeTest {
         }
         rule.waitForIdle()
         rule.onNodeWithTag("src:s2").performClick()
-        rule.runOnIdle { assertEquals(2..2, selection) }
+        rule.runOnIdle { assertEquals(2..2, selection?.range) }
     }
 
     private fun change(to: List<SpeechLine>) {
@@ -71,7 +72,7 @@ class SourceTextChangeTest {
     @Test fun theSameWordsReadAgainKeepTheMarks() {
         show()
         change(words.toList())
-        assertEquals(2..2, selection)
+        assertEquals(2..2, selection?.range)
     }
 
     /** The picture was shown meanwhile (the view away, the panel keeping the marks): no crash on the way back. */
@@ -82,6 +83,33 @@ class SourceTextChangeTest {
         rule.runOnIdle { there = true }
         rule.waitForIdle()
         rule.onNodeWithTag("src:s0").performClick()
-        rule.runOnIdle { assertEquals(0..0, selection) }
+        rule.runOnIdle { assertEquals(0..0, selection?.range) }
+    }
+
+    /**
+     * As many sentences or more, changed while the view was away: the old marks are not shown on the new sentences, and a
+     * tap starts new marks (it stretched the old ones, or cleared them on a tap inside).
+     */
+    @Test fun otherSentencesWhileTheViewWasAwayAreNotMarked() {
+        show()
+        rule.runOnIdle { there = false }
+        change(listOf(SpeechLine(1.0, 1.4, "One."), SpeechLine(1.6, 2.0, "Two."), SpeechLine(2.2, 2.6, "Three."), SpeechLine(3.0, 3.5, "Four.")))
+        rule.runOnIdle { there = true }
+        rule.waitForIdle()
+        rule.onNodeWithTag("src:s3").assertExists()
+        rule.runOnIdle { assertNull(selection) }
+        rule.onNodeWithTag("src:s1").performClick()
+        rule.runOnIdle { assertEquals(1..1, selection?.range) }
+    }
+
+    /** The same words while the view was away: the marks are still theirs. */
+    @Test fun theSameWordsWhileTheViewWasAwayKeepTheMarks() {
+        show()
+        rule.runOnIdle { there = false }
+        change(words.toList())
+        rule.runOnIdle { there = true }
+        rule.waitForIdle()
+        rule.onNodeWithTag("src:s0").assertExists()
+        rule.runOnIdle { assertEquals(2..2, selection?.range) }
     }
 }

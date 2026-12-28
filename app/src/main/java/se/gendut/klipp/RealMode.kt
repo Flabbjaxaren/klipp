@@ -1110,7 +1110,8 @@ fun SourcePanel(
     // the Text view instead of the picture, and its marked sentences
     var textMode by remember(m) { mutableStateOf(text != null && state.sourceInText) }
     LaunchedEffect(m) { state.sourceInText = false }
-    var sentencesMarked by remember(m) { mutableStateOf<IntRange?>(null) }
+    // (with the words they were marked in: a transcript changed while the picture was shown names other sentences)
+    var sentencesMarked by remember(m) { mutableStateOf<SentenceMarks?>(null) }
 
     // (a picture has nothing to play: shown as an image, the player let go)
     // (the file too: a RAW clip's placeholder gives way to its develop while it is open here)

@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +79,13 @@ fun sentenceMarks(words: List<SpeechLine>, first: Int, last: Int, duration: Doub
     return inT to (outEnd - frame).coerceAtLeast(inT)
 }
 
+/**
+ * Marked sentences ([range], indices into the sentence list) and the [words] they were marked in. The numbers name other
+ * sentences in another transcript, so the words go with them: the panel keeps the marks while the text view is away, and
+ * a transcript changed meanwhile (as many sentences or more) must not show them on others.
+ */
+data class SentenceMarks(val range: IntRange, val words: List<SpeechLine>)
+
 private const val PAUSE_SPLIT = 1.2
 private const val LEAD_IN = 0.12
 private const val TAIL_OUT = 0.2
@@ -95,9 +103,9 @@ fun SourceTextView(
     text: SourceText,
     pos: Double,
     modifier: Modifier,
-    /** The marked sentences (indices into the sentence list), kept by the panel so it can clear them after an edit. */
-    selection: IntRange?,
-    onSelect: (IntRange?) -> Unit,
+    /** The marked sentences and the words they were marked in, kept by the panel so it can clear them after an edit. */
+    selection: SentenceMarks?,
+    onSelect: (SentenceMarks?) -> Unit,
     onMarks: (Double, Double) -> Unit,
     onSeek: (Double) -> Unit,
 ) {
@@ -105,17 +113,21 @@ fun SourceTextView(
     val ctx = LocalContext.current
     val ac = AutoCaptions
     var words by remember(item) { mutableStateOf<List<SpeechLine>?>(null) }
+    val marks by rememberUpdatedState(selection)
     LaunchedEffect(item, text.revision) {
         val now = text.words()
-        // (the marked sentences are numbers into these words: in others they name other sentences – the in and out points
-        // stay, they are times)
-        if (words != null && words != now) onSelect(null)
+        // (the marked sentences are numbers into the words they were marked in: in others they name other sentences – also
+        // when the transcript changed while this view was away – the in and out points stay, they are times)
+        if (marks?.let { it.words != now } == true) onSelect(null)
         words = now
     }
     val ws = words
     val parts = remember(ws) { ws?.let { sentences(it) }.orEmpty() }
-    // (changed while this view was away: a marked sentence there is no longer – reading it crashed)
-    val shown = selection?.takeIf { it.first >= 0 && it.last < parts.size }
+    // (only in the words they were marked in – before the effect above has cleared them; within the list, as reading a
+    // sentence that is no longer crashed)
+    val shown = remember(selection, ws, parts) {
+        selection?.takeIf { it.words == ws }?.range?.takeIf { it.first >= 0 && it.last < parts.size }
+    }
     var redo by remember(item) { mutableStateOf(false) }
     Column(modifier.background(K.Deep).testTag("sourceText")) {
         // which transcript this is: the source clip's (the sequence's is the edit page's other view)
@@ -180,7 +192,7 @@ fun SourceTextView(
                                         sel == null -> si..si
                                         else -> minOf(sel.first, si)..maxOf(sel.last, si)
                                     }
-                                    onSelect(next)
+                                    onSelect(next?.let { SentenceMarks(it, ws) })
                                     if (next != null) {
                                         val (i, o) = sentenceMarks(ws, parts[next.first].first, parts[next.last].last, duration, frame)
                                         onMarks(i, o)
