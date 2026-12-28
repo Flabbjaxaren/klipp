@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.zIndex
@@ -304,8 +305,8 @@ private fun SimpleTransport(state: EditorState, modifier: Modifier = Modifier) {
 internal fun Transport(state: EditorState, modifier: Modifier = Modifier) {
     if (state.simple) { SimpleTransport(state, modifier); return }
     val haptics = rememberHaptics()
-    Row(modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+    Layout(modifier = modifier.fillMaxWidth().height(56.dp), measurePolicy = TransportRow, content = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             // loop: at the end, playback starts again from the start (the accent while on). The three share the space
             // left of the edit buttons evenly, each at most 44 dp – on a narrow phone they all get smaller, rather than
             // the last one squeezed to a sliver
@@ -316,11 +317,52 @@ internal fun Transport(state: EditorState, modifier: Modifier = Modifier) {
             RoundIcon(Ic.Next, stringResource(R.string.app_next_frame), tint = K.OnSurfaceVar, modifier = each, helpTag = "nextFrame") { state.stepFrame(1) }
         }
         RoundIcon(Ic.PrevEdit, stringResource(R.string.design_prev_edit), modifier = Modifier.size(44.dp), haptic = false, helpTag = "prevEdit") { state.toEdit(-1, haptics) }
-        Spacer(Modifier.width(4.dp))
-        PlayButton(state, Modifier.size(64.dp, 48.dp))
-        Spacer(Modifier.width(4.dp))
+        PlayButton(state, Modifier.height(48.dp))
         RoundIcon(Ic.NextEdit, stringResource(R.string.app_next_edit), modifier = Modifier.size(44.dp), haptic = false, helpTag = "nextEdit") { state.toEdit(1, haptics) }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { TransportTime(state) }
+        Box(contentAlignment = Alignment.CenterEnd) { TransportTime(state) }
+    })
+}
+
+/**
+ * [Transport]'s row: the frame steps, previous edit, play, next edit, the time. From 320 dp the steps and the time share
+ * what the middle leaves evenly. In less (a small phone on its side: the row is under the picture, about 288 dp) the time
+ * keeps the 72 dp it has at 320 – its smallest size needs nearly all of it, and it was cut. The room comes from the
+ * margins and the gaps first, then from play (64 down to 48 dp); the steps are as wide as an even share made them.
+ * Decided while measuring: the width composes nothing, and the row needs no box around it.
+ */
+private val TransportRow = androidx.compose.ui.layout.MeasurePolicy { parts, constraints ->
+    val w = if (constraints.hasBoundedWidth) constraints.maxWidth else 320.dp.roundToPx()
+    val h = constraints.maxHeight
+    val loose = androidx.compose.ui.unit.Constraints(maxWidth = w, maxHeight = h)
+    var edge = 8.dp.roundToPx()
+    var gap = 4.dp.roundToPx()
+    var playW = 64.dp.roundToPx()
+    val prev = parts[1].measure(loose)
+    val next = parts[3].measure(loose)
+    val short = 320.dp.roundToPx() - w
+    val timeW: Int
+    if (short > 0) {
+        timeW = 72.dp.roundToPx().coerceAtMost(w)
+        val lost = (short + 1) / 2 // what an even share would take from the time
+        val air = lost.coerceAtMost(16.dp.roundToPx())
+        edge -= air / 4
+        gap -= air / 4
+        playW -= (lost - air).coerceAtMost(16.dp.roundToPx())
+    } else {
+        val rest = w - 2 * edge - 2 * gap - prev.width - playW - next.width
+        timeW = rest - rest / 2
+    }
+    val stepsW = (w - 2 * edge - 2 * gap - prev.width - playW - next.width - timeW).coerceAtLeast(0)
+    val steps = parts[0].measure(loose.copy(minWidth = stepsW, maxWidth = stepsW))
+    val play = parts[2].measure(loose.copy(minWidth = playW, maxWidth = playW))
+    val time = parts[4].measure(loose.copy(minWidth = timeW, maxWidth = timeW))
+    layout(w, h) {
+        var x = edge
+        fun put(p: androidx.compose.ui.layout.Placeable, after: Int = 0) {
+            p.placeRelative(x, Alignment.CenterVertically.align(p.height, h))
+            x += p.width + after
+        }
+        put(steps); put(prev, gap); put(play, gap); put(next); put(time)
     }
 }
 
