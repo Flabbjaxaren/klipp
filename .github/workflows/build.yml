@@ -230,6 +230,9 @@ jobs:
           KLIPP_REQUIRE_TEST_MEDIA=1 tools/ffmpeg/make_test_media.sh "$RUNNER_TEMP/promedia"
           echo "KLIPP_PRORES_MEDIA=$RUNNER_TEMP/promedia" >> "$GITHUB_ENV"
           echo "KLIPP_REQUIRE_TEST_MEDIA=1" >> "$GITHUB_ENV"
+      # first of the Kotlin checks: it takes seconds
+      - name: Function and class sizes (detekt)
+        run: ./gradlew detekt
       - name: Unit tests
         run: ./gradlew testDebugUnitTest
       # every test counted: run, passed, skipped (with the reason) – skipped tests are listed, not hidden
