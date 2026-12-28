@@ -30,6 +30,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -89,10 +90,13 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import se.gendut.klipp.engine.BufferingWatch
@@ -435,34 +439,76 @@ fun ProgramMonitor(
                 }
             }
         } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // (only sound on the timeline isn't an empty one)
-                val sound = q?.audio?.any { it.clips.isNotEmpty() } == true
-                Text(
-                    stringResource(if (sound) R.string.realmode_sound_only else if (controller.snapshot.media.isEmpty()) R.string.realmode_no_media else R.string.realmode_timeline_empty),
-                    color = K.OnSurfaceVar, fontSize = 14.sp
-                )
-                Spacer(Modifier.height(12.dp))
-                BigButton(stringResource(if (controller.snapshot.media.isEmpty()) R.string.realmode_import_video else R.string.realmode_open_media), onImport)
-            }
+            // (only sound on the timeline isn't an empty one)
+            val sound = q?.audio?.any { it.clips.isNotEmpty() } == true
+            EmptyMonitor(
+                stringResource(if (sound) R.string.realmode_sound_only else if (controller.snapshot.media.isEmpty()) R.string.realmode_no_media else R.string.realmode_timeline_empty),
+                stringResource(if (controller.snapshot.media.isEmpty()) R.string.realmode_import_video else R.string.realmode_open_media),
+                onImport,
+            )
         }
     }
 }
 
+/**
+ * What stands instead of a picture: why there is none ([message]) over the button that gives one. In a monitor too low for
+ * both (a small phone on its side, large text) the button has the room alone – under the message it was cut, or out of
+ * reach – and a screen reader hears the message as the button's state.
+ */
 @Composable
-fun BigButton(label: String, onClick: () -> Unit, color: Color = K.SurfaceHighest, textColor: Color = K.OnSurface, modifier: Modifier = Modifier, enabled: Boolean = true) {
+private fun EmptyMonitor(message: String, button: String, onClick: () -> Unit) {
+    BoxWithConstraints {
+        val gap = 12.dp
+        val size = 14.sp
+        // measured as [Text] sets it, on as many lines as it takes here
+        val base = androidx.compose.material3.LocalTextStyle.current
+        val style = base.merge(androidx.compose.ui.text.TextStyle(fontSize = size, fontFamily = Type.resolve(size, null, null, Int.MAX_VALUE, base.fontFamily).family))
+        val messageH = androidx.compose.ui.text.rememberTextMeasurer()
+            .measure(message, style, constraints = androidx.compose.ui.unit.Constraints(maxWidth = constraints.maxWidth)).size.height
+        val both = with(androidx.compose.ui.platform.LocalDensity.current) { messageH + gap.roundToPx() + BIG_BUTTON_H.roundToPx() } <= constraints.maxHeight
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (both) {
+                Text(message, color = K.OnSurfaceVar, fontSize = size)
+                Spacer(Modifier.height(gap))
+            }
+            BigButton(button, onClick, modifier = if (both) Modifier else Modifier.semantics { stateDescription = message }, shrinkLabel = true)
+        }
+    }
+}
+
+private val BIG_BUTTON_H = 52.dp
+private const val BIG_BUTTON_TEXT = 15f
+
+/**
+ * [shrinkLabel]: with larger text a label too long for its room (a narrow monitor) shrinks to it instead of being cut, no
+ * smaller on the screen than at the ordinary text size. At that size, and below, nothing is changed.
+ */
+@Composable
+fun BigButton(label: String, onClick: () -> Unit, color: Color = K.SurfaceHighest, textColor: Color = K.OnSurface, modifier: Modifier = Modifier, enabled: Boolean = true, shrinkLabel: Boolean = false) {
     val src = remember { MutableInteractionSource() }
     // (an accent button that can't be pressed yet is not filled with the accent: the accent's quiet tone, as before)
     val quiet = !enabled && color == K.Primary
     Box(
         modifier.pressPop(src, 0.9f)
-            .height(52.dp).clip(RoundedCornerShape(26.dp)).background(if (quiet) K.PrimaryContainer else color)
+            .height(BIG_BUTTON_H).clip(RoundedCornerShape(26.dp)).background(if (quiet) K.PrimaryContainer else color)
             .clickable(enabled = enabled, interactionSource = src, indication = null, role = androidx.compose.ui.semantics.Role.Button) {
                 onClick()
             }
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center
-    ) { Text(label, color = if (enabled) textColor else (if (quiet) K.PrimarySoft else textColor).copy(alpha = 0.45f), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+    ) {
+        val ink = if (enabled) textColor else (if (quiet) K.PrimarySoft else textColor).copy(alpha = 0.45f)
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        if (shrinkLabel && density.fontScale > 1f) {
+            // (on whole half steps, so the full size is one of those tried)
+            val least = (kotlin.math.ceil(with(density) { BIG_BUTTON_TEXT.dp.toSp() }.value * 2f) / 2f).coerceAtMost(BIG_BUTTON_TEXT)
+            // (the line's height follows the size: the style's is in sp, and would stay as high as at the full size)
+            androidx.compose.material3.Text(
+                label, color = ink, fontFamily = Type.Plain, fontWeight = FontWeight.Bold, lineHeight = 1.3.em, maxLines = 1, softWrap = false,
+                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = least.sp, maxFontSize = BIG_BUTTON_TEXT.sp, stepSize = 0.5.sp),
+            )
+        } else Text(label, color = ink, fontSize = BIG_BUTTON_TEXT.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
 }
 
 /** Syncs playback with the timeline: playhead, play/pause and reloading after edits. */
