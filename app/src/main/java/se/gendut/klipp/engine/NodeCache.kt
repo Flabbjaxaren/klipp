@@ -55,7 +55,8 @@ object NodeCache {
 
     // 10: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
     // 11: LUTs read from the wrong tile on some GPUs (Lut.kt, Grade.kt)
-    private const val VERSION = 11
+    // 12: a qualifier left out what an earlier node had lifted above 1 (Qualifier.hsl)
+    private const val VERSION = 12
     private const val HANDLE = 2.0
 
     private val ready = java.util.concurrent.ConcurrentHashMap<String, Entry>()

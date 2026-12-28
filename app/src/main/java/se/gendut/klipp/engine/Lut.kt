@@ -465,7 +465,9 @@ object LutStore {
         names += TEAL_ORANGE
         names += BLEACH
         val d = dir ?: return
-        d.listFiles { f -> f.isFile && f.name.endsWith(".cube", true) }?.sortedBy { it.name.lowercase() }?.forEach { names += it.nameWithoutExtension }
+        d.listFiles { f -> f.isFile && f.name.endsWith(".cube", true) }?.sortedBy { it.name.lowercase() }
+            // (one imported earlier under a built-in LUT's name: the name means the built-in one, listed once)
+            ?.forEach { f -> f.nameWithoutExtension.let { if (!isBuiltIn(it)) names += it } }
         // a folder is a group (from a zip's folders); its LUTs are named "Group/Name"
         d.listFiles { f -> f.isDirectory }?.sortedBy { it.name.lowercase() }?.forEach { g ->
             g.listFiles { f -> f.isFile && f.name.endsWith(".cube", true) }?.sortedBy { it.name.lowercase() }
@@ -491,7 +493,93 @@ object LutStore {
      * this phone ([ProjectResources.install]) finds the file under the same name. (The trim before the cut to 40 left a
      * space at the end of a long name, and ". .x" came out as ".x" – names the next cleaning changed.)
      */
-    internal fun clean(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").trimStart { it == '.' || it == ' ' }.take(40).trimEnd()
+    internal fun clean(s: String) = safe(s).take(MAX_NAME).trimEnd()
+
+    /** [clean] before the cut to [MAX_NAME] characters. */
+    private fun safe(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").trimStart { it == '.' || it == ' ' }
+
+    private const val MAX_NAME = 40
+
+    /**
+     * [name], the cleaned name of the file [whole] (without its extension) – unless it was cut to [MAX_NAME] and is
+     * [taken] by another file: files whose long names differ only after the cut (a pack's "… D55" and "… D65", a font
+     * family's "…-ExtraLight" and "…-ExtraBold") took each other's place, and one was left of them all. Then a mark of
+     * the whole name ends it, and a number too if another file has that name ([numbered]). A name that was not cut is
+     * itself: importing it again replaces what is there.
+     */
+    internal fun apart(name: String, whole: String, taken: (String) -> Boolean): String {
+        if (safe(whole).trimEnd().length <= MAX_NAME || !taken(name)) return name
+        val tag = Integer.toHexString(whole.hashCode()).padStart(8, '0')
+        return numbered(name.take(MAX_NAME - tag.length - 3).trimEnd() + " - " + tag, taken)
+    }
+
+    /** [name], or the first of "[name] 2", "[name] 3" … that is not [taken], within [MAX_NAME] characters. */
+    private fun numbered(name: String, taken: (String) -> Boolean): String {
+        if (!taken(name)) return name
+        var n = 2
+        while (true) {
+            val end = " ${n++}"
+            val next = name.take(MAX_NAME - end.length).trimEnd() + end
+            if (!taken(next)) return next
+        }
+    }
+
+    /**
+     * What the LUT [text] from the file [whole] (its name without the extension) is stored as in [group] ("" = none):
+     * [clean] of it, so a LUT imported again takes its own place. A name made up here (see [apart]) never takes another
+     * LUT's: it is free, or the file there holds this very text. No file is named as a built-in LUT: it was never read,
+     * and the two alike in the LUT list closed the app.
+     */
+    private fun storedName(d: java.io.File, group: String, whole: String, text: String): String {
+        val prefix = if (group.isEmpty()) "" else "$group/"
+        val name = clean(whole).ifEmpty { "LUT" }
+        val taken = { n: String ->
+            val there = java.io.File(d, "$prefix$n.cube")
+            isBuiltIn(prefix + n) || (there.exists() && !sameText(there, text))
+        }
+        return prefix + if (isBuiltIn(prefix + name)) numbered(name, taken) else apart(name, whole, taken)
+    }
+
+    /** Whether [f] holds [text] (UTF-8), read in pieces and no further than the first that differs; false if it can't be read. */
+    internal fun sameText(f: java.io.File, text: String): Boolean = try {
+        java.io.InputStreamReader(f.inputStream(), Charsets.UTF_8).use { r ->
+            val buf = CharArray(16 shl 10)
+            var at = 0
+            var same = true
+            while (same) {
+                val n = r.read(buf)
+                if (n < 0) break
+                same = n <= text.length - at
+                var i = 0
+                while (same && i < n) { same = buf[i] == text[at + i]; i++ }
+                at += n
+            }
+            same && at == text.length
+        }
+    } catch (_: java.io.IOException) {
+        false
+    }
+
+    /** Whether [f] and [input] hold the same bytes, read in pieces and no further than the first that differs. */
+    internal fun sameBytes(f: java.io.File, input: java.io.InputStream): Boolean = f.inputStream().use { there ->
+        // (a read may give less than asked for: both pieces are filled before they are compared)
+        fun fill(s: java.io.InputStream, b: ByteArray): Int {
+            var n = 0
+            while (n < b.size) { val k = s.read(b, n, b.size - n); if (k < 0) break; n += k }
+            return n
+        }
+        val a = ByteArray(32 shl 10)
+        val b = ByteArray(a.size)
+        var same = true
+        while (same) {
+            val n = fill(there, a)
+            same = fill(input, b) == n
+            var i = 0
+            while (same && i < n) { same = a[i] == b[i]; i++ }
+            if (n < a.size) break
+        }
+        same
+    }
 
     /**
      * The name a picked file ([display], as its provider names it) is stored under: [clean] of it without its extension,
@@ -584,10 +672,9 @@ object LutStore {
                             if (e.isDirectory || !file.endsWith(".cube", true) || file.startsWith(".") || path.startsWith("__MACOSX/")) continue
                             val folder = path.substringBeforeLast('/', "").substringAfterLast('/')
                             val group = clean(folder.ifEmpty { zipGroup }).ifEmpty { "LUT" }
-                            val name = clean(file.substringBeforeLast('.')).ifEmpty { "LUT" }
                             val text = readCapped(zip)
                             if (text == null) { failed++; continue }
-                            val key = "$group/$name"
+                            val key = storedName(d, group, file.substringBeforeLast('.'), text)
                             // (named by its whole name, as [load] names it: what bakes a LUT into the film or OpenDRT
                             // keys on the name, and A/Warm and B/Warm are two LUTs)
                             val lut = runCatching { CubeLut.parseCube(key, text) }.getOrNull()
@@ -604,9 +691,9 @@ object LutStore {
                 }.onFailure { failed++ }
             } else {
                 runCatching {
-                    val name = importName(display, "LUT")
                     // (capped, as a zip's entries: a video picked by mistake was read whole into memory)
                     val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: error("too big for a LUT")
+                    val name = storedName(d, "", display.substringBeforeLast('.'), text)
                     val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
                     writeAtomically(java.io.File(d, "$name.cube"), text)
                     forget(name)
@@ -688,8 +775,8 @@ object LutStore {
         val raw = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null
         } ?: "LUT"
-        val name = importName(raw, "LUT")
         val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: throw IllegalArgumentException(Str.t(R.string.lut_error_size_unsupported, 0))
+        val name = storedName(dir!!, "", raw.substringBeforeLast('.'), text)
         val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
         writeAtomically(java.io.File(dir, "$name.cube"), text)
         cache.remove(name)

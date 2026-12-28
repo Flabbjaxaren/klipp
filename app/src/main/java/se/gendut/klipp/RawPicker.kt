@@ -173,6 +173,9 @@ fun ColumnScope.RawPanel(picked: List<Uri>, sort: PickSort, refresh: Int, onList
         if (u != null) { RawSources.add(ctx, u); sources = RawSources.list(ctx); reload++ }
     }
     val startAt = remember { Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADocuments") }
+    // (a phone without a folder picker: said in the page – the launch threw, and took the app with it)
+    var noPicker by remember { mutableStateOf(false) }
+    fun add() { noPicker = runCatching { addSource.launch(startAt) }.isFailure }
     val addLabel = stringResource(R.string.raw_add_source)
     val removeLabel = stringResource(R.string.raw_remove_source)
     // the sources: × removes one, + adds a folder
@@ -188,12 +191,14 @@ fun ColumnScope.RawPanel(picked: List<Uri>, sort: PickSort, refresh: Int, onList
                 }
             }
         }
-        item { ToggleChip(addLabel, false, { addSource.launch(startAt) }, Modifier.testTag("raw:add"), icon = Ic.Plus) }
+        item { ToggleChip(addLabel, false, { add() }, Modifier.testTag("raw:add"), icon = Ic.Plus) }
     }
+    if (noPicker) Text(stringResource(R.string.own_sounds_no_picker), color = K.Error, fontSize = 13.sp,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).testTag("raw:noPicker"))
     if (sources.isEmpty()) {
         Column(Modifier.fillMaxWidth().weight(1f).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.raw_sources_hint), color = K.OnSurfaceVar, fontSize = 15.sp)
-            PillButton(addLabel, { addSource.launch(startAt) }, filled = true, icon = Ic.Plus, modifier = Modifier.testTag("raw:addFirst"))
+            PillButton(addLabel, { add() }, filled = true, icon = Ic.Plus, modifier = Modifier.testTag("raw:addFirst"))
         }
         return
     }

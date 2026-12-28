@@ -121,6 +121,9 @@ object FollowPerson {
         controller.find(clipId)?.first?.let { c -> AnalysisGuard.reframeBlocked(c.hold) }?.let { why -> choice = null; looking = false; message = why; blocked = why; return }
         looking = true
         job = scope.launch {
+            // (the detector can't be stopped midway: a search called off ends after the next one has begun – the sheet closed
+            // and opened again – and must not say that one is over, which showed "no person found" while it looked)
+            val self = coroutineContext.job
             try {
                 val epoch = controller.projectEpoch
                 val c = controller.find(clipId)?.first ?: error(Str.t(R.string.masktrack_file_missing))
@@ -143,7 +146,7 @@ object FollowPerson {
                 choice = null
                 message = Str.t(R.string.followperson_failed, e.message ?: e.javaClass.simpleName)
             } finally {
-                looking = false
+                if (job === self || job == null) looking = false
             }
         }
     }
@@ -164,6 +167,8 @@ object FollowPerson {
         val uri = controller.uriOf(c.item) ?: return
         val epoch = ch.epoch
         job?.cancel()
+        // (a search still going is called off here, and no longer says so itself)
+        looking = false
         message = null
         progress = 0f
         job = scope.launch {

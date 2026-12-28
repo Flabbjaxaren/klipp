@@ -1,23 +1,37 @@
 package se.gendut.klipp
 
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.foundation.verticalScroll
+import androidx.core.app.ActivityOptionsCompat
 import androidx.media3.common.MimeTypes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +39,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import se.gendut.klipp.engine.EncoderInfo
+import se.gendut.klipp.engine.ExportPreset
+import se.gendut.klipp.engine.ExportPresets
 import se.gendut.klipp.engine.ExportSettings
 import se.gendut.klipp.engine.Support
 
@@ -135,6 +151,118 @@ class ExportDialogTest {
         rule.waitForIdle()
         assertEquals(false, started?.copySources)
         assertEquals(se.gendut.klipp.engine.ExportPreset.QUALITY, se.gendut.klipp.engine.ExportPreset.of(started!!, 1920, 1080, 30.0, Phone(mapOf(MimeTypes.VIDEO_H264 to 2160, MimeTypes.VIDEO_H265 to 2160))))
+    }
+
+    private val hlgPhone = Phone(mapOf(MimeTypes.VIDEO_H264 to 2160, MimeTypes.VIDEO_H265 to 2160), hdrOk = true)
+
+    private fun simpleDialog(initial: ExportSettings, w: Int, h: Int, hlgReady: Boolean = false, onExport: (ExportSettings) -> Unit) {
+        rule.setContent {
+            KlippTheme {
+                CompositionLocalProvider(LocalSimple provides true) {
+                    ExportDialog(initial, "film", w, h, 30.0, 10.0, false, null, anyTenBit = false, caps = hlgPhone, hlgReady = hlgReady,
+                        onDismiss = {}) { s, _ -> onExport(s) }
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    /** Simple mode's HLG row is one switch with a state, and off again gives back what was chosen before it. */
+    @Test fun theSimpleHlgRowIsOneSwitchAndOffGivesGoodBack() {
+        val good = SimpleQuality.GOOD.apply(ExportSettings(), 1920, 1080, 30.0, hlgPhone)
+        var started: ExportSettings? = null
+        simpleDialog(good, 1920, 1080, hlgReady = true) { started = it }
+        rule.onNodeWithTag("exp:quality:GOOD").performScrollTo().assertIsSelected()
+        rule.onNodeWithTag("exp:simpleHlg").performScrollTo().assertIsOff()
+        rule.onAllNodes(isToggleable() and hasAnyAncestor(hasTestTag("exp:simpleHlg"))).assertCountEquals(0)
+        rule.onNodeWithTag("exp:simpleHlg").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:simpleHlg").assertIsOn()
+        rule.onNodeWithTag("exp:summary").assertTextContains("HLG", substring = true)
+        rule.onNodeWithTag("exp:simpleHlg").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:simpleHlg").assertIsOff()
+        rule.onNodeWithTag("exp:quality:GOOD").performScrollTo().assertIsSelected()
+        rule.onNodeWithTag("exp:go").performScrollTo().performClick()
+        assertEquals(good, started)
+        // (Best is HEVC with or without HLG: it stays Best)
+        val best = SimpleQuality.BEST.apply(ExportSettings(), 1920, 1080, 30.0, hlgPhone)
+        assertEquals(best, SimpleQuality.withoutHlg(best.copy(hlg = true), 1920, 1080, 30.0, hlgPhone))
+    }
+
+    /** Best compatibility at a 4K project's own size makes a 4K file: Good, which says Full HD, isn't shown as chosen. */
+    @Test fun goodIsChosenOnlyWhenItsSizeIsTheOneMade() {
+        var started: ExportSettings? = null
+        simpleDialog(ExportPreset.COMPATIBLE.apply(ExportSettings(), 3840, 2160, 30.0, hlgPhone), 3840, 2160) { started = it }
+        rule.onNodeWithTag("exp:summary").assertTextContains("3840×2160", substring = true)
+        rule.onNodeWithTag("exp:quality:GOOD").performScrollTo().assertIsNotSelected().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:quality:GOOD").assertIsSelected()
+        rule.onNodeWithTag("exp:go").performScrollTo().performClick()
+        assertEquals(1080, started?.height)
+    }
+
+    /** Custom bitrate, then a preset with Auto: the quality follows the settings (Custom and its slider stayed). */
+    @Test fun aPresetTakesCustomBitrateAway() {
+        rule.setContent {
+            KlippTheme { ExportDialog(ExportSettings(), "film", 1920, 1080, 30.0, 10.0, false, null, anyTenBit = false, caps = hlgPhone, onDismiss = {}) { _, _ -> } }
+        }
+        rule.onNodeWithTag("expTab:1").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("prop:expBitrate").assertDoesNotExist()
+        rule.onNodeWithTag("exp:q").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:q:custom").performScrollTo().performClick()
+        rule.waitForIdle()
+        // (it starts at a level's own bitrate, and is Custom all the same)
+        rule.onNodeWithTag("prop:expBitrate").assertExists()
+        rule.onNodeWithTag("exp:preset").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:preset:COMPATIBLE").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("prop:expBitrate").assertDoesNotExist()
+    }
+
+    /** H.264 with 10-bit sources is made as HEVC: Auto's bitrate is HEVC's, the one the file gets. */
+    @Test fun autoSaysTheBitrateOfTheCodecThatIsMade() {
+        val tenBit = object : EncoderInfo {
+            override val codecs get() = listOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265)
+            override fun size(mime: String, w: Int, h: Int) = Support.YES
+            override fun rate(mime: String, w: Int, h: Int, fps: Double) = Support.YES
+            override fun tenBit(mime: String) = if (mime == MimeTypes.VIDEO_H265) Support.YES else Support.NO
+            override val hdr = Support.NO
+        }
+        rule.setContent {
+            KlippTheme { ExportDialog(ExportSettings(), "film", 1920, 1080, 30.0, 10.0, false, null, anyTenBit = true, caps = tenBit, onDismiss = {}) { _, _ -> } }
+        }
+        rule.onNodeWithTag("exp:summary").assertTextContains("HEVC", substring = true)
+        rule.onNodeWithTag("expTab:1").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:q").performScrollTo().performClick()
+        rule.waitForIdle()
+        fun shown(codec: String) = rule.onAllNodesWithText(
+            Str.t(R.string.exportui_quality_auto_hint, mbpsLabel(ExportPresets.mbps(ExportPresets.STANDARD, 1920, 1080, 30.0, codec))), substring = true).fetchSemanticsNodes().size
+        assertTrue("HEVC's", shown(MimeTypes.VIDEO_H265) > 0)
+        assertEquals("H.264's", 0, shown(MimeTypes.VIDEO_H264))
+    }
+
+    /** A phone without a folder picker: Change says so (it did nothing). */
+    @Test fun aMissingFolderPickerIsSaid() {
+        val none = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                    throw android.content.ActivityNotFoundException()
+                }
+            }
+        }
+        val toaster = Toaster()
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides none, LocalToaster provides toaster) {
+                KlippTheme { ExportDialog(ExportSettings(), "film", 1920, 1080, 30.0, 10.0, false, null, anyTenBit = false, caps = hlgPhone, onDismiss = {}) { _, _ -> } }
+            }
+        }
+        rule.onNodeWithTag("exp:placeChange").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(Str.t(R.string.own_sounds_no_picker), toaster.message) }
     }
 
     /** The colour chips show what will be made: a saved HDR or HLG choice that can't apply to this project shows SDR. */

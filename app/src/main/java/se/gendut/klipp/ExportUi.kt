@@ -104,12 +104,16 @@ fun ExportOptions(
     val outFps = s.outputFps(projectFps)
     val auto = stringResource(R.string.exportui_auto)
     val projects = stringResource(R.string.exportui_project_setting)
+    // (asked of the same encoders as the plan: what is offered is what it can make)
+    val canHlg = caps.keeps(pq = false) != se.gendut.klipp.engine.Support.NO
 
     // simple mode: the preset, the resolution and HDR (HLG) when it can be made – the same settings the tabs write;
     // what advanced mode set beyond them is kept and said
     if (LocalSimple.current) {
         val preset = se.gendut.klipp.engine.ExportPreset.of(s, seqW, seqH, projectFps, caps)
-        val q = SimpleQuality.of(s, preset)
+        // (only where the card's size is the one made: a 4K project with Best compatibility at its own size showed Good –
+        // "Full HD" – as chosen, and the file was 4K)
+        val q = SimpleQuality.of(s, preset)?.takeIf { it.apply(s, seqW, seqH, projectFps, caps).outputSize(seqW, seqH) == s.outputSize(seqW, seqH) }
         if (q == null) Note(stringResource(R.string.simple_export_custom))
         ExportIssues(plan, onChange)
         for (k in SimpleQuality.entries) {
@@ -120,16 +124,21 @@ fun ExportOptions(
             QualityCard(stringResource(k.label), stringResource(k.hint, minOf(w2, h2).let { if (it >= 2160) "4K" else if (it == 1080) "Full HD" else "${it}p" }) + size,
                 q == k, k == SimpleQuality.GOOD, px.ok, "exp:quality:${k.name}") { onChange(x) }
         }
-        if (hlgReady && se.gendut.klipp.engine.EncoderCaps.hlgSupported) Row(
-            Modifier.fillMaxWidth().clickable { onChange(if (plan.hlg) s.copy(hdr = false, hlg = false) else s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
-                .padding(horizontal = 16.dp, vertical = 10.dp).testTag("exp:simpleHlg"),
+        // (one switch, the whole row: the row and the switch in it were two controls beside each other to a screen reader,
+        // the row without a state and the switch without a name)
+        if (hlgReady && canHlg) Row(
+            Modifier.fillMaxWidth().testTag("exp:simpleHlg")
+                .toggleable(value = plan.hlg, role = androidx.compose.ui.semantics.Role.Switch) { on ->
+                    onChange(if (on) s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265) else SimpleQuality.withoutHlg(s, seqW, seqH, projectFps, caps))
+                }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.simple_export_hlg), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text(stringResource(R.string.simple_export_hlg_hint), color = K.OnSurfaceVar, fontSize = 12.sp)
             }
-            androidx.compose.material3.Switch(plan.hlg, { on -> onChange(if (on) s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265) else s.copy(hdr = false, hlg = false)) },
+            androidx.compose.material3.Switch(plan.hlg, null,
                 colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
         }
         if (plan.hdr) Note(stringResource(R.string.simple_export_keep_hdr))
@@ -216,22 +225,30 @@ fun ExportOptions(
     // quality: the encoder's choice, four levels by format and codec, or a custom bitrate
     val levels = ExportPresets.LABELS.indices.map { ExportPresets.mbps(it, ow, oh, outFps, s.codec) }
     val matched = levels.indexOfFirst { s.bitrateMbps > 0f && kotlin.math.abs(s.bitrateMbps - it) < 0.01 }
-    var custom by remember { mutableStateOf(s.bitrateMbps > 0f && matched < 0) }
-    val qSel = when { custom -> CUSTOM_Q; s.bitrateMbps <= 0f -> -1; matched >= 0 -> matched; else -> CUSTOM_Q }
+    // the bitrate that was chosen as a custom one: Custom stays shown only while the settings hold it, also where it is a
+    // level's too (a preset picked above changed the bitrate, and Custom stayed – with a slider – over what was Auto)
+    var customAt by remember { mutableStateOf(s.bitrateMbps.takeIf { it > 0f && matched < 0 }) }
+    val qSel = when { s.bitrateMbps <= 0f -> -1; s.bitrateMbps == customAt -> CUSTOM_Q; matched >= 0 -> matched; else -> CUSTOM_Q }
+    // (Auto is worked out for the codec the file gets, not the chosen one: H.264 with 10-bit sources is made as HEVC)
+    val autoMbps = ExportPresets.mbps(ExportPresets.STANDARD, ow, oh, outFps, plan.effective.codec)
     DropField(stringResource(R.string.exportui_quality),
-        listOf(Opt(-1, auto, stringResource(R.string.exportui_quality_auto_hint, mbpsLabel(levels[ExportPresets.STANDARD])), key = "auto")) +
+        listOf(Opt(-1, auto, stringResource(R.string.exportui_quality_auto_hint, mbpsLabel(autoMbps)), key = "auto")) +
             levels.mapIndexed { i, m -> Opt(i, ExportPresets.LABELS[i], mbpsLabel(m), key = "q$i") } +
             Opt(CUSTOM_Q, stringResource(R.string.exportui_quality_custom), stringResource(R.string.exportui_quality_custom_hint), key = "custom"),
         qSel, "exp:q",
     ) { v ->
         when (v) {
-            -1 -> { custom = false; onChange(s.copy(bitrateMbps = 0f)) }
-            CUSTOM_Q -> { custom = true; if (s.bitrateMbps <= 0f) onChange(s.copy(bitrateMbps = levels[ExportPresets.STANDARD].toFloat())) }
-            else -> { custom = false; onChange(s.copy(bitrateMbps = levels[v].toFloat())) }
+            -1 -> { customAt = null; onChange(s.copy(bitrateMbps = 0f)) }
+            CUSTOM_Q -> {
+                val at = if (s.bitrateMbps > 0f) s.bitrateMbps else levels[ExportPresets.STANDARD].toFloat()
+                customAt = at
+                if (at != s.bitrateMbps) onChange(s.copy(bitrateMbps = at))
+            }
+            else -> { customAt = null; onChange(s.copy(bitrateMbps = levels[v].toFloat())) }
         }
     }
     if (qSel == CUSTOM_Q) PropSlider(stringResource(R.string.exportui_mbps_unit), if (s.bitrateMbps > 0f) s.bitrateMbps else levels[ExportPresets.STANDARD].toFloat(), 1f, 300f, levels[ExportPresets.STANDARD].toFloat(),
-        { "%.0f".format(it) }, "expBitrate", lane = false) { onChange(s.copy(bitrateMbps = Math.round(it).toFloat())) }
+        { "%.0f".format(it) }, "expBitrate", lane = false) { val at = Math.round(it).toFloat(); customAt = at; onChange(s.copy(bitrateMbps = at)) }
     Chips {
         Choice(stringResource(R.string.exportui_vbr), !s.cbr, true, "exp:vbr") { onChange(s.copy(cbr = false)) }
         Choice(stringResource(R.string.exportui_cbr), s.cbr, true, "exp:cbr") { onChange(s.copy(cbr = true)) }
@@ -265,7 +282,7 @@ fun ExportOptions(
     Chips {
         Choice("SDR · Rec.709", !plan.hdr && !plan.hlg, true, "exp:sdr") { onChange(s.copy(hdr = false, hlg = false)) }
         Choice(stringResource(R.string.exportui_hdr_keep), plan.hdr, hdrPossible && hdrBlocked == null && keepsTransfer, "exp:hdr") { onChange(s.copy(hdr = true, hlg = false, codec = MimeTypes.VIDEO_H265)) }
-        Choice("HLG · Rec.2100", plan.hlg, hlgReady && se.gendut.klipp.engine.EncoderCaps.hlgSupported, "exp:hlg") { onChange(s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
+        Choice("HLG · Rec.2100", plan.hlg, hlgReady && canHlg, "exp:hlg") { onChange(s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
     }
     Note(when {
         plan.hlg -> stringResource(R.string.exportui_note_hlg)
@@ -644,6 +661,16 @@ enum class SimpleQuality(val label: Int, val hint: Int) {
             preset == se.gendut.klipp.engine.ExportPreset.QUALITY && (s.height == 2160 || s.height == 0) -> BEST
             else -> null
         }
+
+        /**
+         * [s] with simple mode's HLG switch turned off. HLG took the codec to HEVC: where all else is Good's, its codec
+         * comes back too – Good, HLG on and off again left an HEVC file and no quality chosen.
+         */
+        fun withoutHlg(s: ExportSettings, seqW: Int, seqH: Int, fps: Double, caps: se.gendut.klipp.engine.EncoderInfo): ExportSettings {
+            val off = s.copy(hdr = false, hlg = false)
+            val good = GOOD.apply(off, seqW, seqH, fps, caps)
+            return if (off.copy(codec = good.codec) == good) good else off
+        }
     }
 }
 
@@ -676,6 +703,7 @@ private fun ExportPlaceRow(sound: Boolean) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val tree = se.gendut.klipp.engine.ExportPlace.load(ctx)
     val failed = stringResource(R.string.exportui_place_failed)
+    val noPicker = stringResource(R.string.own_sounds_no_picker)
     val toaster = LocalToaster.current
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) runCatching { se.gendut.klipp.engine.ExportPlace.choose(ctx, uri) }.onFailure { toaster?.show(failed) }
@@ -694,7 +722,8 @@ private fun ExportPlaceRow(sound: Boolean) {
                 Text(if (sound && tree == null) stringResource(R.string.sound_place) else label, color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.testTag("exp:placeName"))
             }
-            FlatTextButton(onClick = { runCatching { pick.launch(tree) } }, modifier = Modifier.testTag("exp:placeChange")) { Text(stringResource(R.string.exportui_place_change)) }
+            // (a phone without a folder picker: said – the button did nothing)
+            FlatTextButton(onClick = { runCatching { pick.launch(tree) }.onFailure { toaster?.show(noPicker) } }, modifier = Modifier.testTag("exp:placeChange")) { Text(stringResource(R.string.exportui_place_change)) }
         }
         if (tree != null) FlatTextButton(onClick = { se.gendut.klipp.engine.ExportPlace.choose(ctx, null) }, modifier = Modifier.testTag("exp:placeReset")) {
             Text(stringResource(if (sound) R.string.sound_reset else R.string.exportui_place_reset), fontSize = 13.sp)

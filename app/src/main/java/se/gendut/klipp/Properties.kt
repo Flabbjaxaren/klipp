@@ -110,8 +110,11 @@ fun PropSlider(
     enabled: Boolean = true,
     /** The track's shape: 1 = even; 2 = the lower part of the range gets more of the track (a wide range like text size). */
     curve: Float = 1f,
-    /** A drag called off before it was let go (the slider left the screen mid-drag): its live value must not stay. */
-    onCancel: () -> Unit = {},
+    /**
+     * A drag called off before it was let go (the slider left the screen mid-drag): its live value must not stay. (On the
+     * color page the page's own, see [LocalDragCancel]; elsewhere nothing, unless said.)
+     */
+    onCancel: () -> Unit = LocalDragCancel.current,
     /**
      * Where a drag stops, below [max] (a crop's edge at the one across from it): the slider shows what is kept – a value
      * past it, kept as the stop, stayed drawn where it was let go.
@@ -311,6 +314,17 @@ private class DragStart { var id: Long? = null; var before: ClipProps? = null }
 
 /** A drag on clip [id]'s layer (mask, crop, key) called off: the saved grade shows again; another clip's live grade stays. */
 private fun GradeState.dropLive(id: Long) { if (live?.first == id) dropLive() }
+
+/**
+ * Layer [f] of clip [id] as it may be saved. While the mask is being tracked, what is shown – and so what the panels edit
+ * from – holds the track so far: a feather or a crop set then kept half a track when the tracking was called off. The
+ * saved place and keyframes go in instead; the track's own come when it is done.
+ */
+private fun GradeState.withoutHalfTrack(id: Long, f: se.gendut.klipp.engine.LayerFx): se.gendut.klipp.engine.LayerFx {
+    val m = f.mask?.takeIf { MaskTrackService.target == id } ?: return f
+    val was = of(id).layer?.mask ?: return f
+    return f.copy(mask = m.copy(cx = was.cx, cy = was.cy, w = was.w, h = was.h, keys = was.keys))
+}
 
 /** Keep the live image a moment after release, until playback has had time to reload. */
 suspend fun EditorState.endLive() {
@@ -643,7 +657,8 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             p.isTitle -> {
                 // placement: the motion, then following an object or a surface; animation: the entrance, then the fades
                 if (current == 2) motion()
-                TitleSection(state, p, backend, current)
+                // (a drag called off on the text's sliders – size, spacing, plate, shadow: its live value goes, as the motion's)
+                CompositionLocalProvider(LocalDragCancel provides { state.dropLive(p.id) }) { TitleSection(state, p, backend, current) }
                 // (simple mode: the entrance presets only – a title's fades are its transitions in the timeline)
                 if (current == 3 && !simple) fade()
             }
@@ -789,14 +804,7 @@ private fun LayerSection(gs: GradeState, clip: Long, state: EditorState, part: I
     val scope = rememberCoroutineScope()
     val shown = gs.shown(clip) ?: ClipGrade()
     val fx = shown.layer ?: se.gendut.klipp.engine.LayerFx()
-    // (while the mask is being tracked, what is shown holds the track so far: a feather set then kept half a track when the
-    // tracking was called off – the saved place and keyframes go in instead, the track's own come when it is done)
-    fun tracking(f: se.gendut.klipp.engine.LayerFx): se.gendut.klipp.engine.LayerFx {
-        val m = f.mask?.takeIf { MaskTrackService.target == clip } ?: return f
-        val was = gs.of(clip).layer?.mask ?: return f
-        return f.copy(mask = m.copy(cx = was.cx, cy = was.cy, w = was.w, h = was.h, keys = was.keys))
-    }
-    fun set(f: se.gendut.klipp.engine.LayerFx) = gs.set(clip, gs.of(clip).copy(layer = tracking(f).takeUnless { it.isNone }))
+    fun set(f: se.gendut.klipp.engine.LayerFx) = gs.set(clip, gs.of(clip).copy(layer = gs.withoutHalfTrack(clip, f).takeUnless { it.isNone }))
     fun live(f: se.gendut.klipp.engine.LayerFx) = gs.setLive(clip, gs.of(clip).copy(layer = f))
     fun done() { scope.launch { gs.endLive() } }
 
@@ -1092,7 +1100,7 @@ private fun CropSection(gs: GradeState, p: ClipProps, state: EditorState, backen
     val fx = (gs.shown(clip) ?: ClipGrade()).layer ?: se.gendut.klipp.engine.LayerFx()
     val crop = fx.crop ?: FULL_FRAME
     androidx.compose.runtime.DisposableEffect(clip) { state.cropEdit = clip; onDispose { state.cropEdit = null } }
-    fun set(c: se.gendut.klipp.engine.LayerMask?) = gs.set(clip, gs.of(clip).copy(layer = fx.copy(crop = c?.let(::cropOrNull)).takeUnless { it.isNone }))
+    fun set(c: se.gendut.klipp.engine.LayerMask?) = gs.set(clip, gs.of(clip).copy(layer = gs.withoutHalfTrack(clip, fx.copy(crop = c?.let(::cropOrNull))).takeUnless { it.isNone }))
     fun live(c: se.gendut.klipp.engine.LayerMask) = gs.setLive(clip, gs.of(clip).copy(layer = fx.copy(crop = c)))
     fun done() { scope.launch { gs.endLive() } }
     val info = remember(clip, gs.clipInfo, state.clips.firstOrNull { it.id == clip }) { gs.clipInfo?.invoke(clip) }
@@ -1224,8 +1232,10 @@ fun CropOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifie
             val all = fx0.crop ?: FULL_FRAME
             val tol = (FRAME / 2.0) * abs(info?.speed ?: 1.0).coerceAtLeast(1e-3)
             var result = all
-            while (true) {
+            // (the system took the gesture, or the overlay went away under the finger: nothing saved, the saved crop shows)
+            try { while (true) {
                 val ev = awaitPointerEvent()
+                if (ev.isSystemCancel()) { gs.dropLive(id); return@awaitEachGesture }
                 val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                 if (!c.pressed) break
                 val q = c0.fromFrame(c.position.x / w, c.position.y / h, seqW, seqH, aspect)
@@ -1242,7 +1252,7 @@ fun CropOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifie
                 result = all.withValues(start.withEdges(nl, nt, nr, nb), info?.srcAt(state.playhead), tol)
                 gs.setLive(id, g0.copy(layer = fx0.copy(crop = result)))
                 c.consume()
-            }
+            } } catch (e: kotlinx.coroutines.CancellationException) { gs.dropLive(id); throw e }
             haptics.confirm()
             gs.set(id, g0.copy(layer = fx0.copy(crop = cropOrNull(result)).takeUnless { it.isNone }))
             scope0(gs)
@@ -1348,8 +1358,12 @@ fun MaskOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifie
             val key = info?.srcAt(state.playhead)
             var result = all
             var moved = false
-            while (true) {
+            // (called off as the crop's, see CropOverlay – and by a tracking that starts under the finger: only a drag's
+            // own live mask goes)
+            fun drop() { if (moved) gs.dropLive(id) }
+            try { while (true) {
                 val ev = awaitPointerEvent()
+                if (ev.isSystemCancel()) { drop(); return@awaitEachGesture }
                 val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                 if (!c.pressed) break
                 val q = c0.fromFrame(c.position.x / w, c.position.y / h, seqW, seqH, aspect)
@@ -1358,7 +1372,7 @@ fun MaskOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifie
                 gs.setLive(id, g0.copy(layer = fx0.copy(mask = result)))
                 moved = true
                 c.consume()
-            }
+            } } catch (e: kotlinx.coroutines.CancellationException) { drop(); throw e }
             if (!moved) return@awaitEachGesture
             haptics.confirm()
             gs.set(id, g0.copy(layer = fx0.copy(mask = result)))
@@ -1549,6 +1563,18 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                     active = true
                     scope.launch { glow.animateTo(1f, Springs.pop()) }
                     var rawX = x; var rawY = y; var rawK = k; var rawR = r
+                    // the drag called off (the system took the gesture, the overlay went away): nothing is saved and the
+                    // clip lies where it did – the next drag would else have started from, and saved, the dragged place
+                    val p0 = pNow; val before = state.live?.takeIf { it.id == id }
+                    val x0 = x; val y0 = y; val k0 = k; val r0 = r
+                    fun callOff() {
+                        val now = pNow
+                        if (now == p0) { x = x0; y = y0; k = k0; r = r0 }
+                        else { x = now.x ?: w / 2; y = now.y ?: h / 2; k = now.scale; r = now.rotation }
+                        active = false; midX = false; midY = false
+                        scope.launch { glow.animateTo(0f, Springs.settle()) }
+                        state.backToLive(id, before)
+                    }
                     var edgeHeld = false
                     val slack = 40.dp.toPx() / s
                     // (a picture already out past the frame's edge follows the finger at once, see EdgeStop.start)
@@ -1566,6 +1592,7 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                     // if the gesture is canceled (clip changes, view goes away) the overlay must not get stuck as active
                     try { while (true) {
                         val ev = awaitPointerEvent()
+                        if (ev.isSystemCancel()) { callOff(); return@awaitEachGesture }
                         val pressed = ev.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
                         val moving = ev.changes.filter { it.pressed && it.previousPressed }
@@ -1577,7 +1604,9 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                                 val a = moving[0]; val b = moving[1]
                                 val d1 = hypot(a.position.x - b.position.x, a.position.y - b.position.y)
                                 val d0 = hypot(a.previousPosition.x - b.previousPosition.x, a.previousPosition.y - b.previousPosition.y)
-                                if (d0 > 1f) rawK *= d1 / d0
+                                // (1–1000 %, or as large as it was: only a pinch changes the size – one finger moving a clip
+                                // that a crop's Fill, the graph or its slider had set outside that changed its scale too)
+                                if (d0 > 1f) rawK = (rawK.coerceAtLeast(1f) * d1 / d0).coerceIn(1f, maxOf(1000f, k0))
                                 val ang1 = Math.toDegrees(atan2((b.position.y - a.position.y).toDouble(), (b.position.x - a.position.x).toDouble()))
                                 val ang0 = Math.toDegrees(atan2((b.previousPosition.y - a.previousPosition.y).toDouble(), (b.previousPosition.x - a.previousPosition.x).toDouble()))
                                 var da = (ang1 - ang0).toFloat()
@@ -1585,7 +1614,6 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                                 if (da < -180f) da += 360f
                                 rawR += da
                             }
-                            rawK = rawK.coerceIn(1f, 1000f)
                             // no snapping: a tick when passing the center, 100 % or a multiple of 90°
                             val sx = rawX > w / 2; val sy = rawY > h / 2; val sk = rawK > 100f
                             val sr = kotlin.math.floor(rawR / 90f).roundToInt()
@@ -1612,9 +1640,7 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                         }
                         ev.changes.forEach { it.consume() }
                     } } catch (e: kotlinx.coroutines.CancellationException) {
-                        active = false; midX = false; midY = false
-                        scope.launch { glow.animateTo(0f, Springs.settle()) }
-                        state.endLiveSoon()
+                        callOff()
                         throw e
                     }
                     active = false; midX = false; midY = false
@@ -1696,12 +1722,15 @@ fun BoxPickOverlay(state: EditorState, modifier: Modifier = Modifier) {
                 val down = awaitFirstDown()
                 down.consume()
                 a = down.position; b = down.position
+                var released = false
                 while (true) {
                     val ev = awaitPointerEvent()
                     val c = ev.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!c.pressed) break
+                    if (!c.pressed) { released = !ev.isSystemCancel(); break }
                     b = c.position; c.consume()
                 }
+                // (the system took the drag: no box was drawn, the next try starts over)
+                if (!released) { a = null; b = null; return@awaitEachGesture }
                 val p = a ?: return@awaitEachGesture; val q = b ?: p
                 val w = size.width.toFloat(); val h = size.height.toFloat()
                 var rx = kotlin.math.abs(q.x - p.x) / 2f / w; var ry = kotlin.math.abs(q.y - p.y) / 2f / h

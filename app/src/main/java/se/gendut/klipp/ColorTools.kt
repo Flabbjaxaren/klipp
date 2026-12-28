@@ -928,6 +928,7 @@ fun GradeOverlay(gs: GradeState, modifier: Modifier = Modifier, srcOf: (Long) ->
                 val down = awaitFirstDown(requireUnconsumed = false)
                 var cur = gs.shown(we.first)?.nodes?.firstOrNull { it.id == we.second } ?: return@awaitEachGesture
                 var changed = false
+                var released = false
                 // a handle: the width, the height or the rotation (the window as shown – its tracking included – mapped
                 // back from the stabilized picture); otherwise the whole window as before
                 val (w, h) = se.gendut.klipp.engine.fitIn(aspect, size.width, size.height)
@@ -946,21 +947,24 @@ fun GradeOverlay(gs: GradeState, modifier: Modifier = Modifier, srcOf: (Long) ->
                 if (handle != null) {
                     down.consume()
                     val base = cur.win
-                    while (true) {
+                    try { while (true) {
                         val ev = awaitPointerEvent()
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
+                        if (!ch.pressed) { released = !ev.isSystemCancel(); break }
                         cur = cur.copy(win = windowByHandle(base, shownWin, handle, unstab(ch.position - o), w, h))
                         gs.liveNode(we.first, cur)
                         changed = true
                         ch.consume()
+                    } } finally {
+                        // (the system took the drag, or the window tool closed under the finger: the saved window again)
+                        if (changed && !released) gs.dropLive()
                     }
-                    if (changed) { gs.commitNode(we.first, cur); scope.launch { gs.endLive() } }
+                    if (changed && released) { gs.commitNode(we.first, cur); scope.launch { gs.endLive() } }
                     return@awaitEachGesture
                 }
-                while (true) {
+                try { while (true) {
                     val ev = awaitPointerEvent()
-                    if (ev.changes.none { it.pressed }) break
+                    if (ev.changes.none { it.pressed }) { released = !ev.isSystemCancel(); break }
                     // stabilized clip: the window is drawn in the moved/rotated/zoomed image – the drag is mapped
                     // back to source image coordinates so the window follows the finger
                     val pan = srcOf(we.first)?.let { t -> gs.grades[we.first]?.stab?.let { st ->
@@ -988,8 +992,10 @@ fun GradeOverlay(gs: GradeState, modifier: Modifier = Modifier, srcOf: (Long) ->
                         changed = true
                     }
                     ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                } } finally {
+                    if (changed && !released) gs.dropLive()
                 }
-                if (changed) { gs.commitNode(we.first, cur); scope.launch { gs.endLive() } }
+                if (changed && released) { gs.commitNode(we.first, cur); scope.launch { gs.endLive() } }
             }
         }
     ) {

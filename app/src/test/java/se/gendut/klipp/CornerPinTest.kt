@@ -19,6 +19,7 @@ import se.gendut.klipp.engine.TitleBounds
 import se.gendut.klipp.engine.TitleFollow
 import se.gendut.klipp.engine.Window
 import se.gendut.klipp.engine.WindowTrack
+import se.gendut.klipp.engine.fromFrame
 
 /** A title pinned by its corners: where the corners go over time, the perspective, the text's own box, saving. */
 @RunWith(RobolectricTestRunner::class)
@@ -60,6 +61,31 @@ class CornerPinTest {
         val c = wins[0]
         assertEquals(c.cx + (quad[0] - c.cx) * 1.5f, q[0], 1e-4f)
         assertEquals(c.cy + (quad[1] - c.cy) * 1.5f, q[1], 1e-4f)
+    }
+
+    /**
+     * On a portrait clip in a landscape project (a strip in the middle of the frame) the corners start where they were put
+     * and move with the picture in the strip; the shape is saved. A track saved without one is read as it was.
+     */
+    @Test fun aPortraitClipsPinMovesWithItsStrip() {
+        val aspect = 9f / 16f
+        val put = floatArrayOf(0.45f, 0.3f, 0.55f, 0.3f, 0.55f, 0.6f, 0.45f, 0.6f)
+        val own = FloatArray(8) { i -> if (i % 2 == 0) clip.fromFrame(put[i], put[i + 1], w, h, aspect)[0] else put[i] }
+        val wins = CornerPins.windows(own, 608, h).map { it.copy(track = track({ it * 0.001f })) }
+        val pin = CornerPin(put, PinTrack(7, 10.0, own, wins, aspect))
+        val strip = 607.5f / 1920f
+        for (p in listOf(pin, CornerPin.fromJson(JSONObject(pin.toJson().toString()))!!)) {
+            assertEquals(aspect, p.track!!.aspect!!, 1e-6f)
+            val start = quadAt(p, 10.0); val later = quadAt(p, 11.0)
+            for (i in 0 until 8) {
+                assertEquals("corner value $i where it was put", put[i], start[i], 1e-4f)
+                assertEquals("corner value $i a second later", put[i] + if (i % 2 == 0) 0.025f * strip else 0f, later[i], 1e-4f)
+            }
+        }
+        val old = CornerPin(quad, PinTrack(7, 10.0, quad, CornerPins.windows(quad, w, h).map { it.copy(track = track({ it * 0.001f })) }))
+        val back = CornerPin.fromJson(JSONObject(old.toJson().toString()))!!
+        assertEquals(null, back.track!!.aspect)
+        assertEquals(quad[0] + 0.025f, quadAt(back, 11.0)[0], 1e-4f)
     }
 
     /**

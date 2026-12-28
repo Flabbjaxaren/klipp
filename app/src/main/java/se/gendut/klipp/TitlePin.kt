@@ -77,7 +77,10 @@ object PinTrackService {
         val a = c.srcAt(maxOf(title.start, c.start)); val b = c.srcAt(minOf(title.end, c.end) - 0.001f)
         val lo = minOf(a, b); val hi = maxOf(a, b)
         val ref = c.srcAt(at).coerceIn(lo, hi)
-        val wins = CornerPins.windows(corners, TitleFollow.width, TitleFollow.height)
+        // (the picture as it is fitted in the frame – the windows are square on it; the track keeps its shape)
+        val aspect = TitleFollow.aspectOf(c.id)
+        val (pw, ph) = se.gendut.klipp.engine.fitIn(aspect, TitleFollow.width, TitleFollow.height)
+        val wins = CornerPins.windows(corners, Math.round(pw), Math.round(ph))
         target = title.id
         progress = 0f
         message = null
@@ -95,7 +98,7 @@ object PinTrackService {
                 }
                 val weak = tracked.sumOf { it.track?.weak ?: 0 }
                 // (another project's title with the same number, or another clip under it: not this one's track)
-                if (!gs.publishPin(session, title.id, c, CornerPin(shown, PinTrack(c.id, at.toDouble(), corners, tracked)))) {
+                if (!gs.publishPin(session, title.id, c, CornerPin(shown, PinTrack(c.id, at.toDouble(), corners, tracked, aspect)))) {
                     message = Str.t(R.string.analysis_not_kept)
                     return@launch
                 }

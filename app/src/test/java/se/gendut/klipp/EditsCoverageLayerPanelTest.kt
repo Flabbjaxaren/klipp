@@ -192,6 +192,28 @@ class EditsCoverageLayerPanelTest {
         assertEquals(c, layer()!!.crop)
     }
 
+    /** A crop chosen while the mask is being tracked: the crop is saved, the half-made track shown meanwhile isn't. */
+    @Test fun aCropDuringATrackingSavesNoHalfTrack() {
+        val mask = LayerMask(cx = 0.3f, w = 0.4f, h = 0.4f)
+        open("crop", LayerFx(mask = mask))
+        @Suppress("UNCHECKED_CAST")
+        val target = MaskTrackService::class.java.getDeclaredField("target\$delegate").apply { isAccessible = true }
+            .get(MaskTrackService) as androidx.compose.runtime.MutableState<Long?>
+        try {
+            rule.runOnIdle {
+                target.value = 1L
+                gs.setLive(1L, ClipGrade(layer = LayerFx(mask = mask.copy(keys = listOf(
+                    MaskKey(0.0, 0.3f, 0.5f, 0.4f, 0.4f, tracked = true), MaskKey(1.0, 0.6f, 0.5f, 0.4f, 0.4f, tracked = true))))))
+            }
+            rule.waitForIdle()
+            press("crop:9:16")
+            assertNotNull(layer()!!.crop)
+            assertEquals("the mask as it was saved", mask, layer()!!.mask)
+        } finally {
+            rule.runOnIdle { target.value = null }
+        }
+    }
+
     @Test fun aFeatherAloneIsACrop() {
         open("crop")
         drag("cropFeather", 0.6f)

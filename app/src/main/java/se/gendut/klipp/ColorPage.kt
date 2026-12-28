@@ -495,6 +495,13 @@ class GradeState {
         session++
         heldPin = null
         live = null
+        // (the copied grade may be pasted here – but clips are numbered anew in each project: clip 5 here is not the
+        // clip 5 it was copied from. Pasted "back" onto it, it took its mask, stabilization and tracking from the other
+        // project's clip, and the wheels' button didn't offer it there)
+        clipboardFrom = null
+        pasted.clear()
+        showKey = null
+        pick = null
         stale.clear()
         made.clear()
         grades.clear()
@@ -903,6 +910,11 @@ private fun NodeTools(
         gs.commitNode(current.id, n)
         scope.launch { gs.endLive() }
     }
+    // a drag called off: the saved grade again – also in the player, which got a film node's dragged values straight
+    fun cancelLive() {
+        gs.dropLive()
+        gs.of(current.id).nodes.firstOrNull { it.id == node.id && it.film != null }?.let { gs.previewNode(current.id, it) }
+    }
     var wbPicking by remember { mutableStateOf(false) }
     // the log curve the clip's camera says it recorded in (e.g. Panasonic V-Log): OpenDRT and film start from it
     val logHint = se.gendut.klipp.engine.CameraLog.of(current.uri)
@@ -945,7 +957,7 @@ private fun NodeTools(
     val tabs = listOf(
         ToolTab(stringResource(R.string.colorpage_tool_wheels), Ic.Wheels, "editor:Hjul", marked = node.hasLog || !(node.lift.isNeutral && node.gamma.isNeutral && node.gain.isNeutral && node.offset.isNeutral)),
         ToolTab(stringResource(R.string.colorpage_tool_curves), Ic.Curves, "editor:Kurvor", marked = node.hasCurves || node.hasHsl),
-        ToolTab(stringResource(R.string.colorpage_tool_adjust), Ic.Sliders, "editor:Justera", marked = node.contrast != 1f || node.sat != 1f || node.density != 0f || node.hue != 0f || node.temp != 0f || node.tint != 0f || node.mix < 1f),
+        ToolTab(stringResource(R.string.colorpage_tool_adjust), Ic.Sliders, "editor:Justera", marked = node.contrast != 1f || node.sat != 1f || node.density != 0f || node.hue != 0f || node.temp != 0f || node.tint != 0f || node.denoise != 0f || node.mix < 1f),
         ToolTab(stringResource(R.string.colorpage_tool_lut), Ic.Cube, "editor:LUT", marked = node.lut != null || node.drt != null),
         ToolTab(stringResource(R.string.colorpage_tool_qualifier), Ic.Dropper, "editor:Kvalificerare", marked = node.qual.on),
         ToolTab(stringResource(R.string.colorpage_tool_window), Ic.Window, "editor:Fönster", marked = node.win.on),
@@ -969,7 +981,7 @@ private fun NodeTools(
         val scroll = key(editor, gs.parts[editor] ?: 0) { rememberScrollState() }
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().padding(bottom = toolDockSpace())) {
         // every tool has the same edges: 8 dp after the rail (where undo and redo begin too) and 12 dp at the right
-        CompositionLocalProvider(LocalToolViewport provides maxHeight, LocalSliderInset provides 0.dp) {
+        CompositionLocalProvider(LocalToolViewport provides maxHeight, LocalSliderInset provides 0.dp, LocalDragCancel provides ::cancelLive) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll).testTag("colorScroll").padding(start = 8.dp, end = 12.dp, bottom = 4.dp)) {
             AnimatedContent(editor, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "editor") { e ->
                 // the tool fading out gives up the dock at once (the next tool may have nothing to put there)
@@ -1497,6 +1509,7 @@ fun ColorWheel(label: String, w: Wheel, modifier: Modifier, onLive: (Wheel) -> U
     LaunchedEffect(w) { if (!dragging) cur = w }
     val live by rememberUpdatedState(onLive)
     val commit by rememberUpdatedState(onCommit)
+    val cancelLive by rememberUpdatedState(LocalDragCancel.current)
     val lastTap = remember { longArrayOf(0L) }
     val disc = K.SurfaceHigh
     val cross = K.OutlineVar
@@ -1537,10 +1550,12 @@ fun ColorWheel(label: String, w: Wheel, modifier: Modifier, onLive: (Wheel) -> U
             // relative drag: the puck moves with the finger, with fine sensitivity
             var px = cur.x; var py = cur.y
             var last = down.position
-            while (true) {
+            var moved = false
+            var released = false
+            try { while (true) {
                 val ev = awaitPointerEvent()
                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                if (!ch.pressed) break
+                if (!ch.pressed) { released = !ev.isSystemCancel(); break }
                 val d = ch.position - last
                 last = ch.position
                 px += d.x / r * 0.6f
@@ -1553,9 +1568,15 @@ fun ColorWheel(label: String, w: Wheel, modifier: Modifier, onLive: (Wheel) -> U
                 snapped = near
                 cur = cur.copy(x = px, y = py)
                 live(cur)
+                moved = true
                 ch.consume()
+            } } finally {
+                dragging = false
+                // called off, or let go where it began: nothing to save, and nothing dragged stays in the picture
+                if (!released) cur = start
+                if (moved && cur == start) cancelLive()
             }
-            dragging = false
+            if (!released) return@awaitEachGesture
             // a tap without change: no undo step, but counts as a tap (double-tap)
             if (cur != start) commit(cur) else lastTap[0] = now
         }
@@ -1577,12 +1598,13 @@ fun ColorWheel(label: String, w: Wheel, modifier: Modifier, onLive: (Wheel) -> U
 
 /**
  * Wait until the finger has moved past slop (like PropSlider): true = horizontal, the gesture is ours; false = vertical
- * or already taken by the panel's scrolling; null = released without movement (a tap).
+ * or already taken by the panel's scrolling, or by the system; null = released without movement (a tap).
  */
 private suspend fun AwaitPointerEventScope.claimHorizontal(down: PointerInputChange): Boolean? {
     while (true) {
-        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return false
-        if (!c.pressed) return null
+        val ev = awaitPointerEvent()
+        val c = ev.changes.firstOrNull { it.id == down.id } ?: return false
+        if (!c.pressed) return if (ev.isSystemCancel()) false else null
         if (c.isConsumed) return false
         val dx = abs(c.position.x - down.position.x)
         val dy = abs(c.position.y - down.position.y)
@@ -1657,6 +1679,7 @@ fun HslCurveEditor(
     val node by rememberUpdatedState(n)
     val live by rememberUpdatedState(onLive)
     val commit by rememberUpdatedState(onCommit)
+    val cancelLive by rememberUpdatedState(LocalDragCancel.current)
     fun with(node: GradeNode, p: List<Pair<Float, Float>>) = node.copy(hsl = node.hsl.with(kind, HslCurve(p)))
     fun heightAt(p: List<Pair<Float, Float>>, x: Float): Float {
         if (p.isEmpty()) return 0.5f
@@ -1725,6 +1748,7 @@ fun HslCurveEditor(
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         fun toCurve(o: Offset) = (o.x / size.width).coerceIn(0f, 1f) to (1f - o.y / size.height).coerceIn(0f, 1f)
+                        val before = pts
                         var list = pts.sortedBy { it.first }.toMutableList()
                         fun dist(i: Int) = hypot(list[i].first * size.width - down.position.x, (1 - list[i].second) * size.height - down.position.y)
                         val hit = list.indices.minByOrNull { dist(it) }?.takeIf { dist(it) < 24.dp.toPx() }
@@ -1755,10 +1779,11 @@ fun HslCurveEditor(
                         dragging = true
                         live(with(node, pts))
                         var moved = false
-                        while (true) {
+                        var released = false
+                        try { while (true) {
                             val ev = awaitPointerEvent()
                             val c = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!c.pressed) break
+                            if (!c.pressed) { released = !ev.isSystemCancel(); break }
                             // a tap on a point doesn't nudge it: it moves once the finger has really moved
                             if (!moved && (c.position - down.position).getDistance() < viewConfiguration.touchSlop) { c.consume(); continue }
                             moved = true
@@ -1779,8 +1804,12 @@ fun HslCurveEditor(
                             pts = list.toList()
                             live(with(node, pts))
                             c.consume()
+                        } } finally {
+                            dragging = false
+                            // (called off: the curve as it was, without a point the finger had just added)
+                            if (!released) { pts = before; active = null; cancelLive() }
                         }
-                        dragging = false
+                        if (!released) return@awaitEachGesture
                         // double tap on a point: delete it (not the luma/saturation axes' end points)
                         if (!moved && hit != null) {
                             val now = down.uptimeMillis
@@ -1863,6 +1892,7 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
     val channel by rememberUpdatedState(ch)
     val live by rememberUpdatedState(onLive)
     val commit by rememberUpdatedState(onCommit)
+    val cancelLive by rememberUpdatedState(LocalDragCancel.current)
     val colors = listOf(Color(0xFFE2E2E9), Color(0xFFFF6B6B), Color(0xFF6BDB8B), Color(0xFF6BA7FF))
     // the last tap on a point (time, index): a second tap on the same point soon after deletes it
     // (per channel: a tap on Y and then on the same point in R must not count as a double tap)
@@ -1883,6 +1913,7 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         fun toCurve(o: Offset) = (o.x / size.width).coerceIn(0f, 1f) to (1f - o.y / size.height).coerceIn(0f, 1f)
+                        val before = pts
                         var list = pts.toMutableList()
                         val hit = list.indices.minByOrNull { i -> hypot(list[i].first * size.width - down.position.x, (1 - list[i].second) * size.height - down.position.y) }
                             ?.takeIf { i -> hypot(list[i].first * size.width - down.position.x, (1 - list[i].second) * size.height - down.position.y) < 24.dp.toPx() }
@@ -1917,10 +1948,11 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
                         dragging = true
                         live(with(node, channel, Curve(pts)))
                         var moved = false
-                        while (true) {
+                        var released = false
+                        try { while (true) {
                             val ev = awaitPointerEvent()
                             val c = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!c.pressed) break
+                            if (!c.pressed) { released = !ev.isSystemCancel(); break }
                             // a tap on a point doesn't nudge it: it moves once the finger has really moved
                             if (!moved && (c.position - down.position).getDistance() < viewConfiguration.touchSlop) { c.consume(); continue }
                             moved = true
@@ -1941,8 +1973,12 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
                             pts = list.toList()
                             live(with(node, channel, Curve(pts)))
                             c.consume()
+                        } } finally {
+                            dragging = false
+                            // (called off: the curve as it was, without a point the finger had just added)
+                            if (!released) { pts = before; active = null; cancelLive() }
                         }
-                        dragging = false
+                        if (!released) return@awaitEachGesture
                         // double tap on a point: delete it (not the end points)
                         if (!moved && hit != null) {
                             val now = down.uptimeMillis

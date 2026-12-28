@@ -544,7 +544,9 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
             // the text's look: size, color, its own opacity, font, weight, spacing
             PanelCard(Modifier.padding(top = 10.dp)) {
             PropSlider(
-                stringResource(R.string.titleui_size), p.textSize, 8f, titleSizeMax(p.seqH), sizeFor(look.template, p.seqH).roundToInt().toFloat(), { "%.0f px".format(it) }, "size", curve = 2f,
+                stringResource(R.string.titleui_size), p.textSize, 8f, titleSizeMax(p.seqH),
+                // (reset: the size a new title gets – by the shorter side, or it ran off both sides of a portrait frame)
+                se.gendut.klipp.engine.titleSize(look.template, p.seqW.toDouble(), p.seqH.toDouble()).roundToInt().toFloat(), { "%.0f px".format(it) }, "size", curve = 2f,
                 onLive = { v -> state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(textSize = v)) },
             ) { backend.setTitle(p.id, size = it); state.endLiveSoon() }
             SectionLabel(stringResource(R.string.titleui_text_color))

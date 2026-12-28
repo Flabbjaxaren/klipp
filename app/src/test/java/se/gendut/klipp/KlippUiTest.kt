@@ -298,6 +298,50 @@ class KlippUiTest {
         rule.onNodeWithTag("sourceText").assertExists()
     }
 
+    /** Transcribed again (from the timeline, say) while a sentence is marked, with fewer sentences: the view crashed. */
+    @Test
+    fun aShorterNewTranscriptLetsGoOfTheMarkedSentence() {
+        val state = EditorState()
+        val media = se.gendut.klipp.engine.MediaInfo(
+            id = 1, name = "intervju.mp4", path = null, duration = 30.0, hasVideo = true, hasAudio = true,
+            width = 1920, height = 1080, fps = 25.0, markIn = null, markOut = null, words = 3,
+        )
+        fun line(a: Double, b: Double, t: String) = se.gendut.klipp.engine.SpeechLine(a, b, t)
+        var now = listOf(line(1.0, 1.4, "Vi"), line(1.4, 2.3, "åker."), line(3.0, 4.5, "Havet."), line(9.0, 9.5, "Slut"))
+        val rev = androidx.compose.runtime.mutableIntStateOf(0)
+        val marks = ArrayList<Pair<Double?, Double?>>()
+        val text = object : SourceText {
+            override val revision get() = rev.intValue
+            override suspend fun words() = now
+            override fun transcribe(context: android.content.Context, pick: SpeechPick) {}
+        }
+        rule.setContent {
+            KlippTheme {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val src = androidx.compose.runtime.remember { se.gendut.klipp.engine.SourcePlayback(ctx) }
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
+                    SourcePanel(media, android.net.Uri.parse("file:///none.mp4"), src, state, setMarks = { a, b -> marks += a to b },
+                        edit = { _, done -> done() }, onClose = {}, text = text)
+                }
+            }
+        }
+        rule.onNodeWithTag("source:text").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("src:s2").performClick()
+        rule.waitForIdle()
+        val had = marks.size
+        rule.runOnIdle { now = now.take(3); rev.intValue++ }
+        rule.waitForIdle()
+        rule.onNodeWithTag("src:s2").assertDoesNotExist()
+        rule.onNodeWithTag("src:s1").assertExists()
+        assertEquals("the In and Out marks stay", had, marks.size)
+        // the next tap marks that sentence alone, not a stretch from the one that is gone
+        rule.onNodeWithTag("src:s0").performClick()
+        rule.waitForIdle()
+        assertEquals(0.88, marks.last().first!!, 1e-6)
+        assertTrue(marks.last().second!! < 3.0)
+    }
+
     @Test
     fun copyActionSendsSelectedClip() {
         val state = EditorState()

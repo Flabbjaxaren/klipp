@@ -140,8 +140,13 @@ data class Qualifier(
             return Qualifier(true, h * 360f, 36f, (sat - 0.25f).coerceAtLeast(0f), (sat + 0.25f).coerceAtMost(1f), (l - 0.25f).coerceAtLeast(0f), (l + 0.25f).coerceAtMost(1f), 0.08f)
         }
 
-        /** Hue (0..1), saturation and lightness (HSL). Same as the shader's toHsl. */
-        fun hsl(r: Float, g: Float, b: Float): Triple<Float, Float, Float> {
+        /**
+         * Hue (0..1), saturation and lightness (HSL) of the color as the ranges can name it: within 0..1. The nodes don't
+         * clamp, so highlights lifted by an earlier node come in above 1 – beyond a range that ends at 1, and with a
+         * saturation without meaning (even a range over everything left them out). Same as the shaders' keyOf.
+         */
+        fun hsl(r0: Float, g0: Float, b0: Float): Triple<Float, Float, Float> {
+            val r = r0.coerceIn(0f, 1f); val g = g0.coerceIn(0f, 1f); val b = b0.coerceIn(0f, 1f)
             val mx = max(r, max(g, b)); val mn = min(r, min(g, b))
             val l = (mx + mn) * 0.5f
             val d = mx - mn
@@ -1541,7 +1546,7 @@ float band(float v, float lo, float hi, float soft) {
 float keyOf(vec3 inRgb) {
   float k = 1.0;
   if (uUseQual > 0.5) {
-    vec3 hsl = toHsl(inRgb);
+    vec3 hsl = toHsl(clamp(inRgb, 0.0, 1.0));
     float kh = 1.0;
     if (uQualHue.y < 0.5) {
       float dh = abs(fract(hsl.x - uQualHue.x + 0.5) - 0.5);

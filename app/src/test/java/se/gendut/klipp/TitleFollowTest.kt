@@ -12,7 +12,11 @@ import se.gendut.klipp.engine.ClipGrade
 import se.gendut.klipp.engine.ClipSnap
 import se.gendut.klipp.engine.Follow
 import se.gendut.klipp.engine.GradeNode
+import se.gendut.klipp.engine.MediaInfo
+import se.gendut.klipp.engine.SequenceSnap
+import se.gendut.klipp.engine.Snapshot
 import se.gendut.klipp.engine.TitleFollow
+import se.gendut.klipp.engine.TrackSnap
 import se.gendut.klipp.engine.around
 import se.gendut.klipp.engine.fromFrame
 import se.gendut.klipp.engine.toFrame
@@ -117,6 +121,39 @@ class TitleFollowTest {
         // the clip's center lands at its position
         val m = c.toFrame(0.5f, 0.5f, 1920, 1080)
         assertEquals(1200f / 1920f, m[0], 1e-5f); assertEquals(400f / 1080f, m[1], 1e-5f)
+    }
+
+    /** A portrait clip in a landscape project is a strip in the middle: a fifth of its width is a fifth of the strip's. */
+    @Test fun aPortraitClipsObjectIsFollowedAcrossItsOwnStrip() {
+        val o = TitleFollow.offsetOf(Follow(7, 1), clip, grade, 10.4, 11.2, 1920, 1080, 9f / 16f)!!
+        assertEquals(0.2f * 607.5f / 1920f, o[0], 1e-4f)
+        assertEquals("as high as the frame", -0.04f, o[1], 1e-5f)
+        // a clip wider than the project: as wide as the frame, less high
+        val wide = TitleFollow.offsetOf(Follow(7, 1), clip, grade, 10.4, 11.2, 1080, 1920, 16f / 9f)!!
+        assertEquals(0.2f, wide[0], 1e-5f)
+        assertEquals(-0.04f * 607.5f / 1920f, wide[1], 1e-4f)
+    }
+
+    /** The box drawn around an object in a portrait clip reaches the tracker as that place in the clip's picture. */
+    @Test fun aBoxOnAPortraitClipIsFoundInItsOwnPicture() {
+        val film = MediaInfo(1, "a", null, 10.0, true, true, 1080, 1920, 25.0, null, null)
+        fun publish(media: List<MediaInfo>) = TitleFollow.publish(mapOf(42L to Follow(7, 1)), mapOf(7L to grade),
+            Snapshot(0.0, 25.0, false, false, media, SequenceSnap(1920, 1080, 14.0, listOf(TrackSnap(1, "V1", false, false, listOf(clip))), emptyList())))
+        try {
+            publish(listOf(film))
+            // a quarter of the strip right of the middle, a tenth of the strip wide
+            val strip = 607.5f / 1920f
+            val b = TitleFollow.toClip(7, 11.0, 0.5f + 0.25f * strip, 0.4f, 0.1f * strip, 0.05f)!!
+            for ((want, got) in listOf(0.75f, 0.4f, 0.1f, 0.05f).zip(b.toList())) assertEquals(want, got, 1e-4f)
+            val p = TitleFollow.pointToClip(7, 11.0, 0.5f + 0.25f * strip, 0.4f)!!
+            assertEquals(0.75f, p[0], 1e-4f); assertEquals(0.4f, p[1], 1e-4f)
+            assertEquals("the title goes by the same shape", 0.2f * strip, TitleFollow.offset(42, 10.4, 11.2, 1920, 1080)!![0], 1e-4f)
+            // a file whose size isn't known is taken to fill the frame
+            publish(listOf(film.copy(width = 0, height = 0)))
+            assertEquals(0.75f, TitleFollow.pointToClip(7, 11.0, 0.75f, 0.4f)!![0], 1e-5f)
+        } finally {
+            TitleFollow.publish(emptyMap(), emptyMap(), null)
+        }
     }
 
     @Test fun followChoicesAreSavedAndOldLinksRead() {

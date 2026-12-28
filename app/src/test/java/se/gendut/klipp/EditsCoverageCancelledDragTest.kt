@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -136,6 +137,25 @@ class EditsCoverageCancelledDragTest {
         cancelled("scale") { assertTrue(st.live!!.scale > 200f) }
         assertTrue("nothing saved: ${fake.log}", fake.log.isEmpty())
         assertNull("no live scale left in the picture", st.live)
+    }
+
+    @Test fun aTitlesSizeGoesBack() {
+        fake.p = fake.p.copy(title = "Hej", name = "Hej", textSize = 97f)
+        st.openTab = "titleTab:1"
+        open()
+        cancelled("size") { assertTrue(st.live!!.textSize > 200f) }
+        assertTrue("nothing saved: ${fake.log}", fake.log.isEmpty())
+        assertNull("no live size left in the picture", st.live)
+    }
+
+    /** Two taps on the size in a portrait project: the size a new title gets there, by the shorter side. */
+    @Test fun aPortraitTitlesSizeIsResetToItsOwn() {
+        fake.p = fake.p.copy(title = "Hej", name = "Hej", textSize = 60f, seqW = 1080, seqH = 1920)
+        st.openTab = "titleTab:1"
+        open()
+        rule.onNodeWithTag("prop:size").performScrollTo().performTouchInput { doubleClick(Offset(width * 0.2f, height / 2f)) }
+        rule.waitForIdle()
+        assertEquals(listOf("settitle null 97.0 null null"), fake.log)
     }
 
     @Test fun aMasksPlaceGoesBackAndIsNotSavedByTheNextChange() {

@@ -35,13 +35,16 @@ data class CornerPin(val quad: FloatArray, val track: PinTrack? = null) {
  * The corners' tracking on clip [clip]: at timeline time [refT] the corners were at [corners] in the clip's own
  * picture (fractions, before stabilization and the clip's motion); each corner follows its window in [wins] (a small
  * tracked window just inside the corner) – the corner keeps its place relative to the window as it moves, grows and turns.
+ * [aspect]: the shape (width / height) of the clip's picture, which is fitted inside the frame. Null: a track saved before
+ * this was kept, its fractions taken of the whole frame – read so, the pin stays where it was put.
  */
-data class PinTrack(val clip: Long, val refT: Double, val corners: FloatArray, val wins: List<Window>) {
+data class PinTrack(val clip: Long, val refT: Double, val corners: FloatArray, val wins: List<Window>, val aspect: Float? = null) {
     fun toJson(): JSONObject = JSONObject().put("clip", clip).put("t", refT)
         .put("c", JSONArray().also { a -> corners.forEach { a.put(it.toDouble()) } })
         .put("w", JSONArray().also { a -> wins.forEach { a.put(it.toJson()) } })
+        .apply { aspect?.let { put("a", it.toDouble()) } }
 
-    override fun equals(other: Any?) = other is PinTrack && other.clip == clip && other.refT == refT && other.corners.contentEquals(corners) && other.wins == wins
+    override fun equals(other: Any?) = other is PinTrack && other.clip == clip && other.refT == refT && other.corners.contentEquals(corners) && other.wins == wins && other.aspect == aspect
     override fun hashCode() = (clip.hashCode() * 31 + refT.hashCode()) * 31 + corners.contentHashCode()
 
     companion object {
@@ -49,7 +52,8 @@ data class PinTrack(val clip: Long, val refT: Double, val corners: FloatArray, v
             if (o == null) return null
             val c = o.optJSONArray("c")?.takeIf { it.length() == 8 } ?: return null
             val w = o.optJSONArray("w")?.takeIf { it.length() == 4 } ?: return null
-            return PinTrack(o.optLong("clip"), o.optDouble("t"), FloatArray(8) { c.optDouble(it).toFloat() }, (0 until 4).map { Window.fromJson(w.optJSONObject(it)) })
+            return PinTrack(o.optLong("clip"), o.optDouble("t"), FloatArray(8) { c.optDouble(it).toFloat() }, (0 until 4).map { Window.fromJson(w.optJSONObject(it)) },
+                o.optDouble("a").toFloat().takeIf { it.isFinite() && it > 0f })
         }
     }
 }
@@ -66,7 +70,9 @@ object CornerPins {
         val c = clip(tr.clip, t) ?: return null
         val g = grade(tr.clip)
         val src = c.sourceAt(t); val ref = (clip(tr.clip, tr.refT) ?: c).sourceAt(tr.refT)
-        val st = g?.stab?.transform(src, w.toFloat(), h.toFloat())
+        // (the picture as it is fitted in the frame)
+        val (pw, ph) = fitIn(tr.aspect, w, h)
+        val st = g?.stab?.transform(src, pw, ph)
         val ct = c.at(t)
         val out = FloatArray(8)
         for (i in 0 until 4) {
@@ -76,16 +82,16 @@ object CornerPins {
             if (k != null) {
                 val a = k.at(ref); val b = k.at(src)
                 // the corner relative to the window's center (pixels, so the turn is round), moved, scaled and turned with it
-                val ax = (win.cx + a[0]) * w; val ay = (win.cy + a[1]) * h
-                val bx = (win.cx + b[0]) * w; val by = (win.cy + b[1]) * h
+                val ax = (win.cx + a[0]) * pw; val ay = (win.cy + a[1]) * ph
+                val bx = (win.cx + b[0]) * pw; val by = (win.cy + b[1]) * ph
                 val s = if (a[2] > 1e-4f) b[2] / a[2] else 1f
                 val th = (b[3] - a[3]).toDouble()
-                val dx = u * w - ax; val dy = v * h - ay
-                u = (bx + s * (dx * cos(th) - dy * sin(th)).toFloat()) / w
-                v = (by + s * (dx * sin(th) + dy * cos(th)).toFloat()) / h
+                val dx = u * pw - ax; val dy = v * ph - ay
+                u = (bx + s * (dx * cos(th) - dy * sin(th)).toFloat()) / pw
+                v = (by + s * (dx * sin(th) + dy * cos(th)).toFloat()) / ph
             }
-            val p = st?.let { stab(it, u, v, w, h) } ?: floatArrayOf(u, v)
-            val f = ct.toFrame(p[0], p[1], w, h)
+            val p = st?.let { stab(it, u, v, pw, ph) } ?: floatArrayOf(u, v)
+            val f = ct.toFrame(p[0], p[1], w, h, tr.aspect)
             out[2 * i] = f[0]; out[2 * i + 1] = f[1]
         }
         return out

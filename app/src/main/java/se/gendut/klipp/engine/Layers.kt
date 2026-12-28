@@ -657,6 +657,8 @@ object TitleFollow {
         internal val follows: Map<Long, Follow> = emptyMap(), internal val grades: Map<Long, ClipGrade> = emptyMap(),
         internal val clips: Map<Long, ClipSnap> = emptyMap(), val width: Int = 1920, val height: Int = 1080,
         internal val pins: Map<Long, CornerPin> = emptyMap(),
+        /** The clips' pictures' shapes (width / height, by clip): one of another shape than the frame is fitted inside it. */
+        internal val aspects: Map<Long, Float> = emptyMap(),
     )
 
     @Volatile var now = Data()
@@ -670,8 +672,11 @@ object TitleFollow {
 
     fun publish(follows: Map<Long, Follow>, grades: Map<Long, ClipGrade>, snapshot: Snapshot?, pins: Map<Long, CornerPin> = emptyMap()) {
         val q = snapshot?.sequence?.takeIf { it.width > 0 && it.height > 0 }
+        val shapes = snapshot?.media.orEmpty().filter { it.width > 0 && it.height > 0 }.associate { it.id to it.width.toFloat() / it.height }
+        val aspects = HashMap<Long, Float>()
+        for (c in snapshot?.sequence?.video.orEmpty().flatMap { it.clips }) if (c.text == null) shapes[c.item]?.let { aspects[c.id] = it }
         now = Data(HashMap(follows), HashMap(grades), snapshot?.playable()?.sequence?.video.orEmpty().flatMap { it.clips }.associateBy { it.id },
-            q?.width ?: now.width, q?.height ?: now.height, HashMap(pins))
+            q?.width ?: now.width, q?.height ?: now.height, HashMap(pins), aspects)
         revision++
     }
 
@@ -683,6 +688,9 @@ object TitleFollow {
 
     fun hasPin(title: Long, d: Data = now) = d.pins.containsKey(title)
 
+    /** The shape of clip [clip]'s picture (width / height); null = not known (it is then taken to fill the frame). */
+    fun aspectOf(clip: Long, d: Data = now): Float? = d.aspects[clip]
+
     /** [pinQuad] in the sequence's own size. */
     fun pinQuad(title: Long, t: Double, d: Data = now): FloatArray? = pinQuad(title, t, d.width, d.height, d)
 
@@ -690,9 +698,11 @@ object TitleFollow {
     fun pointToClip(clip: Long, t: Double, fx: Float, fy: Float): FloatArray? {
         val d = now
         val c0 = d.clips[clip] ?: return null
-        val p = c0.at(t).fromFrame(fx, fy, d.width, d.height)
-        val st = d.grades[clip]?.stab?.transform(c0.sourceAt(t), d.width.toFloat(), d.height.toFloat())
-        return st?.let { unstab(it, p[0], p[1], d.width, d.height) } ?: p
+        val aspect = aspectOf(clip, d)
+        val (pw, ph) = fitIn(aspect, d.width, d.height)
+        val p = c0.at(t).fromFrame(fx, fy, d.width, d.height, aspect)
+        val st = d.grades[clip]?.stab?.transform(c0.sourceAt(t), pw, ph)
+        return st?.let { unstab(it, p[0], p[1], pw, ph) } ?: p
     }
 
     /**
@@ -703,12 +713,16 @@ object TitleFollow {
         val d = now
         val c0 = d.clips[clip] ?: return null
         val c = c0.at(t)
-        val p = c.fromFrame(cx, cy, d.width, d.height)
+        // (the picture as it is fitted in the frame: a portrait clip in a landscape project is a strip in the middle – taken
+        // for the whole frame, the tracker was sent to another place in the picture than the box was drawn around)
+        val aspect = aspectOf(clip, d)
+        val (pw, ph) = fitIn(aspect, d.width, d.height)
+        val p = c.fromFrame(cx, cy, d.width, d.height, aspect)
         // a stabilized clip: back through the stabilization too (the tracker sees the shaky original)
-        val st = d.grades[clip]?.stab?.transform(c0.sourceAt(t), d.width.toFloat(), d.height.toFloat())
-        val q = st?.let { unstab(it, p[0], p[1], d.width, d.height) } ?: p
+        val st = d.grades[clip]?.stab?.transform(c0.sourceAt(t), pw, ph)
+        val q = st?.let { unstab(it, p[0], p[1], pw, ph) } ?: p
         val k = (c.scale / 100.0).toFloat().coerceAtLeast(1e-3f) * (st?.let { scaleOf(it) } ?: 1f)
-        return floatArrayOf(q[0], q[1], rx / k, ry / k)
+        return floatArrayOf(q[0], q[1], rx * d.width / pw / k, ry * d.height / ph / k)
     }
 
     /**
@@ -717,7 +731,7 @@ object TitleFollow {
      */
     fun offset(title: Long, start: Double, t: Double, w: Int, h: Int, d: Data = now): FloatArray? {
         val f = d.follows[title] ?: return null
-        return offsetOf(f, d.clips[f.clip] ?: return null, d.grades[f.clip] ?: return null, start, t, w, h) { x -> pieceAt(f.clip, x, d) }
+        return offsetOf(f, d.clips[f.clip] ?: return null, d.grades[f.clip] ?: return null, start, t, w, h, aspectOf(f.clip, d)) { x -> pieceAt(f.clip, x, d) }
     }
 
     /**
@@ -745,9 +759,10 @@ object TitleFollow {
      * Pure computation (testable): where the object is in the finished [w]×[h] picture at [t] compared with the
      * title's start [start] – the tracked window's center in the clip's own picture, then through the clip's position,
      * scale and rotation (with keyframes) at each time, so a zoom or move made in the app is followed too. Scale and
-     * turn include both the object's and the clip's.
+     * turn include both the object's and the clip's. [aspect]: the shape of the clip's picture, fitted inside the frame
+     * (null: it fills it) – on a portrait clip the title went three times as far across a landscape frame as the object.
      */
-    fun offsetOf(f: Follow, c: ClipSnap, g: ClipGrade, start: Double, t: Double, w: Int, h: Int, pieceAt: (Double) -> ClipSnap? = { c }): FloatArray? {
+    fun offsetOf(f: Follow, c: ClipSnap, g: ClipGrade, start: Double, t: Double, w: Int, h: Int, aspect: Float? = null, pieceAt: (Double) -> ClipSnap? = { c }): FloatArray? {
         val win = g.nodes.firstOrNull { it.id == f.node }?.win ?: return null
         val track = win.track ?: return null
         // (each time from the piece of the clip it falls in – the same as [c] unless the clip was split)
@@ -756,10 +771,11 @@ object TitleFollow {
         val a = track.at(src(start)); val b = track.at(src(t))
         val ca = at(start).at(start); val cb = at(t).at(t)
         // a stabilized clip: the object as it shows after the stabilization (the track is in the shaky original)
-        val sa = g.stab?.transform(src(start), w.toFloat(), h.toFloat()); val sb = g.stab?.transform(src(t), w.toFloat(), h.toFloat())
-        val ua = floatArrayOf(win.cx + a[0], win.cy + a[1]).let { u -> sa?.let { stab(it, u[0], u[1], w, h) } ?: u }
-        val ub = floatArrayOf(win.cx + b[0], win.cy + b[1]).let { u -> sb?.let { stab(it, u[0], u[1], w, h) } ?: u }
-        val pa = ca.toFrame(ua[0], ua[1], w, h); val pb = cb.toFrame(ub[0], ub[1], w, h)
+        val (pw, ph) = fitIn(aspect, w, h)
+        val sa = g.stab?.transform(src(start), pw, ph); val sb = g.stab?.transform(src(t), pw, ph)
+        val ua = floatArrayOf(win.cx + a[0], win.cy + a[1]).let { u -> sa?.let { stab(it, u[0], u[1], pw, ph) } ?: u }
+        val ub = floatArrayOf(win.cx + b[0], win.cy + b[1]).let { u -> sb?.let { stab(it, u[0], u[1], pw, ph) } ?: u }
+        val pa = ca.toFrame(ua[0], ua[1], w, h, aspect); val pb = cb.toFrame(ub[0], ub[1], w, h, aspect)
         val stabK = if (sa != null && sb != null) scaleOf(sb) / scaleOf(sa) else 1f
         val stabR = if (sa != null && sb != null) turnOf(sb) - turnOf(sa) else 0f
         val ks = if (f.scale && a[2] > 1e-4f && ca.scale > 1e-3) (b[2] / a[2]) * (cb.scale / ca.scale).toFloat() * stabK else 1f
@@ -1007,8 +1023,8 @@ class MotionMatrix(private val c: ClipSnap, private val w: Int, private val h: I
 
 /**
  * A point in the clip's own picture ([u], [v]: fractions, y down) → where it lands in the [w]×[h] frame (fractions)
- * with the clip's position, scale and rotation (clockwise), as [MotionMatrix] places it. The clip is taken to fill
- * the frame (as the tracked windows assume).
+ * with the clip's position, scale and rotation (clockwise), as [MotionMatrix] places it. [aspect]: the shape of
+ * the clip's picture, fitted inside the frame ([fitIn]); null = it fills the frame.
  */
 fun ClipSnap.toFrame(u: Float, v: Float, w: Int, h: Int, aspect: Float? = null): FloatArray {
     val k = (scale / 100.0).toFloat()
@@ -1021,13 +1037,14 @@ fun ClipSnap.toFrame(u: Float, v: Float, w: Int, h: Int, aspect: Float? = null):
 }
 
 /** A point in the clip's picture (fractions) through the stabilization [t] (pixels around the center, y down). */
-fun stab(t: Affine, u: Float, v: Float, w: Int, h: Int): FloatArray {
+fun stab(t: Affine, u: Float, v: Float, w: Float, h: Float): FloatArray {
     val q = t.map((u - 0.5f) * w, (v - 0.5f) * h)
     return floatArrayOf(q[0] / w + 0.5f, q[1] / h + 0.5f)
 }
+fun stab(t: Affine, u: Float, v: Float, w: Int, h: Int): FloatArray = stab(t, u, v, w.toFloat(), h.toFloat())
 
 /** The inverse of [stab]. */
-fun unstab(t: Affine, u: Float, v: Float, w: Int, h: Int): FloatArray = stab(t.inverse(), u, v, w, h)
+fun unstab(t: Affine, u: Float, v: Float, w: Float, h: Float): FloatArray = stab(t.inverse(), u, v, w, h)
 
 /** The stabilization's scale and turn (radians, clockwise on screen) in a frame. */
 fun scaleOf(t: Affine): Float = kotlin.math.hypot(t.a, t.c)
@@ -1408,15 +1425,26 @@ object Fonts {
         // ([displayName]: the test bridge's import of a file by path, which has no display name of its own)
         val raw = displayName ?: context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Typsnitt.ttf"
         val ext = raw.substringAfterLast('.', "ttf").lowercase().takeIf { it == "ttf" || it == "otf" } ?: "ttf"
-        // (cleaned as the LUT import and a package's import clean a name: a name this import kept with a space or a
-        // dot at its ends was cleaned to another name when the project's package came back, and the font went in again)
-        val name = LutStore.importName(raw, "Typsnitt")
+        val name = storedName(dir!!, raw) { context.contentResolver.openInputStream(uri) ?: error("the file cannot be read") }
         val input = context.contentResolver.openInputStream(uri) ?: error("the file cannot be read")
         input.use { install(dir!!, name, ext, it) }
         cache.keys.removeAll { it.startsWith("$name|") }
         if (name !in custom) custom += name
         return name
     }
+
+    /**
+     * The name the picked font [raw] is stored under in [dir]: cleaned as the LUT import and a package's import clean a
+     * name (one kept with a space or a dot at its ends was cleaned to another name when the project's package came back,
+     * and the font went in again). A long name cut short may be another font's, which titles use by that name: it stays,
+     * and this one gets a name of its own ([LutStore.apart]). [open] gives the picked file from its start.
+     */
+    internal fun storedName(dir: java.io.File, raw: String, open: () -> java.io.InputStream): String =
+        LutStore.apart(LutStore.importName(raw, "Typsnitt"), raw.substringBeforeLast('.')) { n ->
+            // (both extensions: [install] removes the other one's file)
+            listOf("ttf", "otf").map { java.io.File(dir, "$n.$it") }
+                .any { f -> f.exists() && !open().use { LutStore.sameBytes(f, it) } }
+        }
 
     private const val IMPORT_PREFIX = ".import-"
 

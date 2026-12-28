@@ -97,6 +97,13 @@ val LocalColorDock = staticCompositionLocalOf<ColorDock?> { null }
 val LocalToolShown = compositionLocalOf { true }
 
 /**
+ * What a control here does when its drag is called off (the system took the gesture, see [isSystemCancel], or the
+ * control left the screen under the finger): the color page puts the saved grade back in the picture. The dragged value
+ * stayed there, and went along into the next change saved. Nothing where a control handles it itself.
+ */
+val LocalDragCancel = compositionLocalOf<() -> Unit> { {} }
+
+/**
  * Where the tool's scrolling ends: above the bar where the dock shows the tool's main control (nothing scrolls behind
  * it), else at the page's bottom.
  */
@@ -117,9 +124,11 @@ fun ToolFooter(content: @Composable () -> Unit) {
     }
     val latest = rememberUpdatedState(content)
     val shown = LocalToolShown.current
+    // (the dock lies outside the tool: a control there calls off its drag as one in the tool does)
+    val dragCancel = rememberUpdatedState(LocalDragCancel.current)
     DisposableEffect(dock, shown) {
         if (!shown) return@DisposableEffect onDispose { }
-        val c: @Composable () -> Unit = { latest.value() }
+        val c: @Composable () -> Unit = { CompositionLocalProvider(LocalDragCancel provides dragCancel.value) { latest.value() } }
         dock.content = c
         onDispose { if (dock.content === c) dock.content = null }
     }
@@ -413,6 +422,7 @@ fun RangeBar(
     androidx.compose.runtime.LaunchedEffect(lo, hi) { if (!dragging) cur = lo to hi }
     val live by rememberUpdatedState(onLive)
     val commit by rememberUpdatedState(onCommit)
+    val cancelLive by rememberUpdatedState(LocalDragCancel.current)
     val lastTap = remember { longArrayOf(0L) }
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(Modifier.fillMaxWidth().height(20.dp).helpOnLongPress(label, HelpTexts.of(tag)), verticalAlignment = Alignment.CenterVertically) {
@@ -441,8 +451,11 @@ fun RangeBar(
                         // horizontal: ours; vertical: the page scrolls; let go without moving: a tap
                         var claimed: Boolean? = null
                         while (claimed == null) {
-                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                            val ev = awaitPointerEvent()
+                            val c = ev.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                             if (!c.pressed) {
+                                // (taken by the system: no tap)
+                                if (ev.isSystemCancel()) return@awaitEachGesture
                                 val now = System.currentTimeMillis()
                                 if (now - lastTap[0] < 320) {
                                     lastTap[0] = 0
@@ -463,22 +476,32 @@ fun RangeBar(
                             else if (dy > viewConfiguration.touchSlop) return@awaitEachGesture
                         }
                         dragging = true
-                        while (true) {
-                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (!c.pressed) break
-                            val x = at(c.position.x)
-                            cur = when (part) {
-                                0 -> x.coerceIn(0f, h0 - gap) to h0
-                                1 -> l0 to x.coerceIn(l0 + gap, 1f)
-                                else -> {
-                                    val d = (x - x0).coerceIn(-l0, 1f - h0)
-                                    (l0 + d) to (h0 + d)
+                        var released = false
+                        var moved = false
+                        try {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!c.pressed) { released = !ev.isSystemCancel(); break }
+                                val x = at(c.position.x)
+                                cur = when (part) {
+                                    0 -> x.coerceIn(0f, h0 - gap) to h0
+                                    1 -> l0 to x.coerceIn(l0 + gap, 1f)
+                                    else -> {
+                                        val d = (x - x0).coerceIn(-l0, 1f - h0)
+                                        (l0 + d) to (h0 + d)
+                                    }
                                 }
+                                live(cur.first, cur.second)
+                                moved = true
+                                c.consume()
                             }
-                            live(cur.first, cur.second)
-                            c.consume()
+                        } finally {
+                            dragging = false
+                            // called off, or let go where it began: nothing to save, and nothing dragged stays in the picture
+                            if (!released) cur = l0 to h0
+                            if (moved && cur == l0 to h0) cancelLive()
                         }
-                        dragging = false
                         if (cur != l0 to h0) commit(cur.first, cur.second)
                     }
                 },
@@ -504,6 +527,7 @@ fun HueRangeBar(
     androidx.compose.runtime.LaunchedEffect(center, width) { if (!dragging) cur = center to width }
     val live by rememberUpdatedState(onLive)
     val commit by rememberUpdatedState(onCommit)
+    val cancelLive by rememberUpdatedState(LocalDragCancel.current)
     val lastTap = remember { longArrayOf(0L) }
     val hues = remember { Brush.horizontalGradient((0..12).map { i -> Color(android.graphics.Color.HSVToColor(floatArrayOf(i * 30f % 360f, 0.8f, 0.85f))) }) }
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
@@ -528,8 +552,11 @@ fun HueRangeBar(
                         val widen = !all && abs(abs(o) - w0 / 2f) <= edgeDeg
                         var claimed: Boolean? = null
                         while (claimed == null) {
-                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                            val ev = awaitPointerEvent()
+                            val c = ev.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                             if (!c.pressed) {
+                                // (taken by the system: no tap)
+                                if (ev.isSystemCancel()) return@awaitEachGesture
                                 val now = System.currentTimeMillis()
                                 if (now - lastTap[0] < 320) { lastTap[0] = 0; haptics.confirm(); cur = c0 to 360f; commit(c0, 360f) }
                                 else {
@@ -548,21 +575,31 @@ fun HueRangeBar(
                             else if (dy > viewConfiguration.touchSlop) return@awaitEachGesture
                         }
                         dragging = true
-                        while (true) {
-                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (!c.pressed) break
-                            val d = (c.position.x - down.position.x) / w * 360f
-                            cur = if (widen) {
-                                // an edge pulled away from the center widens the window on both sides
-                                val sign = if (o >= 0f) 1f else -1f
-                                c0 to (w0 + 2f * sign * d).coerceIn(2f, 360f)
-                            } else {
-                                (((c0 + d) % 360f + 360f) % 360f) to (if (all) 360f else w0)
+                        var released = false
+                        var moved = false
+                        try {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!c.pressed) { released = !ev.isSystemCancel(); break }
+                                val d = (c.position.x - down.position.x) / w * 360f
+                                cur = if (widen) {
+                                    // an edge pulled away from the center widens the window on both sides
+                                    val sign = if (o >= 0f) 1f else -1f
+                                    c0 to (w0 + 2f * sign * d).coerceIn(2f, 360f)
+                                } else {
+                                    (((c0 + d) % 360f + 360f) % 360f) to (if (all) 360f else w0)
+                                }
+                                live(cur.first, cur.second)
+                                moved = true
+                                c.consume()
                             }
-                            live(cur.first, cur.second)
-                            c.consume()
+                        } finally {
+                            dragging = false
+                            // (as RangeBar)
+                            if (!released) cur = c0 to w0
+                            if (moved && cur == c0 to w0) cancelLive()
                         }
-                        dragging = false
                         if (cur != c0 to w0) commit(cur.first, cur.second)
                     }
                 },

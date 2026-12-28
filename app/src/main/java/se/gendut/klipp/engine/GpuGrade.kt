@@ -595,7 +595,7 @@ float band(float v, float lo, float hi, float soft) {
 float keyOf(float3 inRgb, float2 pos) {
   float k = 1.0;
   if (uUseQual > 0.5) {
-    float3 hsl = toHsl(inRgb);
+    float3 hsl = toHsl(clamp(inRgb, 0.0, 1.0));
     float kh = 1.0;
     if (uQualHue.y < 0.5) {
       float dh = abs(fract(hsl.x - uQualHue.x + 0.5) - 0.5);

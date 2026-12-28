@@ -236,6 +236,32 @@ class TrackCoverageFollowTest {
         assertNull(FollowPerson.message)
     }
 
+    /** The sheet closed and opened again while the detector works: the first search's end is not the second one's. */
+    @Test fun aSearchCalledOffDoesNotEndTheNextOne() {
+        val s = on(StageClip(1))
+        val begun = java.util.concurrent.atomic.AtomicInteger()
+        val gates = List(2) { java.util.concurrent.CountDownLatch(1) }
+        Film.onDetect = Runnable { gates.getOrNull(begun.getAndIncrement())?.await(30, java.util.concurrent.TimeUnit.SECONDS) }
+        try {
+            FollowPerson.look(ctx, s.controller, 1, 0f)
+            until("the first search works") { begun.get() == 1 }
+            FollowPerson.close()
+            FollowPerson.look(ctx, s.controller, 1, 0f)
+            until("the second search works") { begun.get() == 2 }
+            gates[0].countDown()
+            // (the first one's end reaches the main thread)
+            val end = System.nanoTime() + 500_000_000L
+            until("a while has passed") { System.nanoTime() > end || !FollowPerson.looking }
+            assertTrue("still looking", FollowPerson.looking)
+            assertNull(FollowPerson.choice)
+            gates[1].countDown()
+            until("the second search ends") { !FollowPerson.looking }
+            assertEquals(2, FollowPerson.choice!!.boxes.size)
+        } finally {
+            gates.forEach { it.countDown() }
+        }
+    }
+
     /** The choice belongs to the clip and the file it was made on. */
     @Test fun aChoiceMadeOnSomethingElseIsNotFollowed() {
         val s = on(StageClip(1))

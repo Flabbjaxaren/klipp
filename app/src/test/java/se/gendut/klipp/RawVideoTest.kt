@@ -153,4 +153,23 @@ class RawVideoTest {
         rule.onNodeWithTag("raw:addFirst").assertIsDisplayed()
         rule.onNodeWithText("Lägg till mapparna din RAW-video spelas in i", substring = true).assertIsDisplayed()
     }
+
+    /** A phone without a folder picker: the page says so (the tap took the app down). */
+    @Test fun withoutAFolderPickerTheRawTabSaysSo() {
+        val none = object : androidx.activity.result.ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>, input: I,
+                                             options: androidx.core.app.ActivityOptionsCompat?) { throw android.content.ActivityNotFoundException() }
+            }
+        }
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides none) {
+                Column { RawPanel(emptyList(), PickSort.NEWEST, 0, {}) {} }
+            }
+        }
+        rule.onNodeWithTag("raw:noPicker").assertDoesNotExist()
+        rule.onNodeWithTag("raw:addFirst").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("raw:noPicker").assertIsDisplayed()
+    }
 }

@@ -185,7 +185,47 @@ class K75PropsPictureOverlayTest {
         assertEquals("closing saves nothing more", 1, saved.size)
     }
 
+    /** The system takes the finger (a swipe from the edge, a call): nothing is saved and the saved crop shows. */
+    @Test fun aCropTheSystemCancelsIsNotSaved() {
+        openCrop()
+        drag("cropOverlay", 0.002f to 0.5f, 0.25f to 0.5f, lift = false)
+        assertNotNull("seen while dragging", gs.live)
+        rule.onNodeWithTag("cropOverlay").performTouchInput { cancel() }
+        rule.waitForIdle()
+        assertNull(crop())
+        assertTrue(saved.isEmpty())
+        assertNull(gs.live)
+        // the next drag is as any other
+        drag("cropOverlay", 0.002f to 0.5f, 0.25f to 0.5f)
+        assertBox(0.25f, 0f, 1f, 1f, crop()!!)
+    }
+
+    /** The handles go away under the finger (another tool, another clip): the picture isn't left with the unsaved crop. */
+    @Test fun aCropWhoseHandlesGoAwayMidDragLeavesNothingLive() {
+        openCrop()
+        drag("cropOverlay", 0.002f to 0.5f, 0.25f to 0.5f, lift = false)
+        assertNotNull(gs.live)
+        rule.runOnIdle { film.state.cropEdit = null }
+        rule.waitForIdle()
+        assertNull(gs.live)
+        assertNull(crop())
+        assertTrue(saved.isEmpty())
+    }
+
     // ---------------------------------------------------------------- mask
+
+    @Test fun aMaskTheSystemCancelsIsNotSaved() {
+        openMask()
+        val m = LayerMask(w = 0.4f, h = 0.4f)
+        give(mask = m)
+        drag("maskOverlay", 0.5f to 0.5f, 0.7f to 0.6f, lift = false)
+        assertNotNull("seen while dragging", gs.live)
+        rule.onNodeWithTag("maskOverlay").performTouchInput { cancel() }
+        rule.waitForIdle()
+        assertEquals(m, mask())
+        assertTrue(saved.isEmpty())
+        assertNull(gs.live)
+    }
 
     @Test fun shapingAMaskWithItsHandles() {
         openMask()
@@ -311,6 +351,35 @@ class K75PropsPictureOverlayTest {
         assertEquals(768.0, film.clip(100).x!!, 1.0)
     }
 
+    /** Called off by the system: the clip lies where it did, and the next drag starts from there. */
+    @Test fun aMoveTheSystemCancelsIsNotSavedAndTheNextStartsWhereTheClipIs() {
+        openMotion()
+        drag("motion", 0.5f to 0.5f, 0.7f to 0.3f, lift = false)
+        assertNotNull("seen while dragging", film.state.live)
+        rule.onNodeWithTag("motion").performTouchInput { cancel() }
+        rule.waitForIdle()
+        film.run {}
+        assertEquals(0, film.steps)
+        assertNull(film.clip(100).x)
+        assertNull(film.state.live)
+        drag("motion", 0.5f to 0.5f, 0.6f to 0.25f)
+        film.run {}
+        assertEquals(768.0, film.clip(100).x!!, 1.0)
+        assertEquals(180.0, film.clip(100).y!!, 1.0)
+        assertEquals(1, film.steps)
+    }
+
+    /** Larger than two fingers can make it (a crop's Fill, a typed value): moved with one finger it keeps its size. */
+    @Test fun movingAVeryLargeClipKeepsItsSize() {
+        openMotion()
+        film.run { setProps(100, scale = 1500f) }
+        rule.waitForIdle()
+        drag("motion", 0.5f to 0.5f, 0.6f to 0.5f)
+        film.run {}
+        assertNotNull("it moved", film.clip(100).x)
+        assertEquals(1500.0, film.clip(100).scale, 0.5)
+    }
+
     // ---------------------------------------------------------------- a box
 
     @Test fun aBoxBackwardsATinyOneAndCancel() {
@@ -332,4 +401,58 @@ class K75PropsPictureOverlayTest {
         assertNull(st.boxPick)
         assertEquals("no box from a cancelled one", 2, got.size)
     }
+    private fun cancelled(tag: String, a: Pair<Float, Float>, b: Pair<Float, Float>) {
+        drag(tag, a, b, lift = false)
+        rule.onNodeWithTag(tag).performTouchInput { cancel() }
+        rule.waitForIdle()
+    }
+
+    @Test fun aCropCalledOffGoesBack() {
+        openCrop()
+        val c = LayerMask(w = 0.6f, h = 0.6f, feather = 0f)
+        give(crop = c)
+        cancelled("cropOverlay", 0.8f to 0.8f, 0.9f to 0.95f)
+        assertEquals(c, crop())
+        assertNull("nothing left in the picture", gs.live)
+        assertTrue("no undo step", saved.isEmpty())
+    }
+
+    @Test fun aMaskCalledOffGoesBack() {
+        openMask()
+        val m = LayerMask(w = 0.4f, h = 0.4f)
+        give(mask = m)
+        cancelled("maskOverlay", 0.7f to 0.7f, 0.8f to 0.9f)
+        assertEquals(m, mask())
+        assertNull(gs.live)
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test fun aMoveCalledOffLeavesTheClipWhereItWas() {
+        openMotion()
+        cancelled("motion", 0.5f to 0.5f, 0.6f to 0.25f)
+        film.run {}
+        assertEquals("nothing saved", 0, film.steps)
+        assertNull(film.clip(100).x)
+        assertNull("nothing left in the picture", film.state.live)
+        // the next move starts from the clip's own place
+        drag("motion", 0.5f to 0.5f, 0.6f to 0.5f)
+        film.run {}
+        assertEquals(768.0, film.clip(100).x!!, 1.0)
+        assertEquals(360.0, film.clip(100).y!!, 1.0)
+    }
+
+    // ---------------------------------------------------------------- a box
+
+    @Test fun aBoxCalledOffIsNoBox() {
+        val st = EditorState(emptyList())
+        var got = 0
+        st.boxPick = { _, _, _, _ -> got++ }
+        show { BoxPickOverlay(st) }
+        cancelled("boxPick", 0.2f to 0.2f, 0.6f to 0.6f)
+        assertEquals(0, got)
+        assertNotNull("still asking", st.boxPick)
+        drag("boxPick", 0.2f to 0.2f, 0.6f to 0.6f)
+        assertEquals(1, got)
+    }
+
 }
