@@ -2,6 +2,7 @@ package se.gendut.klipp
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
@@ -125,7 +126,12 @@ class MainActivity : ComponentActivity() {
         val crash = CrashReport.takePending(applicationContext)
         McpBridge.activity = this
         if (AppPrefs.agentBridge(applicationContext)) McpBridge.start()
-        enableEdgeToEdge()
+        // Klipp is dark in every base (KlippTheme is always a dark scheme): light bar icons whatever the system theme,
+        // or a light system theme draws dark status icons on the dark app and a light scrim behind three-button navigation
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         setContent {
             KlippTheme {
                 val toaster = remember { Toaster() }
