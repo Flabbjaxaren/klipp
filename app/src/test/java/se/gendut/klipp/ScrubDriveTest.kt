@@ -188,6 +188,7 @@ class ScrubDriveTest {
         val same = { _: Long, _: Long -> true }
         assertTrue(ScrubDrive.reveals(true, 94, 100, 80, same))
         assertFalse(ScrubDrive.reveals(true, 94, 100, 97, same))
+        assertTrue("as near: the player's is the sharper", ScrubDrive.reveals(true, 97, 100, 97, same))
         assertFalse(ScrubDrive.reveals(false, 94, 100, 80, same))
         assertFalse(ScrubDrive.reveals(true, 94, 100, null, same))
         assertTrue(ScrubDrive.reveals(true, 99, 100, null, same))
@@ -202,6 +203,127 @@ class ScrubDriveTest {
         assertFalse("no nearer than the still", ScrubDrive.reveals(true, 101, 100, 100, same))
         assertTrue(ScrubDrive.reveals(true, 100, 100, 100, same))
         assertTrue("the still is the wrong clip's", ScrubDrive.reveals(true, 105, 100, 99, same))
+    }
+
+    /** The vivo: the finger on 136, the still already 138, the player's 134 – shown, the picture stepped back. */
+    @Test fun thePictureNeverStepsBackAgainstTheFinger() {
+        val same = { _: Long, _: Long -> true }
+        assertFalse(ScrubDrive.reveals(true, 134, 136, 138, same, onward = 1))
+        assertFalse("not even on the place", ScrubDrive.reveals(true, 136, 136, 138, same, onward = 1))
+        assertTrue("the same picture", ScrubDrive.reveals(true, 134, 136, 134, same, onward = 1))
+        assertTrue(ScrubDrive.reveals(true, 138, 139, 138, same, onward = 1))
+        assertFalse("the other way", ScrubDrive.reveals(true, 138, 136, 134, same, onward = -1))
+        assertTrue(ScrubDrive.reveals(true, 134, 136, 138, same, onward = -1))
+        assertTrue("at rest the place's own picture", ScrubDrive.reveals(true, 136, 136, 138, same))
+        val cut = { a: Long, b: Long -> (a < 138) == (b < 138) }
+        assertTrue("the still is of the next clip", ScrubDrive.reveals(true, 134, 136, 138, cut, onward = 1))
+    }
+
+    /** What the monitor shows after the switch back: ms since it, slot, whether it is the player's. */
+    private class Seen(val ms: Long, val slot: Long, val player: Boolean)
+
+    /**
+     * Fast, then 1 s/s; from the switch to the player on the stills follow the finger, one every [step] slots, the nearest.
+     * The player's first picture is drawn [first] ms after the switch (null: never), [late] ms behind the finger from then on.
+     */
+    private fun back(fps: Double, step: Int, dir: Int, phase: Int, first: Long?, late: Int): List<Seen> {
+        val d = ScrubDrive(fps, "auto")
+        val places = ArrayList<Double>()
+        var pos = 10.0 + phase / fps
+        var since = -1L
+        var uncovered = false
+        var held = false
+        var still = 0L
+        val out = ArrayList<Seen>()
+        for (ms in 0L..800L step 10) {
+            pos += dir * 0.01 * if (ms <= 200) 3.0 else 1.0
+            places += pos
+            val target = Math.round(pos * fps)
+            val drawn = Math.round(places[maxOf(0, places.size - 1 - late / 10)] * fps)
+            val mode = d.sample(ms, pos, drawn, true)
+            if (since < 0 && ms > 200 && mode == PLAYER) since = ms
+            if (since < 0) continue
+            assertEquals(PLAYER, mode)
+            if (!held) still = Math.round(target.toDouble() / step) * step
+            val seen = drawn.takeIf { first != null && ms - since >= first }
+            if (!uncovered) uncovered = ScrubDrive.reveals(seen != null, seen, target, still, { _, _ -> true }, d.onward)
+            held = !uncovered && d.holds(ms, seen, still)
+            out += Seen(ms - since, if (uncovered) drawn else still, uncovered)
+        }
+        return out
+    }
+
+    /** The longest time one picture stood. */
+    private fun gap(all: List<Seen>): Long {
+        var at = all.first().ms
+        var most = 0L
+        for ((a, b) in all.zipWithNext()) if (a.slot != b.slot) { most = maxOf(most, b.ms - at); at = b.ms }
+        return most
+    }
+
+    private fun everyWayBack(first: Long?, check: (String, Int, List<Seen>) -> Unit) {
+        for ((fps, step) in listOf(25.0 to 4, 60.0 to 10)) for (dir in listOf(1, -1)) for (phase in 0 until step) for (late in listOf(50, 70, 90))
+            check("$fps fps, way $dir, phase $phase, first $first, $late ms late", dir, back(fps, step, dir, phase, first, late))
+    }
+
+    /** As far behind the finger as the stills are ahead of it, the player still takes over soon and without a step back. */
+    @Test fun thePlayerComesBackSoonAndNeverAgainstTheFinger() {
+        for (first in 0L..160L step 10) everyWayBack(first) { what, dir, all ->
+            for ((a, b) in all.zipWithNext()) assertTrue("$what: ${a.slot} to ${b.slot} at ${b.ms} ms", (b.slot - a.slot) * dir >= 0)
+            val shown = all.firstOrNull { it.player }?.ms
+            // (at most until the player has reached the still ahead of the finger)
+            assertTrue("$what: shown at $shown ms", shown != null && shown <= first + 200)
+            assertTrue("$what: ${gap(all)} ms", gap(all) <= 230)
+        }
+    }
+
+    /** Held only once the player has drawn, only while it is behind the still on the finger's way, and only so long. */
+    @Test fun aStillIsHeldOnlyForAPlayerThatDraws() {
+        for (dir in listOf(1, -1)) {
+            val d = ScrubDrive(25.0, "auto")
+            var ms = 0L
+            var pos = 10.0
+            fun go(speed: Double) { ms += 10; pos += dir * 0.01 * speed; d.sample(ms, pos, Math.round(pos * 25), true) }
+            repeat(20) { go(3.0) }
+            assertFalse("the stills' turn", d.holds(ms, 100, 100L + dir * 2))
+            while (d.mode == STILL) go(1.0)
+            repeat(10) { go(1.0); assertFalse("nothing drawn", d.holds(ms, null, 100L + dir * 2)) }
+            val from = ms
+            assertTrue(d.holds(ms, 100, 100L + dir * 2))
+            assertFalse("caught up", d.holds(ms, 100, 100))
+            assertFalse("past it", d.holds(ms, 100, 100L - dir))
+            while (ms < from + ScrubDrive.HOLD_MS - 10) { go(1.0); assertTrue(d.holds(ms, 100, 100L + dir * 2)) }
+            go(1.0)
+            assertFalse("not for ever", d.holds(ms, 100, 100L + dir * 2))
+        }
+    }
+
+    /** The vivo at 60 fps: no picture of the player's before the next split. The stills go on as if it had never been tried. */
+    @Test fun thePictureNeverStandsForAPlayerThatDoesNotCome() {
+        everyWayBack(null) { what, _, all ->
+            assertTrue(what, all.none { it.player })
+            assertTrue("$what: ${gap(all)} ms", gap(all) <= 180)
+        }
+    }
+
+    /** The way is known from the switch on, turns with the finger, and is given up at rest and after [ScrubDrive.ONWARD_MS]. */
+    @Test fun theWayFollowsTheFinger() {
+        for (dir in listOf(1, -1)) for (then in listOf(1, -1, 0)) {
+            val d = ScrubDrive(25.0, "auto")
+            var pos = 10.0
+            var since = -1L
+            for (ms in 0L..1000L step 10) {
+                pos += dir * 0.01 * if (ms <= 200) 3 else if (since < 0 || ms - since < 30) 1 else then
+                val mode = d.sample(ms, pos, Math.round(pos * 25), true)
+                if (since < 0 && ms > 200 && mode == PLAYER) since = ms
+                if (since < 0) continue
+                val after = ms - since
+                if (after == 0L) assertEquals(dir, d.onward)
+                if (after in 100L until ScrubDrive.ONWARD_MS) assertEquals("$dir $then $after ms", dir * then, d.onward)
+                if (after >= ScrubDrive.ONWARD_MS) assertEquals(0, d.onward)
+            }
+            assertTrue(since > 0)
+        }
     }
 
     @Test fun aPictureCountsWhenItIsDrawnNotWhenItIsReleased() {
@@ -223,5 +345,90 @@ class ScrubDriveTest {
         assertEquals(STILL, d.sample(30, 9.8, 300, true, otherScene = true))
         assertEquals("cut", d.reason)
         assertEquals(PLAYER, ScrubDrive(30.0, "on").sample(0, 9.0, 300, true, otherScene = true))
+    }
+
+    /** One slot every 40 ms at 25 fps, as on the vivo: the stills before the seek that stood still, then the player again. */
+    @Test fun theStillsTakeOverBeforeASplitAndHandBackAfterIt() {
+        for (dir in listOf(1, -1)) {
+            val splits = setOf(68L, 69L)
+            val d = ScrubDrive(25.0, "auto")
+            val from = if (dir > 0) 2.4 else 3.1
+            val modes = HashMap<Long, ScrubDrive.Mode>()
+            val asked = ArrayList<Long>()
+            for (ms in 0L..600L step 8) {
+                val pos = from + dir * ms / 1000.0
+                val slot = Math.round(pos * 25)
+                modes[slot] = d.sample(ms, pos, slot, true, beforeSplit = slot in splits)
+                if (d.issue(ms, slot, asked.lastOrNull(), false, true)) asked += slot
+            }
+            assertEquals(PLAYER, modes[if (dir > 0) 67L else 70L])
+            for (slot in splits) assertEquals(STILL, modes[slot])
+            assertTrue("$asked", asked.none { it in splits })
+            assertEquals("the player again after it", PLAYER, d.mode)
+            assertEquals("slow", d.reason)
+        }
+    }
+
+    /** 60 fps over 25 fps material: no seek is sent among the six slots before the split at 168, from either side. */
+    @Test fun noSeekIsSentBeforeASplitAt60() {
+        val splits = (162L..167L).toSet()
+        for (dir in listOf(1, -1)) {
+            val d = ScrubDrive(60.0, "auto")
+            val asked = ArrayList<Long>()
+            for (ms in 0L..500L step 8) {
+                val pos = (if (dir > 0) 2.5 else 3.0) + dir * ms / 1000.0
+                val slot = Math.round(pos * 60)
+                d.sample(ms, pos, slot, true, beforeSplit = slot in splits)
+                if (d.issue(ms, slot, asked.lastOrNull(), false, true)) asked += slot
+            }
+            assertTrue("$asked", asked.none { it in splits })
+            assertTrue("both sides: $asked", asked.any { it < 162 } && asked.any { it > 167 })
+            assertEquals(PLAYER, d.mode)
+        }
+    }
+
+    /** The way back after a split may take its time (the vivo: 460 ms); counted, two of them turned the player off for good. */
+    @Test fun theWayBackAfterASplitIsNotThePlayersRate() {
+        fun run(split: Boolean): Pair<Boolean, String> {
+            val meter = ScrubDrive.Meter()
+            var reason = ""
+            repeat(3) {
+                val d = ScrubDrive(60.0, "auto", meter)
+                for (ms in 0L..800L step 10) {
+                    val pos = 2.6 + ms / 1000.0
+                    val slot = Math.round(pos * 60)
+                    d.sample(ms, pos, if (split) minOf(slot, 161L) else 156L, true, beforeSplit = split && slot in 162L..167L)
+                }
+                reason = d.reason
+            }
+            return meter.limited to reason
+        }
+        assertEquals("the stills again, but only for now", false to "lag", run(split = true))
+        assertTrue("without a split it counts", run(split = false).first)
+    }
+
+    @Test fun aSplitChangesNothingForAForcedModeOrARestingFinger() {
+        fun run(policy: String, speed: Double): Pair<Set<ScrubDrive.Mode>, String> {
+            val d = ScrubDrive(25.0, policy)
+            val modes = HashSet<ScrubDrive.Mode>()
+            for (ms in 0L..300L step 10) {
+                val pos = 2.70 + speed * ms / 1000
+                modes += d.sample(ms, pos, Math.round(pos * 25), true, beforeSplit = true)
+            }
+            return modes to d.reason
+        }
+        assertEquals(setOf(PLAYER) to "start", run("on", 0.3))
+        assertEquals(setOf(STILL) to "off", run("off", 0.3))
+        assertEquals(setOf(PLAYER) to "start", run("auto", 0.05))
+        assertEquals("split", run("auto", 0.3).second)
+    }
+
+    /** Stopped on such a frame the finger gets the player's sharp picture, as elsewhere. */
+    @Test fun aFingerThatStopsBeforeASplitGetsThePlayer() {
+        val d = ScrubDrive(25.0, "auto")
+        for (ms in 0L..100L step 10) d.sample(ms, 2.65 + ms * 0.0007, 67, true, beforeSplit = ms >= 70)
+        assertEquals(STILL, d.mode)
+        for (ms in 110L..400L step 10) d.sample(ms, 2.72, 67, true, beforeSplit = true)
+        assertEquals(PLAYER, d.mode)
     }
 }

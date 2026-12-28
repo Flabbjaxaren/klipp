@@ -84,6 +84,10 @@ public final class DefaultCodec implements Codec {
   private int outputBufferIndex;
   private boolean inputStreamEnded;
   private boolean outputStreamEnded;
+  // Klipp: output that never reaches the exporter's count (used on the thread that takes the output)
+  private int klippConfigBuffers;
+  private int klippConfigKeyFrames;
+  private String klippEndBuffer = "none";
 
   /**
    * Creates a {@code DefaultCodec}.
@@ -382,6 +386,17 @@ public final class DefaultCodec implements Codec {
     return SDK_INT >= 29 ? Api29.getCanonicalName(mediaCodec) : mediaCodec.getName();
   }
 
+  /** Klipp: for the log when a picture is missing. A skipped config buffer marked keyframe may have been one. */
+  String klippOutputNote() {
+    return getName()
+        + ", config buffers skipped: "
+        + klippConfigBuffers
+        + " (marked keyframe: "
+        + klippConfigKeyFrames
+        + "), end buffer: "
+        + klippEndBuffer;
+  }
+
   @VisibleForTesting
   /* package */ MediaFormat getConfigurationMediaFormat() {
     return configurationMediaFormat;
@@ -441,6 +456,8 @@ public final class DefaultCodec implements Codec {
     }
     if ((outputBufferInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
       outputStreamEnded = true;
+      klippEndBuffer =
+          outputBufferInfo.size + " bytes at " + outputBufferInfo.presentationTimeUs + " µs";
       debugTraceLogEvent(EVENT_OUTPUT_ENDED, C.TIME_END_OF_SOURCE);
 
       if (outputBufferInfo.size == 0) {
@@ -451,6 +468,10 @@ public final class DefaultCodec implements Codec {
     }
     if ((outputBufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
       // Encountered a CSD buffer, skip it.
+      klippConfigBuffers++;
+      if ((outputBufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+        klippConfigKeyFrames++;
+      }
       releaseOutputBuffer(/* render= */ false);
       return false;
     }

@@ -66,6 +66,27 @@ class ProjectSideTest {
         assertEquals(0.5f, ProjectSide.live().blurOf(1, 2), 0f)
     }
 
+    /** A move on one edge of a clip has a blur of its own: per side, saved, frozen for an export, and along with a cut. */
+    @Test fun aMoveOnOneEdgeHasItsOwnBlur() {
+        TransitionLooks.load(null)
+        TransitionLooks.setBlur(null, 7, 2f)
+        TransitionLooks.setBlur(7, null, 0.5f)
+        assertEquals(2f, TransitionLooks.blurOf(null, 7), 0f)
+        assertEquals(0.5f, TransitionLooks.blurOf(7, null), 0f)
+        assertEquals("not a pair's", 1f, TransitionLooks.blurOf(7, 8), 0f)
+        val side = ProjectSide.frozen()
+        val saved = org.json.JSONObject(TransitionLooks.toJson().toString())
+        TransitionLooks.load(null)
+        assertEquals(1f, TransitionLooks.blurOf(null, 7), 0f)
+        assertEquals(2f, side.blurOf(null, 7), 0f)
+        TransitionLooks.load(saved)
+        assertEquals(0.5f, TransitionLooks.blurOf(7, null), 0f)
+        TransitionLooks.handOn(7, listOf(9L))
+        assertEquals("the end is the last piece's now", 0.5f, TransitionLooks.blurOf(9, null), 0f)
+        assertEquals("the start stays the first piece's", 1f, TransitionLooks.blurOf(null, 9), 0f)
+        TransitionLooks.load(null)
+    }
+
     /** A clip cut by an edit: the transition out of it starts from its last piece now, and keeps its blur. */
     @Test fun theTransitionOutOfACutClipKeepsItsAmount() {
         TransitionLooks.setBlur(1, 2, 2.5f)

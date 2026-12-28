@@ -169,6 +169,184 @@ class PlaybackCoverageProgramTest {
         assertFalse(p.compositionDrawn)
     }
 
+    private fun graded(nodes: Int) = mapOf(1L to ClipGrade((1..nodes).map { GradeNode(it, gain = Wheel(master = 0.2f)) }))
+
+    /** Another node while paused: the same place in another grade, so no still is needed until the new frame. */
+    @Test fun onlyANewGradeOfTheSamePlaceIsLeftToTheSurface() {
+        p.update(film, uriOf, 1.0)
+        assertFalse("the first build: the surface has nothing", p.surfaceWaits)
+        listener.onRenderedFirstFrame()
+        p.grades = graded(1)
+        assertNull(p.refresh(1.0))
+        assertFalse(p.frameShown)
+        assertTrue(p.surfaceWaits)
+        // undone before the first frame: still the same place
+        p.grades = emptyMap()
+        assertNull(p.refresh(1.0))
+        assertTrue(p.surfaceWaits)
+        // loaded again (a new surface, no frame)
+        assertNull(p.reload(1.0))
+        assertFalse(p.surfaceWaits)
+        listener.onRenderedFirstFrame()
+        // another place
+        p.grades = graded(1)
+        assertNull(p.refresh(1.5))
+        assertFalse(p.surfaceWaits)
+        listener.onRenderedFirstFrame()
+        // another timeline
+        p.grades = graded(2)
+        assertNull(p.update(snap(listOf(track(1, listOf(clip(1, 0.0, 2.0))))), uriOf, 1.5))
+        assertFalse(p.surfaceWaits)
+    }
+
+    @Test fun aSurfaceThatGetsNoFrameIsNotWaitedFor() {
+        fun change(nodes: Int) {
+            listener.onRenderedFirstFrame()
+            p.grades = graded(nodes)
+            assertNull(p.refresh(1.0))
+            assertTrue(p.surfaceWaits)
+        }
+        p.update(film, uriOf, 1.0)
+        change(1)
+        p.seek(1.5)
+        assertFalse("the playhead moved", p.surfaceWaits)
+        p.seek(1.0)
+        change(2)
+        fail(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+        assertFalse("the player failed", p.surfaceWaits)
+    }
+
+    /** The layers above change on surfaces of their own, at another moment: the still hides that. */
+    @Test fun aNewGradeUnderAnotherLayerIsNotLeftToTheSurface() {
+        val s = snap(listOf(track(1, listOf(clip(1, 0.0, 4.0))), track(2, listOf(clip(2, 1.0, 1.0).copy(opacity = 50.0)))))
+        assertNull(p.update(s, uriOf, 1.5))
+        assertEquals(2, p.shownPlan!!.layers.size)
+        listener.onRenderedFirstFrame()
+        p.grades = graded(1)
+        assertNull(p.refresh(1.5))
+        assertTrue("built again, a frame on its way", !p.frameShown && p.surfaceHeld && p.picking)
+        assertFalse(p.surfaceWaits)
+    }
+
+    private val otherFiles: (Long) -> Uri? = { uriOf(it + 10) }
+
+    /** Relinked: the timeline is the same, but the surface has the picture of another file. */
+    @Test fun aNewGradeOfAnotherFileIsNotLeftToTheSurface() {
+        p.update(film, uriOf, 1.0)
+        listener.onRenderedFirstFrame()
+        p.grades = graded(1)
+        assertNull(p.update(film, otherFiles, 1.0))
+        assertFalse("built again", p.frameShown)
+        assertFalse("the surface has the file before", p.surfaceWaits)
+    }
+
+    @Test fun anotherFileDuringTheWaitEndsIt() {
+        p.update(film, uriOf, 1.0)
+        listener.onRenderedFirstFrame()
+        p.grades = graded(1)
+        assertNull(p.refresh(1.0))
+        assertTrue(p.surfaceWaits)
+        assertNull(p.update(film, otherFiles, 1.0))
+        assertFalse("the surface has the file before", p.surfaceWaits)
+        // still nothing of the new file's on the surface: another grade doesn't bring the wait back
+        p.grades = graded(2)
+        assertNull(p.refresh(1.0))
+        assertFalse("the surface still has the file before", p.surfaceWaits)
+        // its frame is there: a new grade is the surface's own business again
+        listener.onRenderedFirstFrame()
+        p.grades = graded(1)
+        assertNull(p.refresh(1.0))
+        assertTrue(p.surfaceWaits)
+    }
+
+    /** The app's resolver is one and the same, and answers with the newest links: what was built from is kept apart. */
+    @Test fun aRelinkBehindTheSameResolverIsSeen() {
+        var links = uriOf
+        val resolver: (Long) -> Uri? = { links(it) }
+        p.update(film, resolver, 1.0)
+        listener.onRenderedFirstFrame()
+        links = otherFiles
+        p.grades = graded(1)
+        assertNull(p.refresh(1.0))
+        assertFalse("built again", p.frameShown)
+        assertFalse("the surface has the file before", p.surfaceWaits)
+        listener.onRenderedFirstFrame()
+        p.grades = graded(2)
+        assertNull(p.refresh(1.0))
+        assertTrue(p.surfaceWaits)
+        // and once more, during the wait
+        links = uriOf
+        assertNull(p.refresh(1.0))
+        assertFalse("the surface has the file before", p.surfaceWaits)
+    }
+
+    /** The build is put off until the old picture is taken: the wait is over at once all the same. */
+    @Test fun anotherFileEndsTheWaitAlsoWhenItsBuildIsPutOff() {
+        p.update(film, uriOf, 1.0)
+        listener.onRenderedFirstFrame()
+        p.grades = graded(1)
+        assertNull(p.refresh(1.0))
+        assertTrue(p.surfaceWaits)
+        val built = p.pictureGeneration
+        var hold = true
+        p.beforePictureChange = { _, _ -> hold }
+        assertNull(p.update(film, otherFiles, 1.0))
+        assertEquals("put off", built, p.pictureGeneration)
+        assertFalse(p.surfaceWaits)
+        hold = false
+        p.resumePictureChange(1.0, force = false)
+        assertEquals(built + 1, p.pictureGeneration)
+        assertFalse(p.surfaceWaits)
+    }
+
+    /** A file replaced under its own address: the address says nothing, its content's generation does. */
+    @Test fun aFileReplacedUnderItsAddressIsAnotherFile() {
+        val file = uriOf(1)!!
+        SourceIds.resetForTest()
+        try {
+            SourceIds.accept(context, file, "first")
+            p.update(film, uriOf, 1.0)
+            listener.onRenderedFirstFrame()
+            SourceIds.accept(context, file, "second")
+            p.grades = graded(1)
+            assertNull(p.refresh(1.0))
+            assertFalse("built again", p.frameShown)
+            assertFalse("the surface has the content before", p.surfaceWaits)
+            listener.onRenderedFirstFrame()
+            p.grades = graded(2)
+            assertNull(p.refresh(1.0))
+            assertTrue(p.surfaceWaits)
+            // replaced again during the wait, the grade the same
+            SourceIds.accept(context, file, "third")
+            assertNull(p.refresh(1.0))
+            assertFalse("the surface has the content before", p.surfaceWaits)
+        } finally { SourceIds.resetForTest() }
+    }
+
+    /** A copied project: the same clips, files and times, only the grade differs – its picture isn't the other one's. */
+    @Test fun anotherProjectIsNotLeftToTheSurface() {
+        p.mixToken = { "one#1" }
+        p.update(film, uriOf, 1.0)
+        listener.onRenderedFirstFrame()
+        p.grades = graded(1)
+        assertNull(p.refresh(1.0))
+        assertTrue("the same project", p.surfaceWaits)
+        // opened during the wait, with nothing else changed
+        p.mixToken = { "two#2" }
+        assertNull(p.refresh(1.0))
+        assertFalse("the surface has the project before", p.surfaceWaits)
+        listener.onRenderedFirstFrame()
+        p.grades = graded(2)
+        assertNull(p.refresh(1.0))
+        assertTrue("within the new project", p.surfaceWaits)
+        listener.onRenderedFirstFrame()
+        // opened with another grade
+        p.mixToken = { "three#3" }
+        p.grades = graded(1)
+        assertNull(p.refresh(1.0))
+        assertFalse("the surface has the project before", p.surfaceWaits)
+    }
+
     @Test fun theLowerTrackPlaysAndTheUpperIsLeftToTheLayers() {
         val s = snap(listOf(track(1, listOf(clip(1, 0.0, 4.0))), track(2, listOf(clip(2, 1.0, 1.0).copy(opacity = 50.0)))))
         assertNull(p.update(s, uriOf, 0.0))

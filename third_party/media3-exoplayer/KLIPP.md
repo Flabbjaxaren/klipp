@@ -52,4 +52,8 @@ upgrade: take the new version's sources (the `-sources.jar` of the same version)
   `TransformerUtil.klippUntaggedSdr` for playback – a file with matrix and range but no transfer keeps them (SDR), and
   SDR in BT.2020 is shown as BT.709 limited.
 
+- `MediaCodecVideoRenderer.java` (`klippVideoGraphFactory`, null by default): a renderer can choose the factory of its
+  video graph and keep the wrapper's other settings. The layer players use it to replace a waiting stream instead of
+  blocking on it (see `third_party/media3-effect/KLIPP.md`, 2026-12-28).
+
 The resources (`res/`) and the manifest come from the AAR file of the same version.

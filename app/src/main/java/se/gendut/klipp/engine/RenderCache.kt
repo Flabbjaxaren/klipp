@@ -580,16 +580,21 @@ object RenderCache {
 
     /**
      * The transitions between two clips (timeline time) in the tracks the preview draws: they are only ever seen pre-rendered
-     * (see [playPlan]).
+     * (see [playPlan]). [edges]: also the moves on one edge of a clip above the lowest picture track – the app draws those
+     * layers itself, and before Android 13 it has no shader for the mirrored, smeared picture: until its render is ready
+     * the layer only moves. (On the lowest track the main player draws them, on every phone.)
      */
-    fun transitionWindows(s: Snapshot): List<ClosedFloatingPointRange<Double>> =
-        s.playable().sequence?.video.orEmpty().filter { it.enabled }.flatMap { t ->
+    fun transitionWindows(s: Snapshot, edges: Boolean = android.os.Build.VERSION.SDK_INT < 33): List<ClosedFloatingPointRange<Double>> {
+        val tracks = s.playable().sequence?.video.orEmpty().filter { it.enabled }
+        val lowest = tracks.firstOrNull { t -> t.clips.any { it.text == null } }
+        return tracks.flatMap { t ->
             val byId = t.clips.associateBy { it.id }
             t.transitions.filter { x ->
                 x.duration > 1e-6 && x.from?.let { byId[it] }?.text == null && x.to?.let { byId[it] }?.text == null &&
-                    x.from != null && x.to != null
+                    (x.from != null && x.to != null || edges && t !== lowest && (x.from != null || x.to != null) && TransitionType.of(x.effect).moves)
             }.map { it.start..it.end }
         }
+    }
 
     /**
      * Playback's plan: [cuts] (the timeline with its transitions as plain cuts, LayerPlanner.plan(transitions = false)) with

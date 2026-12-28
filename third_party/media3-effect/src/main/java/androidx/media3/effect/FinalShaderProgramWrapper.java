@@ -668,8 +668,17 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     if (swap != null) {
       swap.beforeSwap(eglPresentationTimeNs);
     }
-    EGLExt.eglPresentationTimeANDROID(eglDisplay, outputEglSurface, eglPresentationTimeNs);
+    // Klipp: a refused time or a failed swap is logged, nothing else changes. The time's error code
+    // is read before the swap, which would replace it.
+    if (!EGLExt.eglPresentationTimeANDROID(eglDisplay, outputEglSurface, eglPresentationTimeNs)) {
+      klippLogEglFailure(
+          "eglPresentationTimeANDROID", outputSurfaceInfo, presentationTimeUs, eglPresentationTimeNs);
+    }
     boolean queued = EGL14.eglSwapBuffers(eglDisplay, outputEglSurface);
+    if (!queued) {
+      klippLogEglFailure(
+          "eglSwapBuffers", outputSurfaceInfo, presentationTimeUs, eglPresentationTimeNs);
+    }
     if (queued && receipt != null) {
       receipt.drawn(presentationTimeUs, eglPresentationTimeNs, System.nanoTime());
     }
@@ -682,6 +691,30 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     KlippPrecision.trace(outputSurfaceInfo.surface, System.identityHashCode(this), presentationTimeUs, eglPresentationTimeNs, false); // Klipp: cut trace
     checkNotNull(listener).onFrameRendered(presentationTimeUs);
     DebugTraceUtil.logEvent(COMPONENT_VFP, EVENT_RENDERED_TO_OUTPUT_SURFACE, presentationTimeUs);
+  }
+
+  /**
+   * Klipp: diagnostics. Call directly after the EGL call that failed: eglGetError gives the code of
+   * the thread's latest EGL call and clears it. Never called after a success.
+   */
+  private static void klippLogEglFailure(
+      String call, SurfaceInfo surfaceInfo, long presentationTimeUs, long eglPresentationTimeNs) {
+    int error = EGL14.eglGetError();
+    Log.w(
+        TAG,
+        call
+            + " failed: 0x"
+            + Integer.toHexString(error)
+            + " pts="
+            + presentationTimeUs
+            + " us egl="
+            + eglPresentationTimeNs
+            + " ns encoder="
+            + surfaceInfo.isEncoderInputSurface
+            + " "
+            + surfaceInfo.width
+            + "x"
+            + surfaceInfo.height);
   }
 
   private void renderFrameToOutputTexture(GlTextureInfo inputTexture, long presentationTimeUs)

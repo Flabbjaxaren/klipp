@@ -529,10 +529,10 @@ class K75DockShellTest {
         rule.onNodeWithText("klipp1.mp4 → klipp3.mp4").assertExists()
         tap("transition:reverse"); tap("transition:cross_zoom")
         assertEquals(listOf(Triple(20L, "whip", true), Triple(20L, "cross_zoom", false)), props.types)
-        // a fade: to black, white or as in the cinema, no direction and no blur
+        // a fade: to black, white or as in the cinema, no direction and no blur – and the moves a video clip's edge can have
         ui { st.selectedTransition = 21L }
         rule.onNodeWithText(Str.t(R.string.app_fade_in_from_white)).assertExists()
-        assertEquals(setOf("cross_dissolve", "dip_to_white", "dip_to_black", "remove", "done"), tags("transition:"))
+        assertEquals(TransitionType.entries.map { it.effect }.toSet() + setOf("remove", "done"), tags("transition:"))
         assertFalse(has("prop:transition:blur"))
         ui { st.selectedTransition = 22L }
         rule.onNodeWithText(Str.t(R.string.app_fade_out)).assertExists()
@@ -547,6 +547,36 @@ class K75DockShellTest {
         tap("transition:remove")
         assertEquals("remove 23", props.fake.log.last())
         assertNull(st.selectedTransition)
+    }
+
+    @Test fun aMoveOnAClipsOwnEdgeHasItsDirectionAndBlur() {
+        val st = state()
+        val props = st.props as Props
+        val whip = UiTransition(30, 2, 0f, 1f, anchor = -1, effect = "whip", to = 1L)
+        st.transitions = listOf(
+            whip, UiTransition(31, 2, 14f, 15f, anchor = 1, effect = "push", from = 4L),
+            UiTransition(32, 2, 14f, 15f, anchor = 1, effect = "light_leak", from = 4L),
+            // a title's fade is only its opacity
+            UiTransition(33, 0, 2f, 3f, anchor = -1, to = 5L),
+        )
+        cards(st)
+        ui { st.selectedTransition = 30L }
+        rule.onNodeWithText(Str.t(R.string.properties_fade_in) + " · " + TransitionType.WHIP.label).assertExists()
+        assertTrue(has("prop:transition:blur")); assertTrue(has("prop:transition:length"))
+        tap("transition:reverse"); tap("transition:radial_blur")
+        assertEquals(listOf(Triple(30L, "whip", true), Triple(30L, "radial_blur", false)), props.types)
+        // the push has a direction but no blur, the light leak neither
+        ui { st.selectedTransition = 31L }
+        assertTrue(has("transition:reverse")); assertFalse(has("prop:transition:blur"))
+        ui { st.selectedTransition = 32L }
+        assertFalse(has("transition:reverse")); assertFalse(has("prop:transition:blur"))
+        ui { st.selectedTransition = 33L }
+        assertEquals(setOf("cross_dissolve", "dip_to_white", "dip_to_black", "remove", "done"), tags("transition:"))
+        // simple mode: the type and the length, and that there is more
+        ui { st.switchMode(true); st.selectedTransition = 30L }
+        assertFalse(has("transition:reverse")); assertFalse(has("prop:transition:blur")); assertFalse(has("transition:more"))
+        ui { TransitionLooks.setBlur(null, 1L, 2f) }
+        assertTrue(has("transition:more"))
     }
 
     @Test fun simpleModeTellsWhatATransitionHasThatItCannotShow() {

@@ -67,6 +67,7 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.VideoFrameProcessor;
+import androidx.media3.common.VideoGraph;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.CodecSpecificDataUtil;
 import androidx.media3.common.util.ExperimentalApi;
@@ -1061,14 +1062,26 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer
   protected PlaybackVideoGraphWrapper createPlaybackVideoGraphWrapper(
       Context context, VideoFrameReleaseControl videoFrameReleaseControl) {
     // TODO: b/391109644 - Add a more explicit API to enable replaying.
-    return new PlaybackVideoGraphWrapper.Builder(context, videoFrameReleaseControl)
-        .setEnablePlaylistMode(true)
-        .experimentalSetLateThresholdToDropInputUs(
-            minEarlyUsToDropDecoderInput != C.TIME_UNSET
-                ? -minEarlyUsToDropDecoderInput
-                : C.TIME_UNSET)
-        .setClock(getClock())
-        .build();
+    PlaybackVideoGraphWrapper.Builder builder =
+        new PlaybackVideoGraphWrapper.Builder(context, videoFrameReleaseControl)
+            .setEnablePlaylistMode(true)
+            .experimentalSetLateThresholdToDropInputUs(
+                minEarlyUsToDropDecoderInput != C.TIME_UNSET
+                    ? -minEarlyUsToDropDecoderInput
+                    : C.TIME_UNSET)
+            .setClock(getClock());
+    // Klipp: a renderer may choose its video graph
+    @Nullable VideoGraph.Factory videoGraphFactory = klippVideoGraphFactory();
+    if (videoGraphFactory != null) {
+      builder.setVideoGraphFactory(videoGraphFactory);
+    }
+    return builder.build();
+  }
+
+  /** Klipp: the factory of the video graph for this renderer's effects; null: Media3's default. */
+  @Nullable
+  protected VideoGraph.Factory klippVideoGraphFactory() {
+    return null;
   }
 
   @Override

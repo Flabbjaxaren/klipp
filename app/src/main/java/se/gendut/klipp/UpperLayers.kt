@@ -49,6 +49,7 @@ import se.gendut.klipp.engine.Seg
 import se.gendut.klipp.engine.SegSrc
 import se.gendut.klipp.engine.placementOf
 import se.gendut.klipp.engine.at
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.min
@@ -223,8 +224,12 @@ fun rememberPreviewPlanAndWait(
         snapshotFlow { se.gendut.klipp.engine.Proxies.revision to (state.playing || state.scrubbing) }
             .collect { (r, busy) -> if (!busy) proxyRev = r }
     }
-    return remember(controller.revision, snap, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.RenderCache.revision, se.gendut.klipp.engine.FrameSnap.revision, proxyRev, gradesKey, stackOnlyRendered, se.gendut.klipp.engine.CoverSizes.revision) {
-        runCatching {
+    // the transitions' motion blur: a drag of its slider plans once, when it rests (as the main player's rebuild waits).
+    // Whatever else has it planned meanwhile, it ends with the amounts that then apply (compared with those it was made with)
+    var blurRev by remember { mutableIntStateOf(0) }
+    val made = remember(controller.revision, snap, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.RenderCache.revision, se.gendut.klipp.engine.FrameSnap.revision, proxyRev, gradesKey, stackOnlyRendered, se.gendut.klipp.engine.CoverSizes.revision, blurRev) {
+        val blur = se.gendut.klipp.engine.TransitionLooks.blur.toMap()
+        val p: Pair<LayerPlan?, List<ClosedFloatingPointRange<Double>>> = runCatching {
             se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, controller::uriOf)?.let { p ->
                 val chunks = se.gendut.klipp.engine.RenderCache.chunks(p, gradeOf, controller::uriOf, snap.fps, se.gendut.klipp.engine.VideoPipeline.renderShortFor(p.width, p.height))
                 // (as CompositionBuilder.playPlan: the timeline with its transitions as cuts, the ready chunks in their place)
@@ -236,8 +241,20 @@ fun rememberPreviewPlanAndWait(
                     (if (stackOnlyRendered) se.gendut.klipp.engine.RenderCache.waitingStacks(cuts, chunks, windows, snap.fps, gradeOf = gradeOf, pictureOf = pictureOf) else emptyList())
             }
         }.getOrNull() ?: (null to emptyList())
+        blur to p
     }
+    val madeWith by androidx.compose.runtime.rememberUpdatedState(made.first)
+    LaunchedEffect(Unit) {
+        snapshotFlow { se.gendut.klipp.engine.TransitionLooks.blur.toMap() }.collectLatest { now ->
+            kotlinx.coroutines.delay(PLAN_BLUR_MS)
+            if (now != madeWith) blurRev++
+        }
+    }
+    return made.second
 }
+
+/** How long the motion blur's slider has to rest before the preview is planned with its value. */
+private const val PLAN_BLUR_MS = 250L
 
 /** Titles and captions alone, over the picture (when the look is drawn over the picture: they are not in it, as in the export). */
 @Composable
@@ -382,6 +399,8 @@ private fun LayerVideo(
                 se.gendut.klipp.CrashReport.note("layer ${layer.name}: ${error.errorCodeName} ${error.message} (${error.cause?.javaClass?.simpleName}: ${error.cause?.message}) item ${player.currentMediaItemIndex} ${player.currentMediaItem?.localConfiguration?.uri?.lastPathSegment}")
             }
             override fun onRenderedFirstFrame() {
+                // (a late word from the items just taken away, see LayerFiles: nothing is to be shown)
+                if (player.mediaItemCount == 0) return
                 drawnIndex = player.currentMediaItemIndex
                 paused.first(drawnIndex)
                 receipt.first(drawnIndex)
@@ -445,16 +464,39 @@ private fun LayerVideo(
     val itemsFor = remember { arrayOfNulls<Any>(1) }
     // the player was stopped to let go of its decoder (LayerRest): woken by a seek, wherever it stands
     val resting = remember(player) { booleanArrayOf(false) }
-    LaunchedEffect(segs, proxyRev, preMs, se.gendut.klipp.engine.HoldVideos.revision) {
+    // the project this composition's segments are from
+    val segsProject = controller.snapshotProject
+    // … and the one the player's items were last set for (a copy's segments are equal, its files need not be)
+    val itemsProject = remember { arrayOfNulls<String>(1) }
+    val restoring = controller.restoring
+    val openProject = controller.currentId
+    fun filesNow() = if (controller.restoring) null else LayerFiles.of(segs, segsProject, controller.currentId, controller::uriOf)
+    // (the addresses are no Compose state: looked up again after each edit – a file linked again, or an undone link)
+    val filesThere = remember(controller.revision, segs, segsProject, openProject, restoring) { filesNow() != null }
+    LaunchedEffect(segs, proxyRev, preMs, se.gendut.klipp.engine.HoldVideos.revision, segsProject, openProject, restoring, filesThere) {
+        // every segment's file before the player is touched: during a project switch the addresses are gone (or already the
+        // next project's) while the old segments are still composed, and an item without an address crashed the app
+        val files = filesNow()
+        if (files == null) {
+            invalidatePicture()
+            player.stop()
+            player.clearMediaItems()
+            drawnIndex = -1
+            itemsFor[0] = null
+            // (a switch that fails brings the same segments back: the end of the restoring starts this effect again)
+            return@LaunchedEffect
+        }
         // (the pictures' videos first: made in the background, the list is built once they are all there)
-        val pictures = segs.mapNotNull { sg -> pictureOf(sg)?.let { it to sg.dur } }
-        val waiting = pictures.filter { (f, d) -> se.gendut.klipp.engine.HoldVideos.file(f, d) == null }
-        if (waiting.isNotEmpty()) { waiting.forEach { (f, d) -> se.gendut.klipp.engine.HoldVideos.ensure(f, d) }; return@LaunchedEffect }
+        val stills = files.map { u -> u.takeIf { se.gendut.klipp.engine.Stills.isStillFile(it) }?.path?.let { java.io.File(it) } }
+        val videos = stills.mapIndexed { k, f -> f?.let { se.gendut.klipp.engine.HoldVideos.file(it, segs[k].dur) } }
+        val waiting = stills.indices.filter { stills[it] != null && videos[it] == null }
+        if (waiting.isNotEmpty()) { waiting.forEach { k -> stills[k]?.let { se.gendut.klipp.engine.HoldVideos.ensure(it, segs[k].dur) } }; return@LaunchedEffect }
         if (restart != null && player.playerError != null) {
             restart()
             return@LaunchedEffect
         }
         invalidatePicture()
+        if (itemsProject[0] != segsProject) itemsFor[0] = null // another project's picture is never kept
         // the same segments from another file (a proxy finished): the same picture – the last frame stays on the surface
         // until the new one, the player where it stood (it was hidden: the layer below blinked through for 60 ms, the vivo)
         val same = itemsFor[0] == (segs to preMs) && player.mediaItemCount == segs.size
@@ -469,8 +511,7 @@ private fun LayerVideo(
         player.setMediaItems(segs.mapIndexed { k, seg ->
             // freeze frame: just the frame (the player stays paused on it for the whole segment, see below)
             val s = seg.src as? SegSrc.Media ?: (seg.src as SegSrc.Still).let { st -> SegSrc.Media(st.item, st.sec, 0.0) }
-            val picture = pictureOf(seg)?.let { se.gendut.klipp.engine.HoldVideos.file(it, seg.dur) }
-            MediaItem.Builder().setUri(picture?.let { android.net.Uri.fromFile(it) } ?: controller.uriOf(s.item)?.let { se.gendut.klipp.engine.Proxies.videoUri(it) })
+            MediaItem.Builder().setUri(videos[k]?.let { android.net.Uri.fromFile(it) } ?: se.gendut.klipp.engine.Proxies.videoUri(files[k]))
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         // start ≥ 0 and end after start (camera files can have a negative start time, see Playback.clipped)
@@ -481,6 +522,7 @@ private fun LayerVideo(
         }, keepAt ?: 0, if (keepAt != null) keepMs else 0L)
         if (keepAt == null) drawnIndex = -1 else if (!same) { if (cue == at) cue = keepAt; drawnIndex = keepAt; active = keepAt }
         itemsFor[0] = segs to preMs
+        itemsProject[0] = segsProject
         resting[0] = false
         player.prepare()
         clock.baseUs = clipStartMs.getOrNull(keepAt ?: 0)?.let { (it + if (keepAt != null) keepMs else 0L) * 1000 } ?: Long.MIN_VALUE
@@ -1223,9 +1265,9 @@ private fun LayerVideo(
         repaintLayer()
     }
     val density = LocalDensity.current
-    // (held as Any: a value typed RuntimeShader – an Android 13 class – was type-checked even when null, and Android 10
+    // (held in a wrapper: a value typed RuntimeShader – an Android 13 class – was type-checked even when null, and Android 10
     // looks the class up before the null check: the layer crashed the app as soon as two video tracks overlapped)
-    val blurShader: Any? = remember { if (android.os.Build.VERSION.SDK_INT >= 33) TransitionBlurApi33.shader() else null }
+    val blurShader = remember { if (android.os.Build.VERSION.SDK_INT >= 33) lazyOf(TransitionBlurApi33()) else null }
     // A SurfaceView and a TextureView can land on different refreshes. At
     // a cut onto an upper layer, draw its empty background in the same UI
     // frame as its texture. A scaled or translucent shot still gets black
@@ -1255,8 +1297,11 @@ private fun LayerVideo(
         val f = min(boxW / vw, boxH / vh)
         val w = with(density) { (vw * f).toDp() }
         val h = with(density) { (vh * f).toDp() }
+        // (a fade's geometry is the sequence frame's, as in the export: the layer is then as large as the frame, so a mirrored
+        // picture reaches out over the bars beside a portrait clip – the clip's own place and size are the same either way)
+        val framed = !handoff && seg?.fx != null
         Box(
-            Modifier.align(Alignment.Center).size(w, h)
+            Modifier.align(Alignment.Center).then(if (framed) Modifier.fillMaxSize() else Modifier.size(w, h))
                 .graphicsLayer {
                     // read in the layer's draw phase: follows the keyframes frame by frame without recomposition
                     val frameTime = (state.dragTarget ?: state.monitorTime()).let { t ->
@@ -1281,17 +1326,7 @@ private fun LayerVideo(
                         rotationZ = c.rotation.toFloat()
                     }
                     // a fade's geometry, if any (transitions between two clips come pre-rendered – see RenderCache.playPlan)
-                    val g = if (handoff) null else seg?.geomAt(frameTime)
-                    if (g != null && !g.identity) {
-                        // a mirrored picture is moved in the shader: it has to reach beyond its own edges
-                        val shaded = g.mirror && blurShader != null && android.os.Build.VERSION.SDK_INT >= 33
-                        translationX += (if (shaded) 0f else g.dx) * boxW; translationY += g.dy * boxH
-                        scaleX *= g.scale; scaleY *= g.scale
-                        val m = g.mask
-                        if (m != null) { shape = TransitionMaskShape(m, boxW, boxH); clip = true } else clip = false
-                        if ((shaded || g.blurX > 0f || g.blurZoom > 0f) && blurShader != null && android.os.Build.VERSION.SDK_INT >= 33)
-                            renderEffect = transitionBlur(blurShader as android.graphics.RuntimeShader, size.width, size.height, g.blurX, g.blurZoom, if (shaded) g.dx else 0f, g.mirror, g.soft)
-                    } else clip = false
+                    drawGeom(if (handoff) null else seg?.geomAt(frameTime), blurShader, boxW, boxH)
                 }
         ) {
             // a dedicated non-opaque TextureView: without a frame (yet) the layer below shows, never black
@@ -1299,7 +1334,7 @@ private fun LayerVideo(
                 factory = { c -> android.view.TextureView(c).apply { isOpaque = false; player.setVideoTextureView(this); view = this } },
                 // (one size however large the monitor is: resized with it, a paused player drew the next frame it held on
                 // the texture until its own had been picked again)
-                modifier = Modifier.fillMaxSize().heldSize(buffer?.let { fittedIn(it, vw, vh) }),
+                modifier = Modifier.align(Alignment.Center).size(w, h).heldSize(buffer?.let { fittedIn(it, vw, vh) }),
                 onRelease = { v -> player.clearVideoTextureView(v) },
             )
             // diagnostics mode 3 (CutTrace): the edit point layer marks itself, so a screen recording shows when it is seen
@@ -1351,6 +1386,12 @@ private class LayerVideoRenderer(b: androidx.media3.exoplayer.video.MediaCodecVi
         if (ramp.maxUs == LAYER_EARLY_US) videoFrameReleaseControl.useTextureClock()
         return super.createPlaybackVideoGraphWrapper(context, videoFrameReleaseControl).also { it.setRequestOpenGlToneMapping(true) }
     }
+
+    // two effect changes in a row on a paused layer: the second waited for ever for the first, on the thread whose seek
+    // would have let it through, and the layer was gone (see third_party/media3-effect/KLIPP.md)
+    override fun klippVideoGraphFactory(): androidx.media3.common.VideoGraph.Factory =
+        androidx.media3.effect.SingleInputVideoGraph.Factory(
+            androidx.media3.effect.DefaultVideoFrameProcessor.Factory.Builder().setKlippReplaceWaitingStream(true).build())
 
     override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long, registered: Boolean): Long {
         val delay = super.getDurationToProgressUs(positionUs, elapsedRealtimeUs, registered)
@@ -1561,7 +1602,7 @@ private fun PictureLayers(layers: List<Layer>, plan: LayerPlan, state: EditorSta
         // composes them itself, as it does the titles)
         PictureOverlays.revision
         for (l in layers) for (sg in l.segs) {
-            if (!previewContains(t, sg.start, sg.end)) continue
+            if (sg.fx != null || !previewContains(t, sg.start, sg.end)) continue // (a fade with a geometry: see FadingPicture)
             val f = PictureOverlays.fileOf(controller, sg) ?: continue
             val img = PictureOverlays.get(ctx, f, hw, hh) ?: continue
             val c = sg.clip?.at(t)
@@ -1572,6 +1613,45 @@ private fun PictureLayers(layers: List<Layer>, plan: LayerPlan, state: EditorSta
                 ?.let(::composeBlend) ?: androidx.compose.ui.graphics.BlendMode.SrcOver
             drawPlaced(img, se.gendut.klipp.engine.Placement(0f, 0f, mx, my, k, -(c?.rotation ?: 0.0).toFloat(), sg.alpha(t)), hw, hh, bm)
         }
+    }
+    // (segments of one layer never overlap: drawn after the others they still have their place in the stack)
+    for (l in layers) for (sg in l.segs) if (sg.fx != null) key(sg.clip?.id, sg.start) {
+        FadingPicture(sg, plan, state, controller) {
+            sg.clip?.let { cl -> PictureSwitch.drawnBlend(grades?.get(cl.id)?.layer, gradeOf(cl.id)?.layer, cl.id in apart) }?.let(::composeBlend)
+        }
+    }
+}
+
+/** A picture with transparency during a fade in or out that moves or tints it ([Seg.fx]) – drawn as a layer's video is. */
+@Composable
+private fun FadingPicture(sg: Seg, plan: LayerPlan, state: EditorState, controller: ProjectController, blendOf: () -> androidx.compose.ui.graphics.BlendMode?) {
+    val ctx = LocalContext.current
+    val file = PictureOverlays.fileOf(controller, sg) ?: return
+    // Still images may have hundreds of edges. Only allocate a shader when this edge is shown.
+    val shader = remember { if (android.os.Build.VERSION.SDK_INT >= 33) lazy(LazyThreadSafetyMode.NONE) { TransitionBlurApi33() } else null }
+    fun time() = state.overlayTime().let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
+    Canvas(
+        Modifier.fillMaxSize().graphicsLayer {
+            val t = time()
+            val shown = previewContains(t, sg.start, sg.end)
+            alpha = if (shown) sg.alpha(t) else 0f
+            if (!shown) return@graphicsLayer
+            val bm = blendOf()
+            blendMode = bm ?: androidx.compose.ui.graphics.BlendMode.SrcOver
+            compositingStrategy = if (bm != null) androidx.compose.ui.graphics.CompositingStrategy.Offscreen else androidx.compose.ui.graphics.CompositingStrategy.Auto
+            sg.clip?.at(t)?.let { c ->
+                translationX = (((c.x ?: (plan.width / 2.0)) / plan.width - 0.5) * size.width).toFloat()
+                translationY = (((c.y ?: (plan.height / 2.0)) / plan.height - 0.5) * size.height).toFloat()
+                scaleX = (c.scale / 100.0).toFloat(); scaleY = scaleX
+                rotationZ = c.rotation.toFloat()
+            }
+            drawGeom(sg.geomAt(t), shader, size.width, size.height)
+        }
+    ) {
+        PictureOverlays.revision
+        if (!previewContains(time(), sg.start, sg.end)) return@Canvas
+        val img = PictureOverlays.get(ctx, file, plan.width / 2, plan.height / 2) ?: return@Canvas
+        drawImage(img, dstSize = IntSize(Math.round(size.width), Math.round(size.height)))
     }
 }
 
@@ -1726,6 +1806,18 @@ internal object LayerKeep {
         if (k < 0 || newPre.getOrNull(k) != oldPre.getOrNull(at)) return null
         val b = new[k]
         return k.takeIf { a.clip == b.clip && a.sourceAt(a.start) == b.sourceAt(b.start) }
+    }
+}
+
+/** The files a layer's player is given: all of its segments' or none (an item without an address crashes Media3). */
+internal object LayerFiles {
+    /**
+     * Each segment's address in [segs]' order, or null while one is missing or the segments' [project] isn't the [open]
+     * one: item ids start at 1 in every project, so the next project's file would answer for the old segment.
+     */
+    fun of(segs: List<Seg>, project: String, open: String, uriOf: (Long) -> android.net.Uri?): List<android.net.Uri>? {
+        if (project != open) return null
+        return segs.map { uriOf(it.src.item) ?: return null }
     }
 }
 
@@ -2261,52 +2353,171 @@ private class TransitionMaskShape(private val m: se.gendut.klipp.engine.Mask, pr
     }
 }
 
-/** The transition's motion blur on the player's picture, the same samples as the export's TransitionFxEffect (Android 13+). */
-private const val TRANSITION_BLUR = """
+/**
+ * The clip's own frame ([frameW]×[frameH], centered in the layer) as it lies in the layer moved by [g]: the layer is clipped
+ * in its own coordinates, so the move is taken back from the frame's corners.
+ */
+internal class MovedFrameShape(private val g: se.gendut.klipp.engine.Geom, private val frameW: Float, private val frameH: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.Outline {
+        val cos = kotlin.math.cos(g.turn); val sin = kotlin.math.sin(g.turn)
+        fun corner(sx: Float, sy: Float): androidx.compose.ui.geometry.Offset {
+            val x = (sx - g.dx) * frameW; val y = (sy - g.dy) * frameH
+            return androidx.compose.ui.geometry.Offset(size.width / 2f + (x * cos + y * sin) / g.scale, size.height / 2f + (y * cos - x * sin) / g.scale)
+        }
+        val a = corner(-0.5f, -0.5f); val c = corner(0.5f, 0.5f)
+        if (g.turn == 0f) return androidx.compose.ui.graphics.Outline.Rectangle(androidx.compose.ui.geometry.Rect(a, c))
+        val b = corner(0.5f, -0.5f); val d = corner(-0.5f, 0.5f)
+        return androidx.compose.ui.graphics.Outline.Generic(androidx.compose.ui.graphics.Path().apply {
+            moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close()
+        })
+    }
+}
+
+/**
+ * A fade's geometry on a layer the app draws: the same steps, constants and samples as the export's TransitionFxEffect
+ * (FRAGMENT_BLUR) – change both together. The layer is the sequence frame; the clip's place, opacity and blend mode come
+ * after it (the same graphics layer's). The content comes premultiplied, the steps are the export's on straight colors.
+ */
+internal const val TRANSITION_FX = """
 uniform shader content;
 uniform float2 uSize;
+uniform float2 uOffset;
+uniform float uScale;
+uniform float uTint;
+uniform float uTintWhite;
+uniform float uFilm;
 uniform float uBlurX;
+uniform float uBlurY;
 uniform float uBlurZoom;
-uniform float uDx;
+uniform float uBlurTurn;
+uniform float uBlurSoft;
 uniform float uMirror;
 uniform float uSoft;
-float2 tap(float2 p) {
-  if (uMirror > 0.5) { float2 n = p / uSize; return (abs(mod(n + 1.0, 2.0) - 1.0)) * (uSize - float2(1.0)) + float2(0.5); }
-  return clamp(p, float2(0.5), uSize - float2(0.5));
+uniform float uTurn;
+uniform float uLeak;
+uniform float uDrift;
+float2 turned(float2 p, float a) {
+  float2 aspect = float2(uSize.x / uSize.y, 1.0);
+  float2 v = (p - float2(0.5)) * aspect;
+  float c = cos(a); float s = sin(a);
+  return float2(c * v.x - s * v.y, s * v.x + c * v.y) / aspect + float2(0.5);
+}
+float2 tap(float2 p) { return uMirror > 0.5 ? abs(mod(p + float2(1.0), float2(2.0)) - float2(1.0)) : clamp(p, float2(0.0), float2(1.0)); }
+// the picture at p (0..1, y up as in the export's shader), straight
+float4 picture(float2 p) {
+  float4 c = float4(content.eval(clamp(float2(p.x, 1.0 - p.y) * uSize, float2(0.5), uSize - float2(0.5))));
+  return c.a > 0.0 ? float4(c.rgb / c.a, c.a) : float4(0.0);
+}
+float hash(float2 p) { return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+float noise(float2 p) {
+  float2 i = floor(p); float2 f = fract(p); f = f * f * (float2(3.0) - 2.0 * f);
+  return mix(mix(hash(i), hash(i + float2(1.0, 0.0)), f.x), mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
+}
+float clouds(float2 p) {
+  float v = 0.0; float a = 0.5;
+  for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.03 + float2(1.7, 9.2); a *= 0.5; }
+  return v / 0.9375;
 }
 half4 main(float2 p0) {
-  float2 p = p0 - float2(uDx * uSize.x, 0.0);
-  half4 sum = half4(0.0);
-  // each pixel's taps start a little apart (as in the export): a soft streak instead of 32 faint copies
-  float j = fract(52.9829189 * fract(dot(p0, float2(0.06711056, 0.00583715))));
-  for (int i = 0; i < 32; i++) {
-    float f = (float(i) + j) / 32.0 - 0.5;
-    sum += content.eval(tap(p + float2(uBlurX * uSize.x * f, 0.0) + (p - uSize * 0.5) * uBlurZoom * f));
+  float2 o = float2(p0.x / uSize.x, 1.0 - p0.y / uSize.y);
+  // (nothing outside the frame: a mirrored picture ends at it, as the export's texture does)
+  if (o.x < 0.0 || o.x > 1.0 || o.y < 0.0 || o.y > 1.0) return half4(0.0);
+  float2 src = (o - float2(0.5) - float2(uOffset.x, -uOffset.y)) / uScale + float2(0.5);
+  if (uTurn != 0.0) src = turned(src, uTurn);
+  float4 c = picture(tap(src));
+  float a = c.a;
+  if (uMirror > 0.5) {
+    if (uSoft > 0.0 && uOffset.x != 0.0) a *= smoothstep(-uSoft * 0.5, uSoft * 0.5, uOffset.x < 0.0 ? 1.0 - src.x : src.x);
+  } else if (src.x < 0.0 || src.x > 1.0 || src.y < 0.0 || src.y > 1.0) a = 0.0;
+  float3 color = c.rgb;
+  if (uBlurX > 0.0 || uBlurY > 0.0 || uBlurZoom > 0.0 || uBlurTurn > 0.0) {
+    color = float3(0.0);
+    float a0 = -0.5 * uBlurTurn; float da = uBlurTurn / 31.0;
+    float2 r = float2(cos(a0), sin(a0)); float2 dr = float2(cos(da), sin(da));
+    float2 aspect = float2(uSize.x / uSize.y, 1.0);
+    // each pixel's taps start a little apart: a soft streak instead of 32 faint copies
+    float j = fract(52.9829189 * fract(dot(p0, float2(0.06711056, 0.00583715))));
+    float reach = uBlurSoft > 0.5 ? 1.7320508 : 1.0;
+    float wsum = 0.0;
+    for (int i = 0; i < 32; i++) {
+      float f = (float(i) + j) / 32.0 - 0.5;
+      float w = uBlurSoft > 0.5 ? exp(-18.0 * f * f) : 1.0;
+      float g = f * reach;
+      float2 v = (src + float2(uBlurX, uBlurY) * g + (src - float2(0.5)) * uBlurZoom * g - float2(0.5)) * aspect;
+      color += w * picture(tap(float2(r.x * v.x - r.y * v.y, r.y * v.x + r.x * v.y) / aspect + float2(0.5))).rgb;
+      wsum += w;
+      r = float2(r.x * dr.x - r.y * dr.y, r.y * dr.x + r.x * dr.y);
+    }
+    color /= wsum;
   }
-  sum /= 32.0;
-  if (uSoft > 0.0 && uDx != 0.0) {
-    float x = p.x / uSize.x;
-    sum *= smoothstep(-uSoft * 0.5, uSoft * 0.5, uDx < 0.0 ? 1.0 - x : x);
+  float3 rgb = mix(color, float3(uTintWhite), uTint);
+  if (uFilm > 0.0) {
+    float l = dot(color, float3(0.2126, 0.7152, 0.0722));
+    float3 f = mix(color, float3(l) * float3(0.90, 0.97, 1.10), 0.85 * uFilm);
+    rgb = f * pow(max(1.0 - uTint, 0.0), mix(2.2, 1.0, clamp(l, 0.0, 1.0)));
   }
-  return sum;
+  if (uLeak > 0.0) {
+    float cloud = clouds(float2(o.x * uSize.x / uSize.y, o.y) * 1.75 + float2(-1.45 * uDrift, 0.52 * uDrift));
+    float glow = smoothstep(1.2 - 1.6 * uLeak, 1.2, o.x + 0.25 * (1.0 - o.y) + (cloud - 0.5) * 0.7);
+    float3 warm = mix(float3(1.0, 0.44, 0.13), float3(1.0, 0.36, 0.7), smoothstep(0.35, 0.75, cloud + 0.3 * o.y));
+    warm = mix(warm, float3(1.0, 0.85, 0.45), smoothstep(0.6, 0.85, cloud) * glow);
+    float3 leak = warm * glow * (0.6 + 0.8 * cloud) * uLeak * 1.4;
+    rgb = float3(1.0) - (float3(1.0) - rgb) * (float3(1.0) - clamp(leak, float3(0.0), float3(1.0)));
+    rgb = mix(rgb, float3(1.0), uLeak * uLeak * uLeak * uLeak * 0.9);
+  }
+  return half4(float4(clamp(rgb, float3(0.0), float3(1.0)) * a, a));
 }
 """
 
-/** The transition blur's shader, made only on Android 13 and later (no RuntimeShader in code older phones run). */
-@androidx.annotation.RequiresApi(33)
-private object TransitionBlurApi33 {
-    fun shader(): Any = android.graphics.RuntimeShader(TRANSITION_BLUR)
+/**
+ * A fade's geometry [g] on a layer the app draws ([w]×[h] = the sequence frame in it), after the clip's own place is set: with
+ * [shader] (Android 13 and later) the export's picture. Without it only the move, scale and turn – no mirrored edges, smear,
+ * tint or leak – until the stretch's render is ready (RenderCache.transitionWindows).
+ */
+private fun androidx.compose.ui.graphics.GraphicsLayerScope.drawGeom(g: se.gendut.klipp.engine.Geom?, shader: Lazy<TransitionBlurApi33>?, w: Float, h: Float) {
+    clip = false
+    if (g == null || g.identity) return
+    val m = g.mask
+    if (m != null) { shape = TransitionMaskShape(m, w, h); clip = true }
+    if (shader != null && android.os.Build.VERSION.SDK_INT >= 33) {
+        if (size.width >= 1f && size.height >= 1f) renderEffect = shader.value.effect(size.width, size.height, g)
+        return
+    }
+    // (nothing outside the clip's own frame, as in the export: a small picture-in-picture slid out over the film beside it)
+    if (m == null) { shape = MovedFrameShape(g, w, h); clip = true }
+    // (the picture moves in the clip's own frame: turned and scaled with it)
+    val turn = Math.toRadians(rotationZ.toDouble())
+    val x = g.dx * w * scaleX; val y = g.dy * h * scaleY
+    translationX += (x * kotlin.math.cos(turn) - y * kotlin.math.sin(turn)).toFloat()
+    translationY += (x * kotlin.math.sin(turn) + y * kotlin.math.cos(turn)).toFloat()
+    scaleX *= g.scale; scaleY *= g.scale
+    rotationZ += Math.toDegrees(g.turn.toDouble()).toFloat()
 }
 
+/** The transition blur's shader, made only on Android 13 and later (no RuntimeShader in code older phones run). */
 @androidx.annotation.RequiresApi(33)
-private fun transitionBlur(shader: android.graphics.RuntimeShader, w: Float, h: Float, blurX: Float, blurZoom: Float, dx: Float, mirror: Boolean, soft: Float): androidx.compose.ui.graphics.RenderEffect {
-    shader.setFloatUniform("uSize", w, h)
-    shader.setFloatUniform("uBlurX", blurX)
-    shader.setFloatUniform("uBlurZoom", blurZoom)
-    shader.setFloatUniform("uDx", dx)
-    shader.setFloatUniform("uMirror", if (mirror) 1f else 0f)
-    shader.setFloatUniform("uSoft", soft)
-    return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+internal class TransitionBlurApi33 {
+    private val s = android.graphics.RuntimeShader(TRANSITION_FX)
+
+    fun effect(w: Float, h: Float, g: se.gendut.klipp.engine.Geom): androidx.compose.ui.graphics.RenderEffect {
+        s.setFloatUniform("uSize", w, h)
+        s.setFloatUniform("uOffset", g.dx, g.dy)
+        s.setFloatUniform("uScale", g.scale)
+        s.setFloatUniform("uTint", g.tint)
+        s.setFloatUniform("uTintWhite", if (g.tintWhite) 1f else 0f)
+        s.setFloatUniform("uFilm", g.film)
+        s.setFloatUniform("uBlurX", g.blurX)
+        s.setFloatUniform("uBlurY", g.blurY)
+        s.setFloatUniform("uBlurZoom", g.blurZoom)
+        s.setFloatUniform("uBlurTurn", g.blurTurn)
+        s.setFloatUniform("uBlurSoft", if (g.softBlur) 1f else 0f)
+        s.setFloatUniform("uMirror", if (g.mirror) 1f else 0f)
+        s.setFloatUniform("uSoft", g.soft)
+        s.setFloatUniform("uTurn", g.turn)
+        s.setFloatUniform("uLeak", g.leak)
+        s.setFloatUniform("uDrift", g.drift)
+        return android.graphics.RenderEffect.createRuntimeShaderEffect(s, "content").asComposeRenderEffect()
+    }
 }
 
 /** The time of the timeline's last frame (its end less a frame), where the main player stands when paused at the end; null if empty. */

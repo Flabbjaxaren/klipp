@@ -56,6 +56,59 @@ class ExportSettingsTest {
         val s = ExportSettings(1440, 24.0, MimeTypes.VIDEO_H265, 35f, true, 2f, false, true, true, 320, 48_000, true)
         assertEquals(s, ExportSettings.fromJson(JSONObject(s.toJson().toString())))
         assertEquals(ExportSettings(), ExportSettings.fromJson(null))
+        assertEquals(ExportSettings(), ExportSettings.fromJson(JSONObject()))
+        for (codec in listOf("", "video/unknown", JSONObject.NULL))
+            assertEquals(ExportSettings(), ExportSettings.fromJson(JSONObject().put("codec", codec).put("bits", 12)))
+    }
+
+    private val ctx get() = org.robolectric.RuntimeEnvironment.getApplication()
+    private val auto = ExportSettings(bitDepth = 0)
+
+    /** As saved before 8 bits became the default. */
+    private fun savedBefore(key: String, s: ExportSettings) {
+        ctx.getSharedPreferences("export", 0).edit().putString(key, s.toJson().toString()).commit()
+    }
+
+    /** The old default (H.264, Auto bits) was saved as the last used by every export: new projects get the new one. */
+    @Test fun theOldDefaultIsNotInheritedByNewProjects() {
+        savedBefore("last", auto.copy(height = 1080, audioKbps = 320))
+        val want = ExportSettings(height = 1080, audioKbps = 320)
+        assertEquals(want, ExportSettings.load(ctx, null))
+        assertEquals(want, ExportSettings.load(ctx, "new"))
+        // other choices are the user's: another codec with Auto, 10 bits, HDR and HLG
+        val hevc = auto.copy(codec = MimeTypes.VIDEO_H265)
+        for (s in listOf(hevc, auto.copy(codec = MimeTypes.VIDEO_AV1), ExportSettings(bitDepth = 10), hevc.copy(hdr = true), hevc.copy(hlg = true))) {
+            savedBefore("last", s)
+            assertEquals(s, ExportSettings.load(ctx, null))
+        }
+    }
+
+    /** An older project (and its copy) keeps Auto through its exports without making it the default again. */
+    @Test fun anOlderProjectKeepsAutoAndDoesNotBringItBack() {
+        savedBefore("p:old", auto)
+        assertEquals(auto, ExportSettings.load(ctx, "old"))
+        ExportSettings.copyOwn(ctx, "old", "copy")
+        for (id in listOf("old", "old", "copy")) {
+            ExportSettings.save(ctx, id, ExportSettings.load(ctx, id).copy(height = 720))
+            assertEquals(auto.copy(height = 720), ExportSettings.load(ctx, id))
+            assertEquals(ExportSettings(height = 720), ExportSettings.load(ctx, "new"))
+        }
+        // an imported project's likewise
+        ExportSettings.save(ctx, "imported", auto, last = false)
+        ExportSettings.save(ctx, "imported", ExportSettings.load(ctx, "imported"))
+        assertEquals(auto, ExportSettings.load(ctx, "imported"))
+        assertEquals(ExportSettings(), ExportSettings.load(ctx, "new"))
+    }
+
+    /** Auto chosen now, in the settings or in a project, is what new projects start from, like any other choice. */
+    @Test fun autoChosenNowIsInherited() {
+        ExportSettings.save(ctx, null, auto)
+        assertEquals(auto, ExportSettings.load(ctx, "new"))
+        ExportSettings.save(ctx, "mine", ExportSettings())
+        assertEquals(ExportSettings(), ExportSettings.load(ctx, "new"))
+        ExportSettings.save(ctx, "mine", auto)
+        assertEquals(auto, ExportSettings.load(ctx, "mine"))
+        assertEquals(auto, ExportSettings.load(ctx, "new"))
     }
 
     @Test fun compositionGetsOutputEffects() {

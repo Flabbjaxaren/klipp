@@ -29,7 +29,7 @@ fun playheadSec(t: Float, fps: Double = projectFps): Double = Math.round(t * fps
 // All paused monitor paths must agree with the frame used by the editing engine.
 // During playback keep the continuous clock for audio and playback synchronization.
 internal fun EditorState.monitorTime(): Double =
-    if (playing) playhead.toDouble() else playheadSec(playhead)
+    if (playing) playhead.toDouble() else playheadFrame
 
 /**
  * A clip's colors in the timeline: quiet tonal blocks, told apart by hue – the accent is kept for what is selected.
@@ -754,6 +754,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var pictureAt by mutableStateOf<Float?>(null)
     /** The scrub preview draws a picture of its own over the player's (then the picture's time is its to tell). */
     var previewCovers = false
+    /** The timeline time of the frame in that picture while scrubbing (the clip's farthest from the place); null = no video in it. */
+    internal var stillAt: Double? = null
     internal var scrubFinger by mutableStateOf(false)
     internal val dragSeeks = HashMap<String, (Double) -> Unit>()
     internal val dragSurfaces = HashMap<String, (Double) -> ((Long) -> Boolean)?>()
@@ -763,6 +765,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     internal var playerScrub by mutableStateOf(false)
     internal var dragTarget by mutableStateOf<Double?>(null)
     internal var hidePlayer by mutableStateOf(false)
+    /** The still in sight stands for a moment while the player catches up with it (ScrubDrive.holds). */
+    internal var stillHeld by mutableStateOf(false)
     /** While a clip edge is trimmed: the frame at the edit point (source time), as in other editing programs. */
     var trimView by mutableStateOf<TrimView?>(null)
     /** Each audio clip's level and its keyframes (the volume line on the clips). */
@@ -900,6 +904,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
             if (v != playheadAt && !playing && !scrubbing && pictureAt == null) pictureAt = playheadAt
             playheadAt = v
         }
+    /**
+     * The playhead's frame time ([playheadSec]). Whoever reads it is told only when the frame changes: a finger moves the
+     * playhead several times within one frame, and the monitor was composed and drawn again, shaders and all, each time.
+     */
+    internal val playheadFrame: Double by androidx.compose.runtime.derivedStateOf { playheadSec(playheadAt) }
     internal var captionPreview by mutableStateOf<CaptionPreview?>(null)
     private var running by mutableStateOf(false)
     var playing: Boolean

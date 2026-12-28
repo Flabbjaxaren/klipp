@@ -166,6 +166,7 @@ class ColorToolsTest {
         assumeTrue(glslc != null)
         glslc!!
         val all = listOf("grade" to es2to310(GradeShaders.FRAGMENT), "tetra" to es2to310(TetraShaders.FRAGMENT),
+            "transition" to es2to310(se.gendut.klipp.engine.TransitionFxEffect.FRAGMENT_BLUR),
             "look" to es2to310(se.gendut.klipp.engine.LookShaders.FRAGMENT), "agsl-node" to agslToGlsl(se.gendut.klipp.engine.AgslShaders.NODE), "agsl-look" to agslToGlsl(se.gendut.klipp.engine.AgslShaders.LOOK))
         for ((name, src) in all) {
             val f = File.createTempFile(name, ".frag")

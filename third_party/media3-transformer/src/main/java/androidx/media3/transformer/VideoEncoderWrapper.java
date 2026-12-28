@@ -359,6 +359,12 @@ import org.checkerframework.dataflow.qual.Pure;
     }
   }
 
+  /** Klipp: the encoder and what it gave besides pictures, for the log when a picture is missing. */
+  String klippOutputNote() {
+    Codec codec = encoder;
+    return codec instanceof DefaultCodec ? ((DefaultCodec) codec).klippOutputNote() : "";
+  }
+
   public boolean isEnded() {
     return encoder != null && encoder.isEnded();
   }

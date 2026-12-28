@@ -189,10 +189,19 @@ class K75ExportingExportTest {
         assertNothingSaved()
     }
 
+    @Test fun theDefaultMakesEightBitH264OfATenBitSource() {
+        VideoPipeline.depthReader = { _, _ -> 10 }
+        assertTrue(export(K75Exporting.source()).isSuccess)
+        val only = encoder.attempts.single()
+        assertEquals(MimeTypes.VIDEO_H264, only.request.videoMimeType)
+        assertEquals(android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, only.video.profile)
+        assertFalse(Exporter.lastResult!!.contains(Str.t(R.string.playback_made_8bit)))
+    }
+
     @Test fun aFailedTenBitEncodeBecomesAnEightBitFileAndIsSaid() {
         VideoPipeline.depthReader = { _, _ -> 10 }
         encoder.plan = { if (it.number == 1) it.fail(encoder.codecError(ExportException.ERROR_CODE_ENCODER_INIT_FAILED)) else it.finish() }
-        assertTrue(export(K75Exporting.source()).isSuccess)
+        assertTrue(export(K75Exporting.source(), silent.copy(bitDepth = 0)).isSuccess)
         val (ten, eight) = encoder.attempts
         assertEquals(MimeTypes.VIDEO_H265, ten.request.videoMimeType)
         assertEquals(android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10, ten.video.profile)
@@ -203,7 +212,7 @@ class K75ExportingExportTest {
 
     @Test fun aTenBitFileThatWorksSaysNothingOfEightBits() {
         VideoPipeline.depthReader = { _, _ -> 10 }
-        assertTrue(export(K75Exporting.source()).isSuccess)
+        assertTrue(export(K75Exporting.source(), silent.copy(bitDepth = 0)).isSuccess)
         assertEquals(1, encoder.attempts.size)
         assertFalse(Exporter.lastResult!!.contains(Str.t(R.string.playback_made_8bit)))
     }
@@ -507,7 +516,8 @@ class K75ExportingExportTest {
             val (broken, why) = case
             encoder.reset(); movies.reset(); K75ExportingExtractorShadow.tracks = video
             broken()
-            val r = export(K75Exporting.source())
+            // (Auto: a 10-bit film, which a failed encode – not a failed save – would make again in 8 bits)
+            val r = export(K75Exporting.source(), silent.copy(bitDepth = 0))
             assertEquals(Str.t(R.string.export_video_kept), message(r))
             assertEquals(why, r.exceptionOrNull()!!.cause?.message)
             assertEquals(1, encoder.attempts.size)

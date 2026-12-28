@@ -449,6 +449,24 @@ class ProjectCoverageEditingTest {
         film.refused(Str.t(R.string.projectcontroller_fade_failed, "the clip is too short")) { setTransition(100, true, 0.4f) }
     }
 
+    @Test fun aMoveOnOneEdgeStaysOneSidedAndKeepsItsLookWithItsLength() {
+        // clips 100 and 101 meet: each its own fade at the cut
+        film.oneStep { setFade(100, false, 0.4f) }
+        film.oneStep { setFade(101, true, 0.4f) }
+        fun out() = film.state.transitions.single { it.from == 100L }
+        fun into() = film.state.transitions.single { it.to == 101L }
+        film.oneStep { setTransitionType(out().id, "push", true) }
+        film.oneStep { setTransitionType(into().id, "whip", false) }
+        assertEquals(listOf<Any?>("push", true, null, 1), out().let { listOf(it.effect, it.reverse, it.to, it.anchor) })
+        assertEquals(listOf<Any?>("whip", false, null, -1), into().let { listOf(it.effect, it.reverse, it.from, it.anchor) })
+        // the handle sets the length only
+        film.oneStep { setFade(100, false, 0.8f) }
+        assertEquals(listOf<Any?>("push", true, null), out().let { listOf(it.effect, it.reverse, it.to) })
+        assertEquals(0.8f, out().let { it.end - it.start }, 1e-4f)
+        assertEquals("the other edge is untouched", "whip", into().effect)
+        assertEquals(2, film.state.transitions.size)
+    }
+
     // ---------------------------------------------------------------- titles and captions
 
     @Test fun aTitleIsPlacedOnTopAndTypedAsOneStep() {

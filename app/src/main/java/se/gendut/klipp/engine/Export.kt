@@ -23,7 +23,8 @@ import kotlin.math.roundToInt
  * @param keyframeSec seconds between keyframes; 0 = the encoder's choice (1 s)
  * @param highProfile H.264 High / HEVC Main – more efficient than Baseline/Main when the phone supports it
  * @param hdr keep HDR (HLG/PQ, 10-bit HEVC) – only when the sources are HDR and the phone can encode it
- * @param bitDepth bit depth of an SDR file: 0 = same as the sources (10 if any clip is 10-bit), 8 or 10 (HEVC/AV1 Main10)
+ * @param bitDepth bit depth of an SDR file: 8 (the default, also with 10-bit sources), 10 (HEVC/AV1 Main10) or 0 = Auto,
+ *   same as the sources (10 if any clip is 10-bit)
  * @param hlg HDR made from the grade: every graded clip ends in OpenDRT, rendered as Rec.2100 HLG (10-bit HEVC) –
  *   see [ClipGrade.hlgReady]
  * @param dolby the HDR file (HLG from the grade, or the clips' own HDR) encoded as Dolby Vision profile 8.4 – an HLG base
@@ -43,7 +44,7 @@ data class ExportSettings(
     val audioKbps: Int = 192,
     val sampleRate: Int = 0,
     val mono: Boolean = false,
-    val bitDepth: Int = 0,
+    val bitDepth: Int = 8,
     val hlg: Boolean = false,
     /**
      * The bitrate goes to the encoder as chosen, above the range the encoder lists (set by the export when the chosen
@@ -109,19 +110,26 @@ data class ExportSettings(
     /** As a project without its own settings starts from them. */
     private fun inherited() = copy(soundOnly = false, wideGrade = false, wideFilm = false, matchShots = false)
 
+    /** SDR in H.264 with Auto bits: the default until 8 bits became it – saved everywhere without being anyone's choice. */
+    private val oldDefault: Boolean get() = codec == MimeTypes.VIDEO_H264 && bitDepth == 0 && !hdr && !hlg
+
     companion object {
         private fun even(v: Int) = (v.coerceAtLeast(2) / 2) * 2
+        private val CODECS = setOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1)
+
+        /** In saved settings: saved since 8 bits is the default, so Auto with H.264 is a choice (see [oldDefault]). */
+        private const val CHOSEN = "bitsChosen"
 
         fun fromJson(o: JSONObject?): ExportSettings {
             val d = ExportSettings()
             o ?: return d
             return ExportSettings(
                 o.optInt("h", 0).coerceIn(0, 8640), o.optDouble("fps", 0.0).coerceIn(0.0, 240.0),
-                o.optString("codec", d.codec).ifBlank { d.codec }, o.optDouble("mbps", 0.0).toFloat().coerceIn(0f, 400f),
+                o.optString("codec").takeIf { it in CODECS } ?: d.codec, o.optDouble("mbps", 0.0).toFloat().coerceIn(0f, 400f),
                 o.optBoolean("cbr", false), o.optDouble("key", 0.0).toFloat().coerceIn(0f, 10f), o.optBoolean("high", true),
                 o.optBoolean("hdr", false), o.optBoolean("audio", true), o.optInt("akbps", 192).coerceIn(32, 512),
                 o.optInt("sr", 0).coerceIn(0, 192_000), o.optBoolean("mono", false),
-                o.optInt("bits", 0).let { if (it == 8 || it == 10) it else 0 },
+                o.optInt("bits", d.bitDepth).let { if (it == 0 || it == 8 || it == 10) it else d.bitDepth },
                 o.optBoolean("hlg", false),
                 exportDate = o.optBoolean("now", false),
                 dolby = o.optBoolean("dv", false),
@@ -138,22 +146,37 @@ data class ExportSettings(
 
         private fun prefs(c: Context) = c.getSharedPreferences("export", Context.MODE_PRIVATE)
 
-        /** Settings for project [projectId] (otherwise the last used, otherwise the defaults). */
+        private fun read(s: String?): JSONObject? = s?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+        /** [o] holds the old default as saved before 8 bits became the default, or imported ([CHOSEN] is missing). */
+        private fun unchosen(o: JSONObject?) = o != null && !o.has(CHOSEN) && fromJson(o).oldDefault
+
+        /**
+         * Settings for project [projectId] (otherwise the last used, otherwise the defaults). A project's own are as saved;
+         * the last used from before 8 bits became the default don't bring the old default to other projects.
+         */
         fun load(c: Context, projectId: String?): ExportSettings {
             val p = prefs(c)
-            val own = projectId?.let { p.getString("p:$it", null) }
-            val s = runCatching { fromJson((own ?: p.getString("last", null))?.let { JSONObject(it) }) }.getOrDefault(ExportSettings())
-            return if (own != null) s else s.inherited()
+            projectId?.let { p.getString("p:$it", null) }?.let { return fromJson(read(it)) }
+            val o = read(p.getString("last", null))
+            val s = fromJson(o).inherited()
+            return if (unchosen(o)) s.copy(bitDepth = ExportSettings().bitDepth) else s
         }
 
-        /** [last]: also the settings projects without their own start from (an imported project's own aren't). */
+        /**
+         * [last]: also the settings projects without their own start from (an imported project's own aren't). An older or
+         * imported project still on the old default keeps it, but its exports don't make it the default again.
+         */
         fun save(c: Context, projectId: String?, s: ExportSettings, last: Boolean = true) {
-            val j = s.toJson().toString()
-            prefs(c).edit().apply {
-                projectId?.let { putString("p:$it", j) }
+            val p = prefs(c)
+            val carried = projectId != null && s.oldDefault && (!last || unchosen(read(p.getString("p:$projectId", null))))
+            p.edit().apply {
+                projectId?.let { putString("p:$it", s.toJson().apply { if (!carried) put(CHOSEN, true) }.toString()) }
                 // What changes the image is chosen per project: never inherited from another one.
-                if (last || projectId == null)
-                    putString("last", s.inherited().toJson().toString())
+                if (last || projectId == null) {
+                    val next = s.inherited().let { if (carried) it.copy(bitDepth = ExportSettings().bitDepth) else it }
+                    putString("last", next.toJson().put(CHOSEN, true).toString())
+                }
             }.apply()
         }
 

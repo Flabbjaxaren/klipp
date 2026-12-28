@@ -40,6 +40,12 @@ public final class ExportException extends Exception {
   /** The encoder ended before returning all submitted video frames. */
   public static final class MissingVideoFrames extends Exception {
     MissingVideoFrames(long submitted, long received, long latestWrittenUs, long finalFrameUs) {
+      this(submitted, received, latestWrittenUs, finalFrameUs, /* detail= */ "");
+    }
+
+    /** Klipp: {@code detail} says which frames are missing (KlippFrameLedger). */
+    MissingVideoFrames(
+        long submitted, long received, long latestWrittenUs, long finalFrameUs, String detail) {
       super(
           "Encoder returned "
               + received
@@ -49,7 +55,8 @@ public final class ExportException extends Exception {
               + latestWrittenUs
               + " µs, last sent "
               + finalFrameUs
-              + " µs)");
+              + " µs)"
+              + (detail.isEmpty() ? "" : "; " + detail));
     }
   }
 

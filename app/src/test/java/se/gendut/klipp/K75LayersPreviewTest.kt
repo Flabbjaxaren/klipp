@@ -44,12 +44,13 @@ class K75LayersPreviewTest {
     private var force by mutableStateOf(false)
     private var playerShowing by mutableStateOf(false)
     private var surfaceHeld by mutableStateOf(false)
+    private var surfaceWaits by mutableStateOf(false)
     private var look by mutableStateOf(Look.NONE)
 
     @After fun matteOff() { ProjectMatte.value = null }
 
     private fun preview(gs: GradeState? = null) = stage.show {
-        LivePreview(p.controller, p.state, gs = gs, look = look, force = force, playerShowing = playerShowing, surfaceHeld = surfaceHeld)
+        LivePreview(p.controller, p.state, gs = gs, look = look, force = force, playerShowing = playerShowing, surfaceHeld = surfaceHeld, surfaceWaits = surfaceWaits)
     }
 
     private fun scrubTo(t: Float) { p.state.scrubbing = true; p.state.playhead = t }
@@ -321,6 +322,175 @@ class K75LayersPreviewTest {
         stage.until("the brighter grade") { level() > 150 }
         gs.set(100, ClipGrade(), record = false)
         stage.untilColor(Color.GRAY)
+    }
+
+    /**
+     * Another log profile in the film panel is saved without live values: the player alone shows it. When the player is
+     * rebuilt later (a finished pre-render), the still kept from the profile before must not go over its picture.
+     */
+    @Test fun aRebuildNeverBringsBackTheGradeBefore() {
+        stage.open(mapOf(1L to stage.plain(Color.GRAY)), listOf(stage.clip(100, 1, 0.0, 4.0)))
+        stage.go(1f)
+        val gs = GradeState()
+        gs.set(100, dark, record = false)
+        // the project opens: the preview's own still stands until the player's first frame
+        force = true
+        preview(gs)
+        stage.until("the first grade") { stage.shown("livepreview") && level() in 1..100 }
+        force = false; playerShowing = true; surfaceHeld = true
+        stage.untilColor(K75LayersStage.BEHIND)
+        gs.set(100, bright, record = false)
+        stage.frames(5)
+        stage.assertColor("the player shows the new grade itself", K75LayersStage.BEHIND)
+        // the rebuild, with the grading of the new still held up: the surface's last frame is all there is to show
+        val gate = java.util.concurrent.CountDownLatch(1)
+        GradeWorker.dispatcher.executor.execute { gate.await() }
+        try {
+            force = true; playerShowing = false
+            repeat(20) {
+                stage.frames(1)
+                stage.assertColor("frame $it of the rebuild", K75LayersStage.BEHIND)
+            }
+        } finally { gate.countDown() }
+        stage.until("the new grade's still") {
+            val c = stage.at(0.5f, 0.5f)
+            assertTrue("the grade before was shown", c == K75LayersStage.BEHIND || Color.green(c) > 150)
+            c != K75LayersStage.BEHIND
+        }
+    }
+
+    /** The grade is the same at the rebuild: its kept still stands at once, however long the next grading takes. */
+    @Test fun aRebuildWithTheSameGradeShowsTheKeptStillAtOnce() {
+        stage.open(mapOf(1L to stage.plain(Color.GRAY)), listOf(stage.clip(100, 1, 0.0, 4.0)))
+        stage.go(1f)
+        val gs = GradeState()
+        gs.set(100, dark, record = false)
+        force = true
+        preview(gs)
+        stage.until("the graded still") { stage.shown("livepreview") && level() in 1..100 }
+        force = false; playerShowing = true; surfaceHeld = true
+        stage.untilColor(K75LayersStage.BEHIND)
+        stage.frames(5)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        GradeWorker.dispatcher.executor.execute { gate.await() }
+        try {
+            force = true; playerShowing = false
+            repeat(20) {
+                // (halfway the surface is lost too: nothing under the still to fall back on)
+                if (it == 10) surfaceHeld = false
+                stage.frames(1)
+                assertTrue("frame $it: ${K75LayersStage.hex(stage.at(0.5f, 0.5f))}", stage.shown("livepreview") && level() in 1..100)
+            }
+        } finally { gate.countDown() }
+    }
+
+    /** The preview's still of a gray file graded dark, [file] and a rebuild (the surface held). */
+    private fun gradedGray(file: android.net.Uri) {
+        stage.open(mapOf(1L to file), listOf(stage.clip(100, 1, 0.0, 4.0)))
+        stage.go(1f)
+        val gs = GradeState()
+        gs.set(100, dark, record = false)
+        force = true; surfaceHeld = true
+        preview(gs)
+        stage.until("the graded gray") { stage.shown("livepreview") && level() in 1..100 }
+    }
+
+    /** [change] with the grading held up: nothing but the surface is seen; then the blue file's graded still, never the gray one's. */
+    private fun showsOnlyTheBlueFileAfter(change: () -> Unit) {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        GradeWorker.dispatcher.executor.execute { gate.await() }
+        try {
+            change()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            repeat(20) {
+                stage.frames(1)
+                stage.assertColor("frame $it after the change", K75LayersStage.BEHIND)
+            }
+        } finally { gate.countDown() }
+        stage.until("the new file's still") {
+            val c = stage.at(0.5f, 0.5f)
+            val blue = Color.blue(c) > Color.red(c) + 30 && Color.blue(c) > Color.green(c) + 30
+            assertTrue("the file before was shown: ${K75LayersStage.hex(c)}", c == K75LayersStage.BEHIND || blue)
+            blue
+        }
+    }
+
+    /** The clip's item gets another file: the clip, its times and its grade are what they were. */
+    private fun relink(file: android.net.Uri) {
+        @Suppress("UNCHECKED_CAST")
+        val uris = p.controller.javaClass.getDeclaredField("uris").apply { isAccessible = true }.get(p.controller) as MutableMap<Long, android.net.Uri>
+        uris[1L] = file
+        p.call { refresh(force = true) }
+        assertEquals(file, p.controller.uriOf(1L))
+    }
+
+    /** Relinked at rest: the graded still kept from the file before has the same grade and source time. */
+    @Test fun aRebuildAfterARelinkNeverShowsTheFileBefore() {
+        gradedGray(stage.plain(Color.GRAY))
+        force = false; playerShowing = true
+        stage.untilColor(K75LayersStage.BEHIND)
+        relink(stage.plain(Color.BLUE))
+        stage.frames(5)
+        showsOnlyTheBlueFileAfter { force = true; playerShowing = false }
+    }
+
+    /** Relinked while the preview is up: its ungraded still and the picture drawn last are the old file's too. */
+    @Test fun aRelinkUnderThePreviewDropsTheFileBefore() {
+        gradedGray(stage.plain(Color.GRAY))
+        showsOnlyTheBlueFileAfter { relink(stage.plain(Color.BLUE)) }
+    }
+
+    @Test fun aFileReplacedUnderItsAddressIsReadAnew() {
+        val file = stage.plain(Color.GRAY)
+        gradedGray(file)
+        // (only the preview is tried here: the project's own handling of the change is left out; the fixture puts it back)
+        se.gendut.klipp.engine.SourceIds.onProjectSource = null
+        se.gendut.klipp.engine.SourceIds.accept(p.context, file, "gray")
+        showsOnlyTheBlueFileAfter {
+            java.io.File(stage.plain(Color.BLUE).path!!).copyTo(java.io.File(file.path!!), overwrite = true)
+            se.gendut.klipp.engine.SourceIds.accept(p.context, file, "blue")
+        }
+    }
+
+    /** An undo rebuilds the paused player: its surface goes to the new grade by itself, without a still in between. */
+    @Test fun aNewGradeOfTheSamePlaceIsLeftToTheSurface() {
+        stage.open(mapOf(1L to stage.plain(Color.GRAY)), listOf(stage.clip(100, 1, 0.0, 4.0)))
+        stage.go(1f)
+        val gs = GradeState()
+        gs.set(100, dark, record = false)
+        playerShowing = true; surfaceHeld = true
+        preview(gs)
+        rule.waitForIdle()
+        gs.set(100, bright, record = false)
+        force = true; playerShowing = false; surfaceWaits = true
+        repeat(40) {
+            stage.frames(1)
+            stage.assertColor("frame $it of the rebuild", K75LayersStage.BEHIND)
+        }
+        assertFalse(p.state.previewCovers)
+        // the player can't deliver after all: the still, with the new grade
+        surfaceWaits = false
+        stage.until("the new grade's still") { stage.at(0.5f, 0.5f).let { it != K75LayersStage.BEHIND && Color.green(it) > 150 } }
+        // once in sight it stays until the player has its frame: under it is the grade before
+        surfaceWaits = true
+        repeat(10) {
+            stage.frames(1)
+            assertTrue("frame $it: the still stays", stage.shown("livepreview") && level() > 150)
+        }
+        force = false; playerShowing = true
+        stage.untilColor(K75LayersStage.BEHIND)
+    }
+
+    @Test fun aDragOverAWaitingSurfaceShowsItsStill() {
+        stage.open(mapOf(1L to stage.plain(Color.GRAY)), listOf(stage.clip(100, 1, 0.0, 4.0)))
+        stage.go(1f)
+        val gs = GradeState()
+        force = true; surfaceHeld = true; surfaceWaits = true
+        preview(gs)
+        stage.frames(5)
+        stage.assertColor("the surface", K75LayersStage.BEHIND)
+        gs.setLive(100, bright)
+        stage.until("the drag's picture") { stage.at(0.5f, 0.5f).let { it != K75LayersStage.BEHIND && Color.green(it) > 150 } }
     }
 
     @Test fun aDraggedWheelShowsAtOnceAndLeavesNothingBehind() {

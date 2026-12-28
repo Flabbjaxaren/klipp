@@ -51,9 +51,9 @@ class VideoPipelineTest {
 
     @Test fun exportBitDepthIsSaved() {
         for (b in listOf(0, 8, 10)) assertEquals(b, ExportSettings.fromJson(ExportSettings(bitDepth = b).toJson()).bitDepth)
-        // unknown value → Auto; older settings without the field → Auto
-        assertEquals(0, ExportSettings.fromJson(JSONObject().put("bits", 12)).bitDepth)
-        assertEquals(0, ExportSettings.fromJson(JSONObject()).bitDepth)
+        // unknown value, or settings without the field → the default, 8
+        assertEquals(8, ExportSettings.fromJson(JSONObject().put("bits", 12)).bitDepth)
+        assertEquals(8, ExportSettings.fromJson(JSONObject()).bitDepth)
     }
 
     @Test fun hdrToneMappingKeepsTheFloatPathFirst() {

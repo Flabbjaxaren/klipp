@@ -260,20 +260,29 @@ void main() {
 }
 """
 
-    /** Vertical Gaussian and halving in one: 2×2 mean of four vertical blurs (the start of the next level). */
-    private const val BLUR_V_HALF = HEAD + """
+    /**
+     * Vertical Gaussian and halving in one: 2×2 mean of four vertical blurs (the start of the next level). The two rows
+     * of a column share all texels but one, so each texel is read once and carried to the next tap: 4R + 4 reads instead
+     * of 8R + 4. Every sum has the same terms in the same order as four separate blurs.
+     */
+    internal const val BLUR_V_HALF = HEAD + """
 uniform sampler2D uSrc;
 uniform ivec2 uSrcSize;
 uniform int uR;
 uniform float uK[24];
-vec3 vblur(ivec2 p) {
-  vec3 s = vec3(0.0);
-  for (int t = 0; t <= 2 * uR; t++) s += uK[t] * texelFetch(uSrc, reflect2(p + ivec2(0, t - uR), uSrcSize), 0).rgb;
-  return s;
-}
+vec3 at(ivec2 p) { return texelFetch(uSrc, reflect2(p, uSrcSize), 0).rgb; }
 void main() {
   ivec2 q = ivec2(gl_FragCoord.xy) * 2;
-  outColor = vec4(0.25 * (vblur(q) + vblur(q + ivec2(1, 0)) + vblur(q + ivec2(0, 1)) + vblur(q + ivec2(1, 1))), 1.0);
+  vec3 s00 = vec3(0.0); vec3 s10 = vec3(0.0); vec3 s01 = vec3(0.0); vec3 s11 = vec3(0.0);
+  vec3 a = at(q + ivec2(0, -uR));
+  vec3 b = at(q + ivec2(1, -uR));
+  for (int t = 0; t <= 2 * uR; t++) {
+    vec3 an = at(q + ivec2(0, t + 1 - uR));
+    vec3 bn = at(q + ivec2(1, t + 1 - uR));
+    s00 += uK[t] * a; s10 += uK[t] * b; s01 += uK[t] * an; s11 += uK[t] * bn;
+    a = an; b = bn;
+  }
+  outColor = vec4(0.25 * (s00 + s10 + s01 + s11), 1.0);
 }
 """
 

@@ -126,13 +126,32 @@ class ExportPlanTest {
         assertTrue(p.tenBit)
         assertEquals(AV1, p.effective.codec)
         // Auto follows the sources (not known yet: 8-bit in the plan)
-        assertFalse(plan(ExportSettings(height = 1080), caps, anyTen = null).tenBit)
-        assertTrue(plan(ExportSettings(height = 1080), caps, anyTen = true).tenBit)
+        assertFalse(plan(ExportSettings(bitDepth = 0, height = 1080), caps, anyTen = null).tenBit)
+        val auto = plan(ExportSettings(bitDepth = 0, height = 1080), caps, anyTen = true)
+        assertTrue(auto.tenBit)
+        assertEquals(AV1, auto.effective.codec)
         // no Main10 anywhere: 8-bit, said so
         val none = plan(ExportSettings(bitDepth = 10, height = 1080), Fake(mapOf(H264 to 2160, HEVC to 2160)))
         assertFalse(none.tenBit)
         assertEquals(H264, none.effective.codec)
         assertEquals(Kind.TEN_BIT_NONE, none.warnings.single().kind)
+    }
+
+    /** The default is SDR in H.264 with 8 bits whatever the sources are; HDR and HLG chosen on top are made as before. */
+    @Test fun theDefaultStaysEightBitH264WithTenBitSources() {
+        val caps = Fake(mapOf(H264 to 2160, HEVC to 2160, AV1 to 2160), ten = setOf(HEVC, AV1), hdr = Support.YES)
+        for (hdrSource in listOf(false, true)) {
+            val p = plan(ExportSettings(), caps, anyHdr = hdrSource, anyTen = true)
+            assertEquals(H264, p.effective.codec)
+            assertEquals(8, p.effective.bitDepth)
+            assertFalse(p.tenBit || p.hdr || p.hlg)
+            assertTrue(p.errors.isEmpty() && p.warnings.isEmpty())
+        }
+        assertEquals(se.gendut.klipp.engine.ExportPreset.COMPATIBLE, se.gendut.klipp.engine.ExportPreset.of(ExportSettings(), 1920, 1080, 30.0, caps))
+        assertTrue(plan(ExportSettings(hdr = true), caps, anyHdr = true, anyTen = true).hdr)
+        val hlg = ExportPlan.resolve(ExportSettings(hlg = true), 3840, 2160, 30.0, false, true, false, caps, hlgReady = true)
+        assertTrue(hlg.hlg && hlg.tenBit)
+        assertEquals(HEVC, hlg.effective.codec)
     }
 
     @Test fun hdrIsKeptOnlyWhenItCanBe() {

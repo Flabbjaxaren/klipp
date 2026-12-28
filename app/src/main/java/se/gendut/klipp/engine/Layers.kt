@@ -244,7 +244,12 @@ object LayerPlanner {
                 }
                 // dip to white: a color tint (fx) instead of opacity toward black
                 // (the cinema fade – DIP_BLACK as a fade – goes the same way, as an fx)
-                fun fxFade(x: TransitionSnap) = TransitionType.of(x.effect).let { it == TransitionType.DIP_WHITE || it == TransitionType.DIP_BLACK }
+                // (and so do the moves on one edge: whip, push, zoom … – with their direction and motion blur)
+                fun fxFade(x: TransitionSnap) = TransitionType.of(x.effect) != TransitionType.CROSS
+                fun fadeFx(x: TransitionSnap, incoming: Boolean) = TransitionType.of(x.effect).let { type ->
+                    SegFx(type, incoming, false, x.start, x.end, if (incoming) x.start else x.end, type.directional && x.reverse,
+                        if (type.blurs) blur(x.from, x.to) else 1f, fade = true)
+                }
                 val whiteIn = fadeIn?.takeIf { fxFade(it) }
                 val whiteOut = fadeOut?.takeIf { fxFade(it) }
                 // split the clip into segments so that each has at most one ramp
@@ -262,8 +267,8 @@ object LayerPlanner {
                             else -> null
                         }
                         val fx = when {
-                            inFade && whiteIn != null -> SegFx(TransitionType.of(whiteIn.effect), true, false, whiteIn.start, whiteIn.end, whiteIn.start, false, fade = true)
-                            outFade && whiteOut != null -> SegFx(TransitionType.of(whiteOut.effect), false, false, whiteOut.start, whiteOut.end, whiteOut.end, false, fade = true)
+                            inFade && whiteIn != null -> fadeFx(whiteIn, true)
+                            outFade && whiteOut != null -> fadeFx(whiteOut, false)
                             else -> null
                         }
                         base += Seg(cur, edge - cur, shift(src, cur - c.start), c, ramp, fx)

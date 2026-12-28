@@ -43,6 +43,9 @@ enum class TransitionType(val effect: String, @StringRes val labelRes: Int, val 
     /** Has motion blur (the amount can be set per transition). */
     val blurs: Boolean get() = this == WHIP || this == ZOOM || this == ROTATE || this == WHIP_VERTICAL
 
+    /** A move or a light leak. On one edge of a clip ([EDGE_MOVES]) it is that side's half of it, over the whole length. */
+    val moves: Boolean get() = this != CROSS && this != DIP_BLACK && this != DIP_WHITE
+
     companion object {
         /** Engine effect → type (unknown ones show as a cross dissolve). */
         fun of(effect: String): TransitionType = entries.firstOrNull { it.effect == effect } ?: RETIRED[effect] ?: CROSS
@@ -55,6 +58,8 @@ enum class TransitionType(val effect: String, @StringRes val labelRes: Int, val 
          * the cinema fade is stored as "dip_to_black".
          */
         val FADES = listOf(CROSS, DIP_WHITE, DIP_BLACK)
+        /** What a video clip's own start or end (against nothing) can have besides the [FADES]. Not a title's or a sound's. */
+        val EDGE_MOVES = listOf(WHIP, WHIP_VERTICAL, ROTATE, ZOOM, PUSH, LIGHT_LEAK)
     }
 }
 
@@ -103,6 +108,13 @@ data class SegFx(
     /** A fade in or out (against nothing), not between two clips: DIP_BLACK is then the cinema fade. */
     val fade: Boolean = false,
 ) {
+    /**
+     * A move on one edge of a clip, with nothing on its other side: the clip arrives from the edit point at [t0], or leaves
+     * toward the one at [t1]. Drawn before the clip's own motion everywhere (CompositionBuilder, UpperLayers): the picture
+     * moves within the clip's own frame, wherever that is placed.
+     */
+    val edgeMove: Boolean get() = fade && type.moves
+
     fun progress(t: Double): Float = if (t1 <= t0) 1f else ((t - t0) / (t1 - t0)).coerceIn(0.0, 1.0).toFloat()
 
     /** How the piece is drawn at timeline time [t]. */
@@ -112,8 +124,9 @@ data class SegFx(
         val p = progress(t)
         val sign = if (reverse) -1f else 1f
         // through the edit point (dips through a color, zoom): 0 at the edges, 1 at the edit point
-        val pc = if (t1 > t0) ((cut - t0) / (t1 - t0)).toFloat().coerceIn(0.001f, 0.999f) else 0.5f
-        val k = (if (t < cut) (p / pc) else ((1f - p) / (1f - pc))).coerceIn(0f, 1f)
+        // (a move on one edge: all of it on that side – the edit point is exactly at its start or its end)
+        val pc = if (edgeMove) (if (incoming) 0f else 1f) else if (t1 > t0) ((cut - t0) / (t1 - t0)).toFloat().coerceIn(0.001f, 0.999f) else 0.5f
+        val k = if (edgeMove) (if (incoming) 1f - p else p) else (if (t < cut) (p / pc) else ((1f - p) / (1f - pc))).coerceIn(0f, 1f)
         // the cinema fade (a fade in or out, never between clips): eased, the color leaving first
         if (fade && type == TransitionType.DIP_BLACK) {
             val q = if (incoming) 1f - p else p
@@ -128,7 +141,8 @@ data class SegFx(
                 tintWhite = type == TransitionType.DIP_WHITE,
             )
             // push: the incoming clip comes from the right (reversed: left) and pushes out the outgoing one
-            TransitionType.PUSH -> thrown(p, pc).let { (e, _) -> if (incoming) Geom(dx = sign * (1f - e)) else Geom(dx = -sign * e) }
+            // (on one edge the whole way, from or to outside the frame: what is below – or black – shows where the picture isn't)
+            TransitionType.PUSH -> (if (edgeMove) arrive(p, pc) else thrown(p, pc)).let { (e, _) -> if (incoming) Geom(dx = sign * (1f - e)) else Geom(dx = -sign * e) }
             // zoom: one single move inward, through the edit point. The outgoing clip grows from its normal size, the incoming
             // one carries on from smaller than the frame (its picture mirrored around it) up to its normal size, both smeared as
             // a camera with a 360° shutter would see the move
@@ -141,14 +155,20 @@ data class SegFx(
             // tenths of the width off and lands almost at once, then settles. Both continue mirrored beyond their edges and
             // are smeared along the move, most just after the edit point
             TransitionType.WHIP -> {
-                val (shift, blur) = if (incoming) WhipCurve.incomingAt(t, t0, t1, cut) else WhipCurve.outgoingAt(t, t0, t1, cut)
+                // (on one edge its part fills the whole length: the curve gets the times of the whip that part belongs to. The
+                // outgoing one in the curve's own times, so that a very short one too starts without smear)
+                val (shift, blur) = when {
+                    !edgeMove -> if (incoming) WhipCurve.incomingAt(t, t0, t1, cut) else WhipCurve.outgoingAt(t, t0, t1, cut)
+                    incoming -> WhipCurve.incomingAt(t, t1 - (t1 - t0) * WhipCurve.TOTAL_S / WhipCurve.IN_S, t1, t0)
+                    else -> WhipCurve.outgoingAt(WhipCurve.OUT_S * p, 0.0, WhipCurve.TOTAL_S, WhipCurve.OUT_S)
+                }
                 Geom(dx = sign * shift, blurX = blur, mirror = true, softBlur = true)
             }
             // rotate: no zoom, only the turn – the outgoing clip spins ever faster a third of the way round, the incoming one
             // takes over a quarter turn behind and settles level (the picture mirrored around the frame), smeared as by a 300°
-            // shutter. Reversed: counterclockwise
+            // shutter. Reversed: counterclockwise. (On one edge it brakes to a standstill; between two clips a trace of speed is left)
             TransitionType.ROTATE -> {
-                val (turn, speed) = if (incoming) bezier(after(p, pc), 0.2f, 0.5f, 0.31f, 0.98f).let { (u, d) -> ROTATE_IN * (u - 1f) to ROTATE_IN * d / (t1 - cut).toFloat() }
+                val (turn, speed) = if (incoming) bezier(after(p, pc), 0.2f, 0.5f, 0.31f, if (edgeMove) 1f else 0.98f).let { (u, d) -> ROTATE_IN * (u - 1f) to ROTATE_IN * d / (t1 - cut).toFloat() }
                     else gather(before(p, pc)).let { (u, v) -> ROTATE_OUT * u to ROTATE_OUT * GATHER_SPEED * v / (cut - t0).toFloat() }
                 Geom(turn = sign * turn, blurTurn = (speed * SHUTTER_S * 320f / 360f).coerceAtMost(MAX_TURN_BLUR), mirror = true)
             }
@@ -189,7 +209,7 @@ data class SegFx(
         /** Exposure time of the zoom's motion blur: a 360° shutter at 25 fps. */
         const val SHUTTER_S = 1f / 25f
         /** The version of the moves above, in the render cache's keys: raise it when a transition's look changes. */
-        const val LOOK = 10
+        const val LOOK = 11
         /** How far the push and the whip have come at the edit point: about where the speeds on either side meet. */
         const val THROWN = 0.68f
         /** The most smear (the zoom's in log scale, the turn's in radians) – short transitions move very fast. */
@@ -404,7 +424,7 @@ class TransitionFxEffect(private val seg: Seg, private val timeOf: (Long) -> Dou
         }
     }
 
-    private companion object {
+    internal companion object {
         // texture coordinates: y up (0 = bottom edge); the masks are computed with y down as in the app
         const val FRAGMENT = """#version 100
 precision highp float;
@@ -522,7 +542,9 @@ void main() {
       float w = uBlurSoft > 0.5 ? exp(-18.0 * f * f) : 1.0;
       float g = f * reach;
       vec2 v = (src + vec2(uBlurX, uBlurY) * g + (src - vec2(0.5)) * uBlurZoom * g - vec2(0.5)) * aspect;
-      color += w * texture2D(uTexSampler, tap(vec2(r.x * v.x - r.y * v.y, r.y * v.x + r.x * v.y) / aspect + vec2(0.5))).rgb;
+      // (a cropped, masked or keyed-away pixel still has its color here: black in the smear, as on the screen's layers)
+      vec4 s = texture2D(uTexSampler, tap(vec2(r.x * v.x - r.y * v.y, r.y * v.x + r.x * v.y) / aspect + vec2(0.5)));
+      color += w * (s.a > 0.0 ? s.rgb : vec3(0.0));
       wsum += w;
       r = vec2(r.x * dr.x - r.y * dr.y, r.y * dr.x + r.x * dr.y);
     }
@@ -551,21 +573,28 @@ void main() {
     }
 }
 
-/** What the engine does not keep about a transition: its motion blur (× the default), by "from>to" clip ids – saved with the project. */
+/**
+ * What the engine does not keep about a transition: its motion blur (× the default), by "from>to" clip ids – saved with the
+ * project. A move on one edge has [NONE] for the side with nothing on it ("0>7" into clip 7, "7>0" out of it).
+ */
 object TransitionLooks {
     val blur = androidx.compose.runtime.mutableStateMapOf<String, Float>()
     const val MAX_BLUR = 3f
 
-    fun blurOf(from: Long?, to: Long?): Float = if (from == null || to == null) 1f else blur[RenderCache.pairKey(from, to)] ?: 1f
+    /** No clip on that side (the engine's ids begin at 1). */
+    private const val NONE = 0L
+    private fun keyOf(from: Long?, to: Long?): String? = if (from == null && to == null) null else RenderCache.pairKey(from ?: NONE, to ?: NONE)
+
+    fun blurOf(from: Long?, to: Long?): Float = keyOf(from, to)?.let { blur[it] } ?: 1f
 
     /** [blurOf] as the amounts are now, kept (an export's – see ProjectSide). */
     fun frozen(): (Long?, Long?) -> Float {
         val now = HashMap(blur)
-        return { from, to -> if (from == null || to == null) 1f else now[RenderCache.pairKey(from, to)] ?: 1f }
+        return { from, to -> keyOf(from, to)?.let { now[it] } ?: 1f }
     }
 
-    fun setBlur(from: Long, to: Long, v: Float) {
-        val k = RenderCache.pairKey(from, to)
+    fun setBlur(from: Long?, to: Long?, v: Float) {
+        val k = keyOf(from, to) ?: return
         val c = v.coerceIn(0f, MAX_BLUR)
         if (kotlin.math.abs(c - 1f) < 0.02f) blur.remove(k) else blur[k] = c
     }

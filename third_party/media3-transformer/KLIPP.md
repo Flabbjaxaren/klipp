@@ -160,6 +160,11 @@ and 48 kHz on a Media3 upgrade. Other encoders and passthrough are unchanged.
   running (test 600).
 - `ExportException.MissingVideoFrames` says the last time written and the last time sent, so the log tells a lost last
   frame from one lost on the way.
+- New `KlippFrameLedger.java`, used by `VideoSampleExporter`; `klippOutputNote` in `DefaultCodec` and
+  `VideoEncoderWrapper`: when the encoder returns fewer pictures than it was sent, the error and the log (KlippEnc) name
+  the missing times, how many pictures were waiting then, times that did not go forward, and output the codec wrapper
+  skipped. Reordered output is not a loss: only what is left at the end is listed. Diagnostics only, the counts still
+  decide. "Sent" is counted before the swap to the encoder's surface. `EncoderLossTest` in the app.
 
 ## Register all video layers before the first frame
 

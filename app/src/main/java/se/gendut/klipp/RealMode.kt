@@ -736,6 +736,7 @@ fun PlaybackSync(
             dragging?.cancel()
             dragging = null
             state.dragTarget = null
+            state.stillHeld = false
         }
         fun startDrive() {
             if (dragging != null) return
@@ -761,10 +762,17 @@ fun PlaybackSync(
                 var lastMode: ScrubDrive.Mode? = null
                 var shown: Long? = null // A still’s pictureAt is never a player receipt.
                 var stamp = Long.MIN_VALUE
+                // (from Android 13 the stills draw these moves as the player does; the plan changes when a render is ready)
+                var plan: se.gendut.klipp.engine.LayerPlan? = null
+                var splits = emptySet<Long>()
                 var early = false // (traced: when the released frame alone would have uncovered the player)
                 while (state.scrubbing && !state.playing && state.live == null && grades?.live == null) {
                     val now = android.os.SystemClock.uptimeMillis()
                     val target = Math.round(state.playhead * fps)
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && plan !== playback.shownPlan) {
+                        plan = playback.shownPlan
+                        splits = ScrubDrive.splitSlots(plan, fps)
+                    }
                     val frames = se.gendut.klipp.engine.MainFrames
                     val frame = frames.released.latest(System.nanoTime())
                     if (frame != null && frame.second != stamp) {
@@ -783,27 +791,32 @@ fun PlaybackSync(
                     }
                     val mode = drive.sample(now, state.playhead.toDouble(), shown, !layered || together,
                         // (only a picture in sight: behind the still it may take its time)
-                        otherScene = !state.hidePlayer && shown?.let { !same(it, target) } == true)
+                        otherScene = !state.hidePlayer && shown?.let { !same(it, target) } == true,
+                        beforeSplit = target in splits)
                     if (mode != lastMode) {
                         trace.log("mode", "$mode reason=${drive.reason} speed=${drive.speed} lag=${drive.lag} rate=${drive.rate}")
                         lastMode = mode
                         state.playerScrub = mode == ScrubDrive.Mode.PLAYER
                         state.hidePlayer = state.previewCovers
                     }
+                    var held = false
                     if (state.playerScrub) {
                         if (state.hidePlayer) {
                             // Single-player coalescing can already have a newer request in flight.
                             val ready = together || shown != null && state.dragLayers.isEmpty()
                             val seen = playback.dragDrawn.latest(System.nanoTime() - se.gendut.klipp.engine.ScrubHandoff.MARGIN_NS)?.let(::slotOf)
-                            val still = state.pictureAt?.let { Math.round(it * fps) }
+                            // (the still's own frame: the still follows the finger, and pictureAt is then its place, not its frame)
+                            val still = state.stillAt?.let { slotOf(Math.round(it * 1e6)) } ?: state.pictureAt?.let { Math.round(it * fps) }
                             if (trace.on && ready && !early && (drive.lag <= 1 || still != null && drive.lag < kotlin.math.abs(target - still))) {
                                 early = true
                                 trace.log("drag", "target=$target shown=$shown still=$still seen=$seen released only")
                             }
-                            if (ScrubDrive.reveals(ready, seen, target, still, ::same)) {
+                            if (ScrubDrive.reveals(ready, seen, target, still, ::same, drive.onward)) {
                                 trace.log("drag", "target=$target seen=$seen still=$still reveal")
                                 state.hidePlayer = false
                             }
+                            // (never a still of another clip than the one the finger is on)
+                            held = state.hidePlayer && still != null && same(still, target) && drive.holds(now, seen, still)
                         } else early = false
                         playback.awaitsDrag = state.hidePlayer
                         if (drive.issue(now, target, previous, layered, together)) {
@@ -820,10 +833,12 @@ fun PlaybackSync(
                         early = false
                         playback.awaitsDrag = false
                     }
+                    state.stillHeld = held
                     if (shown != null && (state.playerScrub && !state.hidePlayer || !state.previewCovers))
                         state.pictureAt = (shown / fps).toFloat()
                     withFrameNanos { }
                 }
+                state.stillHeld = false
             }
         }
         var settle: kotlinx.coroutines.Job? = null
@@ -838,6 +853,7 @@ fun PlaybackSync(
             state.scrubbing = false
             state.holdStill = false
             state.pictureAt = null
+            state.stillAt = null
         }
         val cursor = ScrubLanding.Cursor(state.playhead)
         try { snapshotFlow {
@@ -1691,7 +1707,8 @@ fun ProgramStack(
         // Play can be pressed before the new decoder has produced a frame.
         // Keep the composed still until the surface can take over.
         force = !playback.frameShown || previewLook != playback.look,
-        playerShowing = playback.frameShown, surfaceHeld = playback.surfaceHeld, screenLook = screen)
+        playerShowing = playback.frameShown, surfaceHeld = playback.surfaceHeld, screenLook = screen,
+        surfaceWaits = playback.surfaceWaits && playback.surfaceHeld)
     // past the film's end: black at once, over the still too – while the finger dragged there the film's last frame stood
     // (the places are held to it, see LivePreview), and gave way to black a second after it was lifted (the user, filmed)
     val pastEnd by remember(controller, state) {

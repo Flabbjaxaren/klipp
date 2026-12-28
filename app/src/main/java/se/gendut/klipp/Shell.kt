@@ -1669,6 +1669,9 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
         val type = TransitionType.of(tr.effect)
         val between = tr.anchor == 0
         val audio = state.tracks.getOrNull(tr.track)?.kind == TrackKind.AUDIO
+        // a video clip's own start or end can move too (a title's fade is only its opacity)
+        val edge = !between && !audio && state.clips.firstOrNull { it.id == (tr.to ?: tr.from) }?.kind == ClipKind.VIDEO
+        val moves = edge && type.moves
         Column(
             Modifier.fillMaxWidth().shadow(8.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(K.SurfaceHigh)
                 .padding(vertical = 8.dp).testTag("transitionCard"),
@@ -1680,6 +1683,7 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
                     val a = state.clips.firstOrNull { it.id == tr.from }?.name
                     val b = state.clips.firstOrNull { it.id == tr.to }?.name
                     val sub = when {
+                        moves -> stringResource(if (tr.anchor == -1) R.string.properties_fade_in else R.string.properties_fade_out) + " · " + type.label
                         tr.anchor == -1 -> stringResource(if (type == TransitionType.DIP_WHITE) R.string.app_fade_in_from_white else R.string.app_fade_in)
                         tr.anchor == 1 -> stringResource(if (type == TransitionType.DIP_WHITE) R.string.app_fade_out_to_white else R.string.app_fade_out)
                         a != null && b != null -> "$a → $b"
@@ -1688,7 +1692,7 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
                     }
                     if (sub != null) Text(sub, color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (type.directional && between && !audio && !state.simple) {
+                if (type.directional && (between || moves) && !audio && !state.simple) {
                     val bg by animateColorAsState(if (tr.reverse) K.Primary else K.SurfaceHighest, label = "rv")
                     val fg = if (tr.reverse) K.OnPrimary else K.OnSurface
                     Row(
@@ -1704,14 +1708,15 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
                     }
                 }
             }
-            // the type: between two clips all of them, a fade in or out to black or white (sound has no types)
+            // the type: between two clips all of them, a fade in or out to black or white, a video clip's also the moves on
+            // its own edge (sound has no types)
             if (!audio) Row(
                 Modifier.sideScroll().padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (ty in if (between) TransitionType.entries.toList() else TransitionType.FADES) {
+                for (ty in if (between) TransitionType.entries.toList() else if (edge) TransitionType.FADES + TransitionType.EDGE_MOVES else TransitionType.FADES) {
                     val label = when {
-                        between -> ty.label
+                        between || ty.moves -> ty.label
                         ty == TransitionType.DIP_WHITE -> stringResource(R.string.app_to_white)
                         ty == TransitionType.DIP_BLACK -> stringResource(R.string.transitions_fade_cinema)
                         else -> stringResource(R.string.app_to_black)
@@ -1725,7 +1730,7 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
             // how much the picture smears while it moves (the default is 100 %)
             val from = tr.from; val to = tr.to
             // (simple mode: the type and length only – the direction and the blur are advanced mode's)
-            if (type.blurs && from != null && to != null && between && !audio && !state.simple) {
+            if (type.blurs && (from != null && to != null && between || moves) && !audio && !state.simple) {
                 // (the drag shows its value at once: what it was, for a drag called off)
                 val blurBefore = remember(from, to) { arrayOfNulls<Float>(1) }
                 PropSlider(
@@ -1747,8 +1752,8 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
             }
             // simple mode: what it has that only advanced mode shows (kept as it is – a new type or length leaves it be)
             if (state.simple && !audio) {
-                val reversed = type.directional && between && tr.reverse
-                val blurred = type.blurs && from != null && to != null && between && abs(TransitionLooks.blurOf(from, to) - 1f) > 0.02f
+                val reversed = type.directional && (between || moves) && tr.reverse
+                val blurred = type.blurs && (from != null && to != null && between || moves) && abs(TransitionLooks.blurOf(from, to) - 1f) > 0.02f
                 // (more than a frame off the edit point: an odd number of frames is half a frame off in the middle)
                 val offCentre = between && abs(tr.cut - (tr.start + tr.end) / 2f) > 1f / projectFps.toFloat().coerceAtLeast(1f) + 1e-3f
                 if (reversed || blurred || offCentre) Row(

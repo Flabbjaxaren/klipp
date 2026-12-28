@@ -143,4 +143,21 @@ class VendoredPatchesTest {
         assertEquals(137.4, shown(half = false), 1.0)
         assertEquals(142.0, shown(half = true), 0.5)
     }
+
+    /**
+     * Two effect changes in a row locked a paused layer player's playback thread (2026-12-28): a waiting stream is replaced
+     * before the wait, in the layer players only – an export must configure every stream. The behavior: WaitingStreamTest.
+     */
+    @Test fun onlyTheLayerPlayersReplaceAWaitingStream() {
+        fun file(path: String) = listOf("../$path", path).map(::File).first { it.exists() }
+        val p = src("DefaultVideoFrameProcessor.java")
+        val replaced = p.indexOf("if (klippReplaceWaitingStream) {")
+        assertTrue("replaced before the wait", replaced > 0 && replaced < p.indexOf("inputStreamRegisteredCondition.block();"))
+        assertTrue("off by default", !p.contains("klippReplaceWaitingStream = true"))
+        val renderer = file("third_party/media3-exoplayer/src/main/java/androidx/media3/exoplayer/video/MediaCodecVideoRenderer.java").readText()
+        assertTrue("the renderer asks for its factory", renderer.contains("videoGraphFactory = klippVideoGraphFactory();"))
+        val users = listOf("app/src/main/java", "third_party/media3-exoplayer/src/main/java", "third_party/media3-transformer/src/main/java")
+            .flatMap { d -> file(d).walkTopDown().filter { it.isFile && "setKlippReplaceWaitingStream(true)" in it.readText() }.map { it.name } }
+        assertEquals(listOf("UpperLayers.kt"), users)
+    }
 }

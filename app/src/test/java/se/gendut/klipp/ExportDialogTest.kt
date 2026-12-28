@@ -190,6 +190,17 @@ class ExportDialogTest {
         assertEquals(best, SimpleQuality.withoutHlg(best.copy(hlg = true), 1920, 1080, 30.0, hlgPhone))
     }
 
+    /** Simple mode opened on the defaults: Good is chosen at once, and the file is H.264 in 8 bits. */
+    @Test fun simpleModeStartsAtGoodWithTheDefaults() {
+        var started: ExportSettings? = null
+        simpleDialog(ExportSettings(), 1920, 1080) { started = it }
+        rule.onNodeWithTag("exp:quality:GOOD").performScrollTo().assertIsSelected()
+        rule.onNodeWithTag("exp:summary").assertTextContains("SDR Rec.709 · 8-bit", substring = true)
+        rule.onNodeWithTag("exp:go").performScrollTo().performClick()
+        assertEquals(MimeTypes.VIDEO_H264, started?.codec)
+        assertEquals(8, started?.bitDepth)
+    }
+
     /** Best compatibility at a 4K project's own size makes a 4K file: Good, which says Full HD, isn't shown as chosen. */
     @Test fun goodIsChosenOnlyWhenItsSizeIsTheOneMade() {
         var started: ExportSettings? = null
@@ -233,7 +244,7 @@ class ExportDialogTest {
             override val hdr = Support.NO
         }
         rule.setContent {
-            KlippTheme { ExportDialog(ExportSettings(), "film", 1920, 1080, 30.0, 10.0, false, null, anyTenBit = true, caps = tenBit, onDismiss = {}) { _, _ -> } }
+            KlippTheme { ExportDialog(ExportSettings(bitDepth = 0), "film", 1920, 1080, 30.0, 10.0, false, null, anyTenBit = true, caps = tenBit, onDismiss = {}) { _, _ -> } }
         }
         rule.onNodeWithTag("exp:summary").assertTextContains("HEVC", substring = true)
         rule.onNodeWithTag("expTab:1").performScrollTo().performClick()
@@ -295,7 +306,7 @@ class ExportDialogTest {
         var pq by mutableStateOf(true)
         var started: ExportSettings? = null
         rule.setContent {
-            KlippTheme { ExportDialog(ExportSettings(hdr = true, codec = MimeTypes.VIDEO_H265), "film", 1920, 1080, 30.0, 10.0, hdrPossible = true, hdrBlocked = null,
+            KlippTheme { ExportDialog(ExportSettings(hdr = true, codec = MimeTypes.VIDEO_H265, bitDepth = 0), "film", 1920, 1080, 30.0, 10.0, hdrPossible = true, hdrBlocked = null,
                 anyTenBit = true, caps = hlgOnly, hdrPq = pq, onDismiss = {}) { s, _ -> started = s } }
         }
         rule.onNodeWithTag("expTab:2").performScrollTo().performClick()

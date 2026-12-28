@@ -323,6 +323,18 @@ object CompositionBuilder {
         return if (srcShort > target * 1.1) target else null
     }
 
+    /**
+     * The export's fill (KlippFrameFill) draws every picture twice at its input's size: 2 × 3840×2160 for a 4K clip that is
+     * then fitted into 1080p. Fitted first, it is one pass more but all three at the frame's size [w]×[h]. The fit
+     * doesn't depend on the time and the fill only copies. Rounding can differ between GPU passes. True where that is
+     * fewer pixels: the source's area (at least its short side [srcShort] squared, 0 = not known) over 1.5 frames.
+     * Not before a matrix ([next], the clip's own motion): Media3 joins it with the fit into one sampling of the full
+     * size source, and a zoomed clip would lose detail.
+     */
+    internal fun fitBeforeFill(srcShort: Int, w: Int, h: Int, next: androidx.media3.common.Effect?): Boolean =
+        srcShort > 0 && w > 0 && h > 0 && next !is androidx.media3.effect.GlMatrixTransformation &&
+            2L * srcShort * srcShort > 3L * w * h
+
     /** An image layer → a video sequence (gaps where the layer is empty; in the compositor they become transparent). */
     private fun layerSequence(
         layer: Layer, plan: LayerPlan, uriOf: (Long) -> Uri?, mediaDur: (Long) -> Double?, multi: Boolean, time: TimeBase,
@@ -365,6 +377,8 @@ object CompositionBuilder {
         hlgNotes: HlgBuildNotes? = null,
         /** Test builds' prototype (TimeMap, off by default: null): the build's run – each item gets its mapping. */
         timeMap: TimeMap.Run? = null,
+        /** The user's export (not a pre-render): large clips may be fitted before the fill, see [fitBeforeFill]. */
+        fitFirst: Boolean = false,
     ): EditedMediaItemSequence? {
         val previewDownscale = outW > 0 && outH > 0
         val fw = if (previewDownscale) outW else plan.width
@@ -570,7 +584,12 @@ object CompositionBuilder {
             // (the correction after the downscale: both are linear, so the order does not change the image – but it is
             // computed at preview size instead of 4K)
             // the transition (wipe, push, slide, zoom, iris, dip through a color) last, in the sequence frame
+            // (a move on one edge of the clip right after the fit, before the clip's own place and opacity: with the compositor
+            // those always come after the chain, so a clip placed small moved another way alone than over another clip)
             val transition = if (seg.hasFx) TransitionFxEffect(seg, time) else null
+            val placed = (if (multi && !onBlack) listOf(fit) else single).let { l ->
+                if (transition != null && seg.fx?.edgeMove == true) l.take(1) + transition + l.drop(1) else l + listOfNotNull(transition)
+            }
             val fill = planner?.let { androidx.media3.effect.KlippFrameFill(it) }
             // green screen before the grade (the source's colors), the mask after, in the clip's own frame (follows its
             // motion); without a layer below the transparent parts become black
@@ -593,7 +612,14 @@ object CompositionBuilder {
             // (the prototype in playback: the item is known by its PrerollDrop – an item without one can't be mapped)
             // (a prototype run whose item has no key: the scope said every item would have one – the run is invalid)
             if (timeMap != null && timeMap.prototype && !cfr) { if (preroll != null) preroll.timeMap = mapItem(seg.start) else timeMap.broken("playback: an item without a key (${if (still != null) "a picture" else "one renderer off"})") }
-            val effects = listOfNotNull(preroll, holdVideo?.let(HoldVideos::frameEffect), scaleDown, fill, decodeFix, headroomFix, keyFx) + grade + listOfNotNull(maskFx) + (if (multi && !onBlack) listOf(fit) else single) + listOfNotNull(transition)
+            // the export of a clip much larger than the frame with nothing to compute at its own size: fitted before the
+            // fill, which copies every picture twice (see fitBeforeFill)
+            val early = fitFirst && fill != null && still == null && !hlg && hdrKeep == null && scaleDown == null &&
+                decodeFix == null && headroomFix == null && keyFx == null && grade.isEmpty() && maskFx == null &&
+                itemUri == (originalUriOf(src.item) ?: uri) && androidx.media3.effect.KlippPrecision.highPrecision &&
+                fitBeforeFill(filmRef, fw, fh, placed.getOrNull(1))
+            val effects = if (early) listOfNotNull(preroll) + placed.take(1) + listOfNotNull(fill) + placed.drop(1)
+                else listOfNotNull(preroll, holdVideo?.let(HoldVideos::frameEffect), scaleDown, fill, decodeFix, headroomFix, keyFx) + grade + listOfNotNull(maskFx) + placed
             val edited = if (holdVideo != null) {
                 EditedMediaItem.Builder(clipped(HoldVideos.carrierOf(holdVideo), 0.0, seg.dur, 1.0, VIDEO_LEAD_US, keyFrameStart = true))
                     .setDurationUs(mediaUs(HoldVideos.mediaLength(holdVideo, seg.dur), 0.0, seg.dur, 1.0, VIDEO_LEAD_US))
@@ -1021,7 +1047,7 @@ object CompositionBuilder {
         val (pw, ph) = if (plan == null || outShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, outShort)
         // the size the effects compute at (the downscale before them): the preview's, also when the frames are larger
         val (ew, eh) = if (plan == null || previewShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, previewShort)
-        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, wideGrade = output?.wideGrade == true, wideFilm = output?.wideFilm == true, fullStills = output != null, hdrMode = hdrMode, hdrKeep = hdrKeep, hlgNotes = hlgNotes, timeMap = timeRun)?.let { seqs += it } }
+        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, wideGrade = output?.wideGrade == true, wideFilm = output?.wideFilm == true, fullStills = output != null, hdrMode = hdrMode, hdrKeep = hdrKeep, hlgNotes = hlgNotes, timeMap = timeRun, fitFirst = output != null && range == null)?.let { seqs += it } }
         // text without a picture (titles only, the picture track hidden or its clips disabled, captions): a black base of
         // the timeline's size and length for the titles and captions to be drawn on – they are effects on the picture's
         // chain, and without a picture sequence there was none: the export failed ("the timeline is empty") or, with
@@ -1450,6 +1476,14 @@ class ProgramPlayback(private val context: Context) {
      * on, an unfinished preview never covers it: a paused rebuild (a clip moved, a pre-render ready) blinked black.
      */
     var surfaceHeld by androidx.compose.runtime.mutableStateOf(false)
+    /**
+     * Paused, built again for another grade alone (a film changed, an undo): the surface has this very place, and goes from
+     * the grade before to the new one by itself. A still of the new grade in between was seen as a blink – the player tells
+     * of its first frame a moment before that is on the screen, and the still gave way to the old grade for one picture.
+     * Off when no frame can be counted on (an error, the pick given up, another place): the still is needed then.
+     */
+    var surfaceWaits by androidx.compose.runtime.mutableStateOf(false)
+        private set
     /** Counted up for every frame the player shows after a seek/reload. */
     var framesShown by androidx.compose.runtime.mutableIntStateOf(0)
         private set
@@ -1532,6 +1566,7 @@ class ProgramPlayback(private val context: Context) {
             // prepare() or a new composition does not help (only one frame showed, then it stood still).
             // The next reload therefore switches to a new player.
             dead = true
+            surfaceWaits = false
             val pos = positionSec()
             // the innermost cause: the composition player hands on the sequence player's error, which wraps the exception
             // thrown (the note showed only where it was wrapped)
@@ -1795,6 +1830,15 @@ class ProgramPlayback(private val context: Context) {
         return BlendRoutes.preparable(id, plan(routes.apart), plan(routes.apart + id)) { Stills.isStillFile(uriOf(it)) }
     }
     private var shownGrades: Map<Long, ClipGrade>? = null
+    /** The timeline of the latest build (or of a later one that needed none), see [surfaceWaits]. */
+    private var shownSequence: SequenceSnap? = null
+    /**
+     * The files of the video clips (address and content generation, per media item) the playing composition was built from –
+     * as they were then: the resolver handed to [update] answers with the newest links also when asked about an older build.
+     */
+    private var shownFiles: Map<Long, String?>? = null
+    /** The project load ([mixToken]) the player was last updated for: ids, files and times can be alike in a copied project. */
+    private var shownProject: String? = null
     /** The [LutStore.generation] the shown frame was drawn under: another LUT under a name in use needs a new frame. */
     private var shownLuts = -1
     var onLutFallback: () -> Unit = {}
@@ -1890,6 +1934,11 @@ class ProgramPlayback(private val context: Context) {
         else if (BackgroundWork.trying) main.post { if (!disposed && !blendTried) BackgroundWork.trying(false) }
         val plans = PlaybackPlans.routed(s, uriOf, videoUri, grades, routes.apart, routes.live, stacksLive = !LookOrder.rendersStack(look))
         apart = plans.apart
+        // (before the change can be put off below: a wait for the file or project before is over in any case)
+        val files = s.sequence?.video.orEmpty().flatMap { it.clips }.map { it.item }.distinct().associateWith { id -> uriOf(id)?.let { ScrubFrames.keyOf(it) } }
+        val project = mixToken()
+        val sameSource = files == shownFiles && project == shownProject
+        if (!sameSource) surfaceWaits = false
         if (plans.play != null && beforePictureChange?.invoke(plans.play, force) == true) return null
         val chunks = plans.chunks
         renderUpper = plans.planned?.plan?.layers.orEmpty().dropLast(1)
@@ -1927,13 +1976,23 @@ class ProgramPlayback(private val context: Context) {
             // (a blend mode alone changes no frame of the player's: no seek, whose flush the next press would run into)
             if (!wantsPlayback && (lutGen != shownLuts || !BlendRoutes.samePicture(shownGrades, grades))) nudge()
             shownGrades = grades
+            shownSequence = s.sequence
+            // (not [shownFiles]: nothing was built, the player goes on with the files it has)
+            shownProject = project
             shownLuts = lutGen
             planGrades = grades
             planApart = plans.apart
             if (shownPlan != plans.play) shownPlan = plans.play
             return null
         }
+        // (a build under way for the grade before this one: its place is still the surface's)
+        val keepsSurface = !force && !dead && hasContent && surfaceHeld && !wantsPlayback && sameSource &&
+            (if (frameShown) shownGrades != grades else surfaceWaits) && shownSequence == s.sequence &&
+            // (layers above change on surfaces of their own, at another moment: the still hides that)
+            shownPlan?.needsCompositor == false && plans.play?.needsCompositor == false &&
+            slotUsOf(pausedSec ?: positionSec()) == slotUsOf(positionSec)
         shownGrades = grades
+        shownSequence = s.sequence
         shownLuts = lutGen
         // Preview: Media3's CompositionPlayer does not support multiple video layers yet (only export does),
         // so the player shows the bottom layer and the app puts upper layers, titles and captions on top.
@@ -1963,6 +2022,7 @@ class ProgramPlayback(private val context: Context) {
             se.gendut.klipp.CrashReport.note("playback empty: ${buildProblem ?: "no clips"}")
             cancelStart()
             hasContent = false
+            surfaceWaits = false
             lastKey = key
             planGrades = grades
             planApart = plans.apart
@@ -1983,6 +2043,7 @@ class ProgramPlayback(private val context: Context) {
             preparedAt = android.os.SystemClock.elapsedRealtime()
             renderedFirstFrame = false
             frameShown = false
+            surfaceWaits = false
             hint(positionSec)
             playOriginUs = Math.round((built.plan?.origin ?: 0.0) * 1e6)
             MainFrames.released.clear()
@@ -2015,6 +2076,9 @@ class ProgramPlayback(private val context: Context) {
             // scrubbing mode only applies to the players that existed when it was turned on – the new ones (new build) get it too
             if (player.isScrubbingModeEnabled) { player.isScrubbingModeEnabled = false; player.isScrubbingModeEnabled = true }
             handed = true
+            // (not before: after a build that failed the surface still has the files before)
+            shownFiles = files
+            shownProject = project
             // (from here the main player plays the new plan: the layers over it take the same one)
             planGrades = grades
             planApart = plans.apart
@@ -2024,6 +2088,8 @@ class ProgramPlayback(private val context: Context) {
             if (wasPlaying) playWhenPrepared()
             // paused: the slot's frame, as the export has it (the start position above shows the first frame after it)
             if (!wasPlaying) pausedSeek(positionSec)
+            // (only with a pick under way: its own time limit ends the wait if no frame comes)
+            surfaceWaits = keepsSurface && picking
             buildProblem = null
             lastKey = key
             freeOld()
@@ -2235,6 +2301,7 @@ class ProgramPlayback(private val context: Context) {
         Occlusion.clear()
         coveredCuts?.resetBackdrop()
         if (!hasContent) return
+        if (moves) surfaceWaits = false
         // (a frame "assumed shown" for an earlier seek's READY must not count as this seek's – the scrub's still waits for it)
         main.removeCallbacks(assumeShown)
         hint(sec)
@@ -2384,6 +2451,7 @@ class ProgramPlayback(private val context: Context) {
         pick.clear()
         pausedSec = null
         picking = false
+        surfaceWaits = false
         handoff.pickFailed(pauseGen, nowMs()); publishHandoff()
         se.gendut.klipp.CrashReport.note("paused frame at %.3f s: %s – the first frame at the playhead instead".format(java.util.Locale.ROOT, sec, why))
         // (a seek to where the player stands is ignored – the frames of the scan before would come through)
@@ -3343,6 +3411,9 @@ internal object PlaybackKey {
         for (t in q.video + q.audio) {
             sb.append(t.id).append(t.enabled).append(t.muted).append(t.solo).append(t.volumeDb).append(t.transitions).append(t.volKf).append(t.autoMode)
                 .append(t.afx.map { it.copy(params = emptyMap()) }).append('|')
+            // a move on one edge of a clip plays live: its motion blur (the app's own, not in the snapshot) is built into the
+            // player's effects. (Between two clips it is seen only pre-rendered – the files in use tell of it)
+            for (x in t.transitions) if ((x.from == null) != (x.to == null)) TransitionLooks.blurOf(x.from, x.to).let { if (it != 1f) sb.append("blur").append(x.id).append('=').append(it).append('|') }
             // the audio effects' values change live in the chains (no rebuild) – only which effects exist counts. A clip's
             // name, color label, group and link are only shown in the timeline: nothing that builds the player (the
             // composition, the layers, the sound, the render and node caches) reads them, so a label or Group/Ungroup

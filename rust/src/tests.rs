@@ -351,6 +351,58 @@ fn fade_at_a_cut_is_one_sided_and_replaces_the_crossfade() {
     assert!(snap["sequence"]["audio"][0]["transitions"].as_array().unwrap().is_empty());
 }
 
+/// The moves a clip's own edge can have (TransitionType.EDGE_MOVES in Transitions.kt): one-sided also where two clips
+/// meet, each edge its own, with its direction – and the same after its length is changed, Undo and Redo, save and open.
+#[test]
+fn moves_on_one_edge_are_separate_and_keep_their_direction() {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let tps = filmcraft_engine::time::TICKS_PER_SECOND;
+    for (inn, at) in [(1, 0.0), (5, 3.0)] {
+        ok(&mut b, "project.setMarks", json!({"item": 1, "in": inn * tps, "out": (inn + 3) * tps - tps / 25}));
+        ok(&mut b, "source.open", json!({"item": 1}));
+        ok(&mut b, "playhead.set", json!({"seconds": at}));
+        ok(&mut b, "source.insert", json!({}));
+    }
+    fn fades(b: &Bridge) -> Vec<Value> {
+        let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+        s["sequence"]["video"][0]["transitions"].as_array().unwrap().clone()
+    }
+    let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let v = s["sequence"]["video"][0]["clips"].as_array().unwrap().clone();
+    let (v0, v1) = (v[0]["id"].as_u64().unwrap(), v[1]["id"].as_u64().unwrap());
+    let near = |x: &Value, k: &str, v: f64| (x[k].as_f64().unwrap() - v).abs() < 1e-6;
+    for effect in ["whip", "roll", "radial_blur", "cross_zoom", "push", "light_leak"] {
+        ok(&mut b, "klipp.fadeAtCut", json!({"clip": v0, "effect": effect, "frames": 25, "edge": "out", "audio": false, "reverse": true}));
+        ok(&mut b, "klipp.fadeAtCut", json!({"clip": v1, "effect": effect, "frames": 10, "edge": "in", "audio": false}));
+        let t = fades(&b);
+        assert_eq!(t.len(), 2, "{effect}: {t:?}");
+        let out = t.iter().find(|x| x["from"] == v0).unwrap();
+        let inn = t.iter().find(|x| x["to"] == v1).unwrap();
+        assert!(out["effect"] == effect && out["to"].is_null() && out["reverse"] == true && near(out, "start", 2.0) && near(out, "duration", 1.0), "{out}");
+        assert!(inn["effect"] == effect && inn["from"].is_null() && inn["reverse"] == false && near(inn, "start", 3.0) && near(inn, "duration", 0.4), "{inn}");
+        // another length: it still ends at the cut, with its look
+        ok(&mut b, "sequence.setTransition", json!({"transition": out["id"], "frames": 50}));
+        let after = fades(&b);
+        let out = after.iter().find(|x| x["from"] == v0).unwrap();
+        assert!(out["effect"] == effect && out["to"].is_null() && out["reverse"] == true && near(out, "start", 1.0) && near(out, "duration", 2.0), "{out}");
+        ok(&mut b, "edit.undo", json!({}));
+        assert_eq!(fades(&b), t, "{effect}: undo");
+        ok(&mut b, "edit.redo", json!({}));
+        assert_eq!(fades(&b), after, "{effect}: redo");
+        // saved, and opened in a new engine
+        let dir = std::env::temp_dir().join(format!("klipp-edge-{}-{effect}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let proj = dir.join("edge.fcproj");
+        ok(&mut b, "file.save", json!({"path": proj.to_string_lossy()}));
+        let mut b2 = Bridge::new();
+        ok(&mut b2, "file.open", json!({"path": proj.to_string_lossy()}));
+        assert_eq!(fades(&b2), after, "{effect}: opened again");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
 #[test]
 fn edge_crossfade_replaces_in_one_step_and_atomically() {
     // Changing the transition at a clip's edge into a crossfade – the fade dot dragged across the cut, a fade length

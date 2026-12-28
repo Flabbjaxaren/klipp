@@ -864,6 +864,28 @@ object McpBridge {
             if (a.has("media3_rate")) androidx.media3.transformer.DefaultEncoderFactory.klippKeepOperatingRate = a.getBoolean("media3_rate")
             texts((se.gendut.klipp.engine.EncoderTuning.testKeys?.toString() ?: "none") + " media3_rate=" + androidx.media3.transformer.DefaultEncoderFactory.klippKeepOperatingRate)
         },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("encoder_probe", "Test build only (TEST_HOOKS): the H.264 encoder alone (EncoderProbe) – 1920×1080 pictures from a " +
+            "shader into its surface as fast as it takes them, High, VBR, the output counted and thrown away (no file, no sound, no muxer). op=run answers when it is over " +
+            "(minutes: let the client wait longer than timeout_s) with pictures in and out, bytes, missing pictures by time (reordering is no gap) and EGL errors; " +
+            "op=status: the run going on and the last result; op=cancel ends it (both from another connection).",
+            JSONObject().put("op", prop("string", "run | status | cancel")).put("frames", prop("number", "default 45000")).put("start_us", prop("number", "the first picture's time, µs (default 0)"))
+                .put("fps", prop("number", "default 25")).put("mbps", prop("number", "default 10")).put("gop_s", prop("number", "seconds between keyframes, default 1"))
+                .put("codec", prop("string", "encoder name (default ${se.gendut.klipp.engine.EncoderProbe.QTI}, else the phone's first)"))
+                .put("operating_rate", prop("number", "default: as the export; 0 = not set"))
+                .put("timeout_s", prop("number", "default 900")).put("stall_s", prop("number", "ends when nothing moves for so long, default 15"))
+                .put("min_battery", prop("number", "ends below this percentage unless charging, default 15")), listOf("op")) { a ->
+            val probe = se.gendut.klipp.engine.EncoderProbe
+            when (a.getString("op")) {
+                "run" -> texts(probe.encode(activity ?: error("no activity"), se.gendut.klipp.engine.EncoderProbe.Spec(
+                    frames = a.optInt("frames", 45_000), startUs = a.optLong("start_us", 0L), fps = a.optInt("fps", 25), mbps = a.optDouble("mbps", 10.0),
+                    gopSec = a.optDouble("gop_s", 1.0).toFloat(), codec = a.optString("codec"),
+                    operatingRate = if (a.has("operating_rate")) a.getInt("operating_rate") else null,
+                    timeoutSec = a.optInt("timeout_s", 900), stallSec = a.optInt("stall_s", 15), minBattery = a.optInt("min_battery", 15))).toString())
+                "status" -> texts(probe.status().toString())
+                "cancel" -> texts(if (probe.cancel()) "asked to end" else "nothing is running")
+                else -> error("op: run, status, cancel")
+            }
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("export_settings", "Test build only (TEST_HOOKS): the open project's saved export settings " +
             "(what the export dialog opens with), as JSON (ExportSettings.toJson's keys). op=get, op=set (settings: the keys to change, the rest kept). " +
             "float: turns the floating point pipeline setting on or off. Always returns the settings and the float setting.",

@@ -168,6 +168,7 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
       private boolean requireRegisteringAllInputFrames;
       private boolean experimentalAdjustSurfaceTextureTransformationMatrix;
       private boolean experimentalRepeatInputBitmapWithoutResampling;
+      private boolean klippReplaceWaitingStream;
 
       /** Creates an instance. */
       public Builder() {
@@ -189,6 +190,7 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
             factory.experimentalAdjustSurfaceTextureTransformationMatrix;
         experimentalRepeatInputBitmapWithoutResampling =
             factory.experimentalRepeatInputBitmapWithoutResampling;
+        klippReplaceWaitingStream = factory.klippReplaceWaitingStream;
       }
 
       /**
@@ -358,18 +360,34 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
         return this;
       }
 
+      /**
+       * Klipp: whether a newly registered input stream replaces one still waiting for the stream
+       * before it to end, instead of blocking the caller until that one is configured.
+       *
+       * <p>The default value is {@code false}: every stream is configured, in order. Only for a
+       * player whose playback thread both changes the effects and flushes. Never for an export.
+       */
+      @CanIgnoreReturnValue
+      public Builder setKlippReplaceWaitingStream(boolean klippReplaceWaitingStream) {
+        this.klippReplaceWaitingStream = klippReplaceWaitingStream;
+        return this;
+      }
+
       /** Builds an {@link DefaultVideoFrameProcessor.Factory} instance. */
       public DefaultVideoFrameProcessor.Factory build() {
-        return new DefaultVideoFrameProcessor.Factory(
-            sdrWorkingColorSpace,
-            /* repeatLastRegisteredFrame= */ !requireRegisteringAllInputFrames,
-            glObjectsProvider,
-            executorService,
-            textureOutputListener,
-            textureOutputCapacity,
-            enableReplayableCache,
-            experimentalAdjustSurfaceTextureTransformationMatrix,
-            experimentalRepeatInputBitmapWithoutResampling);
+        DefaultVideoFrameProcessor.Factory factory =
+            new DefaultVideoFrameProcessor.Factory(
+                sdrWorkingColorSpace,
+                /* repeatLastRegisteredFrame= */ !requireRegisteringAllInputFrames,
+                glObjectsProvider,
+                executorService,
+                textureOutputListener,
+                textureOutputCapacity,
+                enableReplayableCache,
+                experimentalAdjustSurfaceTextureTransformationMatrix,
+                experimentalRepeatInputBitmapWithoutResampling);
+        factory.klippReplaceWaitingStream = klippReplaceWaitingStream;
+        return factory;
       }
     }
 
@@ -382,6 +400,9 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
     private final boolean enableReplayableCache;
     private final boolean experimentalAdjustSurfaceTextureTransformationMatrix;
     private final boolean experimentalRepeatInputBitmapWithoutResampling;
+
+    /** Klipp: set by the builder only, see {@link Builder#setKlippReplaceWaitingStream}. */
+    private boolean klippReplaceWaitingStream;
 
     private Factory(
         @WorkingColorSpace int sdrWorkingColorSpace,
@@ -482,7 +503,9 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
                       experimentalRepeatInputBitmapWithoutResampling));
 
       try {
-        return defaultVideoFrameProcessorFuture.get();
+        DefaultVideoFrameProcessor processor = defaultVideoFrameProcessorFuture.get();
+        processor.klippReplaceWaitingStream = klippReplaceWaitingStream;
+        return processor;
       } catch (ExecutionException e) {
         throw new VideoFrameProcessingException(e);
       } catch (InterruptedException e) {
@@ -536,6 +559,9 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
   private volatile @MonotonicNonNull FrameInfo nextInputFrameInfo;
   private volatile boolean inputStreamEnded;
   private volatile boolean released;
+
+  /** Klipp: see {@link Factory.Builder#setKlippReplaceWaitingStream}. Set before the first stream. */
+  private volatile boolean klippReplaceWaitingStream;
 
   private DefaultVideoFrameProcessor(
       Context context,
@@ -768,6 +794,21 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
     KlippPrecision.composite(
         "regstream enter effects=" + effects.size() + " open=" + inputStreamRegisteredCondition.isOpen()
             + " offset=" + offsetToAddUs + " thread=" + Thread.currentThread().getName());
+
+    if (klippReplaceWaitingStream) {
+      synchronized (lock) {
+        // Klipp: a stream still waiting to be configured is replaced. Paused, only a flush ends the
+        // stream before it, and the flush comes from the thread that would wait here. The waiting
+        // stream has no frames (none are accepted until it is configured), and the end of the one
+        // before it is already signalled. Once the GL thread has taken it, the wait below is short.
+        if (this.pendingInputStreamInfo != null) {
+          this.pendingInputStreamInfo =
+              new InputStreamInfo(inputType, format, effects, offsetToAddUs);
+          KlippPrecision.composite("regstream replaced the waiting stream");
+          return;
+        }
+      }
+    }
 
     try {
       // Blocks until the previous input stream registration completes.

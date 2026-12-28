@@ -192,3 +192,24 @@ the app hides a resized monitor surface behind its own picture until a frame of 
 - `ExternalTextureManager.java`: a flush also ends the wait for the previous stream's last frames, and its timer's task is
   ignored after it (it removed the frames registered after a seek). `DefaultVideoFrameProcessor.java`: `flush()` reads the
   active texture manager again after the executor's flush, when a running configuration has changed it (test 600).
+
+## A waiting stream is replaced in the layer players (2026-12-28)
+
+`DefaultVideoFrameProcessor.java` (`Factory.Builder.setKlippReplaceWaitingStream`, default off): `registerInputStream`
+blocks until the stream registered before it is configured, and that one waits for the last frames of the stream before
+it. In a paused player those frames can wait for a flush, which runs on the same playback thread: two effect changes in
+a row then locked the thread for ever, and the upper layer was gone once its still was taken away (thread dump of the R8
+build: `setVideoEffects` → `registerInputStream` → `ConditionVariable.block`). With the option on, a stream still waiting
+to be configured is replaced by the new one. It has no frames: none are accepted before it is configured. Only Klipp's
+layer players turn it on (`LayerVideoRenderer`, through `MediaCodecVideoRenderer.klippVideoGraphFactory`). Exports,
+pre-rendering and the main player configure every stream in order, as before. Guarded by `WaitingStreamTest` (on a
+device) and `VendoredPatchesTest`.
+
+## EGL failures at the output surface are logged (2026-12-28)
+
+`FinalShaderProgramWrapper.java` (`klippLogEglFailure`): Media3 ignores the results of `eglPresentationTimeANDROID` and
+`eglSwapBuffers`, so a frame lost there looks the same as one lost in the encoder. A failure is now logged (tag
+`FinalShaderWrapper`) with the call, the EGL error code, the frame's time, the time given to EGL and whether the surface
+is an encoder's. Diagnostics only: the swap still follows a refused time, and frame counts, callbacks and exceptions are
+unchanged. `eglGetError` is read only after a failure, right after the failed call. A successful swap doesn't prove that
+the encoder took the frame: without a log line the loss may still lie between the surface's queue and the encoder.

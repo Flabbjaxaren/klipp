@@ -43,6 +43,7 @@ import androidx.media3.common.VideoFrameProcessingException;
 import androidx.media3.common.VideoFrameProcessor;
 import androidx.media3.common.VideoGraph;
 import androidx.media3.common.util.Consumer;
+import androidx.media3.common.util.Log;
 import androidx.media3.decoder.DecoderInputBuffer;
 import androidx.media3.effect.MultipleInputVideoGraph;
 import androidx.media3.effect.SingleInputVideoGraph;
@@ -71,6 +72,11 @@ import org.checkerframework.checker.initialization.qual.Initialized;
   // onEnded publishes the final count before signalling encoder EOS.
   private long submittedFrames;
   private long releasedFrames;
+  private boolean lastFrameLossNoted;
+  // Klipp: which picture is missing when the counts differ (diagnostics only)
+  private final KlippFrameLedger ledger = new KlippFrameLedger();
+  private long encoderTimeUs;
+  private int encoderBufferSize;
 
   public VideoSampleExporter(
       Context context,
@@ -207,6 +213,8 @@ import org.checkerframework.checker.initialization.qual.Initialized;
       return null;
     }
     MediaCodec.BufferInfo bufferInfo = checkNotNull(encoderWrapper.getOutputBufferInfo());
+    encoderTimeUs = bufferInfo.presentationTimeUs;
+    encoderBufferSize = bufferInfo.size;
     if (bufferInfo.presentationTimeUs == 0) {
       // Internal ref b/235045165: Some encoder incorrectly set a zero presentation time on the
       // penultimate buffer (before EOS), and sets the actual timestamp on the EOS buffer. Use the
@@ -233,24 +241,36 @@ import org.checkerframework.checker.initialization.qual.Initialized;
     }
     encoderWrapper.releaseOutputBuffer(/* render= */ false);
     releasedFrames++;
+    ledger.returned(lastMuxerInputBufferTimestampUs, encoderTimeUs, encoderBufferSize);
     videoGraph.onEncoderBufferReleased();
   }
 
   @Override
   protected boolean isMuxerInputEnded() throws ExportException {
+    // The muxer can keep polling while audio finishes. Count and report a lost last frame once.
+    if (lastFrameLossNoted) {
+      return true;
+    }
     // Sometimes the encoder fails to produce an output buffer with end of stream flag after
     // end of stream is signalled. See b/365484741.
     // Treat empty encoder (no frames in progress) as if it has ended.
     boolean ended = encoderWrapper.isEnded() || videoGraph.hasEncoderReleasedAllBuffersAfterEndOfStream();
     if (ended && finalFramePresentationTimeUs != C.TIME_UNSET && submittedFrames > releasedFrames) {
+      String detail = ledger.report() + "; " + encoderWrapper.klippOutputNote();
+      Log.w("KlippEnc", "encoder returned " + releasedFrames + " of " + submittedFrames + ": " + detail);
       if (KlippLastFrame.isOnlyLoss(
           submittedFrames, releasedFrames, latestMuxedTimeUs, finalFramePresentationTimeUs)) {
+        lastFrameLossNoted = true;
         KlippLastFrame.noteLost();
         return true;
       }
       throw ExportException.createForUnexpected(
           new ExportException.MissingVideoFrames(
-              submittedFrames, releasedFrames, latestMuxedTimeUs, finalFramePresentationTimeUs));
+              submittedFrames,
+              releasedFrames,
+              latestMuxedTimeUs,
+              finalFramePresentationTimeUs,
+              detail));
     }
     return ended;
   }
@@ -335,6 +355,7 @@ import org.checkerframework.checker.initialization.qual.Initialized;
         long framePresentationTimeUs, boolean isRedrawnFrame) {
       if (!isRedrawnFrame) {
         submittedFrames++;
+        ledger.sent(framePresentationTimeUs, System.nanoTime());
       }
       if (!renderFramesAutomatically) {
         synchronized (lock) {
