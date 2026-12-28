@@ -434,8 +434,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
     LaunchedEffect(state.clips) { landingStarts = emptyMap() }
     LaunchedEffect(landingStarts) { if (landingStarts.isNotEmpty()) { kotlinx.coroutines.delay(1500); landingStarts = emptyMap() } }
     LaunchedEffect(state.clips) { landing?.let { state.playhead = it; landing = null } }
-    // a delete (the bar's Delete): done at once – the timeline's removal animation, which finishes a delete, isn't here
-    LaunchedEffect(Unit) { snapshotFlow { state.removing.toList() }.collect { ids -> ids.forEach { state.finishRemove(it) } } }
+    RemovalsAtOnce(state)
     // a clip held and dragged to a new place (the long press starts it), and how far
     var movingId by remember { mutableStateOf<Long?>(null) }
     // a swipe down cutting a clip: where (the red line)
@@ -1989,3 +1988,9 @@ private val SNAP_REACH = 16.dp
 private val CHIP_ROOM = 48.dp
 /** How near a cut (a part of the detent's reach) the playhead is caught by it. */
 internal const val CATCH = 0.25f
+
+/** For a view shown instead of the timeline: a delete is done at once, as the removal animation that finishes it isn't here. */
+@Composable
+internal fun RemovalsAtOnce(state: EditorState) {
+    LaunchedEffect(state) { snapshotFlow { state.removing.toList() }.collect { state.finishRemovals() } }
+}

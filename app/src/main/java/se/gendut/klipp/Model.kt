@@ -1774,6 +1774,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** Called when the removal animation is done – or cut short: nothing is removed if the removal was undone meanwhile. */
     fun finishRemove(id: Long): Unit = finishRemove(id, removalOf(id))
 
+    /** Every deletion on its way is made now, without waiting for its animation. */
+    fun finishRemovals() { removing.toList().forEach { finishRemove(it) } }
+
     /** As above, for the animation of the deletion [of]: does nothing if the clip is by now in another one. */
     internal fun finishRemove(id: Long, of: Removal?) {
         if (id !in removing || removalOf(id) !== of) return

@@ -2894,7 +2894,10 @@ class ProjectController(
     fun newProject(
         name: String = "", width: Int? = null, height: Int? = null, fps: Double? = null,
         sampleRate: Int = 48_000, mono: Boolean = false, export: ExportSettings? = null,
-    ): kotlinx.coroutines.Job { switching++; return scope.launch { try {
+    ): kotlinx.coroutines.Job {
+        // (before the switch asks for the lock: the clips go from this project, not from the same numbers in the next)
+        state.finishRemovals()
+        switching++; return scope.launch { try {
         if (restoring) return@launch
         // (before the save, also before a save that fails: an analysis for this project stops here – its result is
         // never finished into the next one)
@@ -2930,7 +2933,10 @@ class ProjectController(
     } finally { switching-- } } }
 
     /** Open a saved project (the current one is saved first). If that fails, the previous one is reopened. */
-    fun openProject(id: String): kotlinx.coroutines.Job { switching++; return scope.launch {
+    fun openProject(id: String): kotlinx.coroutines.Job {
+        // (before the switch asks for the lock: the clips go from this project, not from the same numbers in the next)
+        state.finishRemovals()
+        switching++; return scope.launch {
         // (a delete of this project tapped meanwhile waits for it, then finds it open and leaves it)
         try { store.exclusive {
         if (id == currentId || restoring) return@launch

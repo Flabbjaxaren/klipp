@@ -102,6 +102,21 @@ class TranscriptViewTest {
         assertTrue("ends ${t.bottom} above the bar (${root.bottom} - 84)", t.bottom <= root.bottom - 84.dp + 0.5.dp)
     }
 
+    /** The timeline finishes a delete once its animation is done; here it isn't shown. */
+    @Test fun aClipDeletedInTheTranscriptIsGoneAtOnce() {
+        val st = EditorState().apply { editView = EditView.TRANSCRIPT }
+        rule.setContent {
+            KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { EditPage(st, Tool.SELECT, {}, Toaster(), transcript = { m -> Box(m.testTag("fakeTranscript")) }) } }
+        }
+        rule.waitForIdle()
+        val id = st.clips.first().id
+        rule.runOnUiThread { st.requestRemove(id, ripple = false) }
+        rule.waitForIdle()
+        assertTrue(st.removing.isEmpty())
+        assertTrue(st.clips.none { it.id == id })
+        assertTrue("one Undo brings it back", st.undo() && st.clips.any { it.id == id })
+    }
+
     @Test fun theCutIsSaidBeforeItIsMade() {
         val cut = TranscriptCut(3.0f, 4.52f, listOf("V1", "A1"), 2, true, listOf("V2"), 1, captionsGone = 2, captionsKept = 1,
             keptWords = listOf(CutWord("hej", "A2")))
