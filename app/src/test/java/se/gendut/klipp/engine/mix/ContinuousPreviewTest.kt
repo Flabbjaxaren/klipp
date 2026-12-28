@@ -195,8 +195,12 @@ class ContinuousPreviewTest {
             MixPreview.deliver = { held += it }
             val f1 = e.attach(Any())
             failFeeder(f1)                   // its failure: held back
-            e.attach(Any())                  // the retry: a fresh feeder, said – held back too
+            // (f1.failed is set before the failure is said: a feeder replaced in between rightly says nothing, so both
+            // are waited for before the retry)
             val end = System.currentTimeMillis() + 2000
+            while (held.size < 2 && System.currentTimeMillis() < end) Thread.sleep(2)
+            assertEquals("fresh, then failed", 2, held.size)
+            e.attach(Any())                  // the retry: a fresh feeder, said – held back too
             while (held.size < 3 && System.currentTimeMillis() < end) Thread.sleep(2)
             assertEquals("fresh, failed, fresh again", 3, held.size)
             held[0](); held[2]()             // the first feeder, then the retry: continuous

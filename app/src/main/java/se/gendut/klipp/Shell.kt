@@ -164,7 +164,9 @@ internal fun TopBar(
 
 /**
  * The workspaces (edit, color, sound, text) as a connected group: the current one is a pill with its name, the others
- * icons. Dragging sideways along the row steps the workspace: one on each time the finger passes into the next one's
+ * icons. Where the name doesn't fit beside the other icons (a small phone on its side, large text) the current one is its
+ * icon alone, still in the accent – the icons are never pushed out.
+ * Dragging sideways along the row steps the workspace: one on each time the finger passes into the next one's
  * place (a quarter of the row each), not following it smoothly; a quick flick that never got that far still steps one.
  */
 @Composable
@@ -175,7 +177,14 @@ private fun Workspaces(pageOf: () -> Float, modifier: Modifier, onPick: (Int) ->
     val desc = stringResource(R.string.design_workspaces)
     BoxWithConstraints(modifier.fillMaxHeight()) {
         val itemPx = constraints.maxWidth / MODES.size.toFloat()
-        val compact = maxWidth < 280.dp
+        val tabMin = if (maxWidth < 280.dp) 44.dp else 48.dp
+        val nameStyle = LocalTextStyle.current.let { it.merge(TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = it.fontFamily ?: Type.Plain)) }
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        // what the current one's name can have: the row less the other icons with their gaps, and its own icon and margins
+        val nameRoom = with(androidx.compose.ui.platform.LocalDensity.current) {
+            constraints.maxWidth - (MODES.size - 1) * (tabMin.roundToPx() + 3.dp.roundToPx()) -
+                2 * 12.dp.roundToPx() - 20.dp.roundToPx() - 6.dp.roundToPx() - 4.dp.roundToPx()
+        }
         val dragging = Modifier.pointerInput(itemPx) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -213,14 +222,20 @@ private fun Workspaces(pageOf: () -> Float, modifier: Modifier, onPick: (Int) ->
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MODES.forEachIndexed { i, nameId ->
-                Workspace(stringResource(nameId), MODE_ICONS[i], i == current, i == 0, i == MODES.lastIndex, compact, "modeTab:$i") { onPick(i) }
+                val name = stringResource(nameId)
+                val fits = measurer.measure(name, nameStyle, maxLines = 1, softWrap = false).size.width <= nameRoom
+                Workspace(name, MODE_ICONS[i], i == current, i == 0, i == MODES.lastIndex, tabMin, nameStyle, fits, "modeTab:$i") { onPick(i) }
             }
         }
     }
 }
 
 @Composable
-private fun Workspace(name: String, icon: ImageVector, selected: Boolean, first: Boolean, last: Boolean, compact: Boolean, tag: String, onClick: () -> Unit) {
+private fun Workspace(
+    name: String, icon: ImageVector, selected: Boolean, first: Boolean, last: Boolean, minWidth: Dp, nameStyle: TextStyle,
+    /** Whether there is room for the name while it is the current one; without it the icon still says it to a screen reader. */
+    nameFits: Boolean, tag: String, onClick: () -> Unit,
+) {
     val spec = spring<Dp>(0.6f, 500f)
     val l by animateDpAsState(if (selected || first) 22.dp else 8.dp, spec, label = "l")
     val r by animateDpAsState(if (selected || last) 22.dp else 8.dp, spec, label = "r")
@@ -228,7 +243,7 @@ private fun Workspace(name: String, icon: ImageVector, selected: Boolean, first:
     val fg by animateColorAsState(if (selected) K.OnPrimary else K.OnSurfaceVar, label = "fg")
     val src = remember { MutableInteractionSource() }
     Row(
-        Modifier.pressPop(src, 0.9f).height(44.dp).defaultMinSize(minWidth = if (compact) 44.dp else 48.dp)
+        Modifier.pressPop(src, 0.9f).height(44.dp).defaultMinSize(minWidth = minWidth)
             .clip(RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r)).background(bg)
             .combinedClickable(interactionSource = src, indication = null, role = Role.Tab, onLongClick = longHelp(name, HelpTexts.of(tag)), onClick = onClick)
             .semantics { this.selected = selected }
@@ -239,11 +254,11 @@ private fun Workspace(name: String, icon: ImageVector, selected: Boolean, first:
     ) {
         Icon(icon, name, tint = fg, modifier = Modifier.size(20.dp))
         AnimatedVisibility(
-            selected,
+            selected && nameFits,
             enter = expandHorizontally(spring(0.8f, 500f)) + fadeIn(),
             exit = shrinkHorizontally(spring(1f, 600f)) + fadeOut(),
         ) {
-            Text(name, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp, end = 4.dp))
+            Text(name, color = fg, style = nameStyle, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp, end = 4.dp))
         }
     }
 }
