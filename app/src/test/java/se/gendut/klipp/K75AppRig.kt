@@ -19,6 +19,21 @@ import se.gendut.klipp.engine.Proxies
 import se.gendut.klipp.engine.RenderCache
 import se.gendut.klipp.engine.VideoPipeline
 
+private val strField = Str::class.java.getDeclaredField("app").apply { isAccessible = true }
+
+/** The application [Str] was given and keeps for the whole process, in that application's language; null = none. */
+private var strApp: Any?
+    get() = strField.get(null)
+    set(value) = strField.set(null, value)
+
+/** [Str] as in a new process: it reads the test's own application, whatever an earlier test gave to Str.init. */
+class StrUnset : ExternalResource() {
+    private var had: Any? = null
+
+    override fun before() { had = strApp; strApp = null }
+    override fun after() { strApp = had }
+}
+
 /**
  * What the app keeps for the whole process, put back after each test (the preferences are new for each one). The export
  * service is never started: [asked] holds the jobs it was asked for.
@@ -26,9 +41,11 @@ import se.gendut.klipp.engine.VideoPipeline
 class K75AppGlobals : ExternalResource() {
     val asked = mutableListOf<Long>()
     private var putBack: () -> Unit = {}
+    private var strings: Any? = null
 
     override fun before() {
         val c = RuntimeEnvironment.getApplication()
+        strings = strApp
         Str.init(c)
         val service = ExportJobs.startService
         val watching = ExportJobs.watching
@@ -86,7 +103,7 @@ class K75AppGlobals : ExternalResource() {
         ExportGuard.notice = null
     }
 
-    override fun after() = putBack()
+    override fun after() = try { putBack() } finally { strApp = strings }
 }
 
 /** Klipp's whole screen in a test: with [film]'s real controller, or the prototype without one. */

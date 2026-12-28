@@ -53,7 +53,8 @@ import se.gendut.klipp.engine.Wheel
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-xxhdpi")
 class SimpleModeTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule(order = 0) val strings = StrUnset()
+    @get:Rule(order = 1) val rule = createComposeRule()
     private val dir = "build/shots"
     private val ctx get() = RuntimeEnvironment.getApplication()
 
