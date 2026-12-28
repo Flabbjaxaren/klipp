@@ -246,6 +246,19 @@ class AppUi {
     val page = Animatable(0f)
 }
 
+/**
+ * The pages' column in landscape: its own width and foot, open upwards (the loupe over a trimmed edge and the captions'
+ * panel reach up over it – how far is the drawing's own clip, see Pages).
+ */
+private object PagesColumn : androidx.compose.ui.graphics.Shape {
+    private const val OPEN_UP = 10_000f
+
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density,
+    ): androidx.compose.ui.graphics.Outline =
+        androidx.compose.ui.graphics.Outline.Rectangle(androidx.compose.ui.geometry.Rect(0f, -OPEN_UP, size.width, size.height))
+}
+
 @OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun KlippApp(
@@ -1527,6 +1540,7 @@ private fun KlippAppContent(
         @Composable
         fun MonitorArea(mod: Modifier) {
             val grading = gs.active && controller != null && playback != null
+            val pictured = controller != null && hasPicture(controller)
             val clips = if (grading) colorClips() else emptyList()
             val clipsNow = rememberUpdatedState(clips)
             // touch on the picture: scrub, frame steps, double tap = full screen (not while the picture's own tools are
@@ -1550,7 +1564,10 @@ private fun KlippAppContent(
                 else Monitor(state, grade, title)
                 ScrubSpeedBadge(monitorTier, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
                 // the color page's tools over the picture: compare, scopes, full screen
-                if (grading) Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (monitorCover.taking) 0f else 1f }) { ColorViewerTools(state, gs, clips, lookOf(grade), onFullscreen = { state.playing = false; showFull(true) }) }
+                // (over a picture only: in the empty monitor they lay on its import button)
+                if (grading) {
+                    if (pictured) Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (monitorCover.taking) 0f else 1f }) { ColorViewerTools(state, gs, clips, lookOf(grade), onFullscreen = { state.playing = false; showFull(true) }) }
+                }
                 // the program's audio level (what is heard, after the master)
                 else if (controller != null) ProgramMeter(state.playing, Modifier.align(Alignment.CenterEnd).padding(end = 6.dp, top = 10.dp, bottom = 10.dp).width(16.dp).fillMaxHeight().graphicsLayer { alpha = if (monitorCover.taking) 0f else 1f })
                 // the platforms' safe zones over the picture (edit page, a portrait sequence only; kept in the project)
@@ -1624,7 +1641,9 @@ private fun KlippAppContent(
             // clipped: the pages beside the shown one stay composed one page width away – in landscape, where the pages
             // have the right side only, the one before lay over the picture and the top bar on the left
             // (not upwards: the loupe over a trimmed edge reaches up over the transport – see EdgeLoupe.kt)
-            BoxWithConstraints(mod.drawWithContent {
+            // (that clip is for the drawing only. In landscape the touches are kept to the column as well: the page beside
+            // the shown one, out of sight, lay over the top bar and took its taps – Sound added a marker)
+            BoxWithConstraints(mod.then(if (landscape) Modifier.graphicsLayer { shape = PagesColumn; clip = true } else Modifier).drawWithContent {
                 // (nor the captions' panel, on its way down to Write from a taller sheet: see CaptionPanel.kt)
                 clipRect(top = minOf(-LOUPE_H.toPx(), state.captionPanel.edge())) { this@drawWithContent.drawContent() }
             }) {
@@ -1645,6 +1664,8 @@ private fun KlippAppContent(
                                     shape = RoundedCornerShape((28f * abs(d).coerceAtMost(1f)).dp)
                                     clip = abs(d) > 0.001f
                                 }
+                                // (on its way in or out nothing in it is pressed: only the page in front is)
+                                .then(if (i == frontPage) Modifier else Modifier.untouched())
                                 .background(K.Bg)
                         ) {
                             // the bar (72 dp and the 12 dp under it) lies over the page's bottom in portrait – not in
@@ -1889,7 +1910,8 @@ private fun KlippAppContent(
         ) { SelectionChip(state, { page.value }) }
 
         // the color page's scope, floating over the whole screen (move it, size it by its corner; advanced mode)
-        if (!fullscreen && gs.active && controller != null && playback != null && !state.simple && gs.scopeKind > 0) {
+        // (with the picture's tools: it is chosen and turned off there)
+        if (!fullscreen && gs.active && controller != null && playback != null && !state.simple && gs.scopeKind > 0 && hasPicture(controller)) {
             val sc = colorClips().let { currentColorClip(it, state) }
             if (sc != null) Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (monitorCover.taking) 0f else 1f }) {
                 FloatingScope(gs.pictureBounds, ScopePlace.aspectOf(gs.scopeKind)) { m -> Scopes(sc, state, gs, gs.scopeKind, lookOf(grade), m) }
