@@ -41,7 +41,7 @@ sealed interface HoldPick {
     data class Shown(val fps: Double, val speed: Double, val phaseUs: Long, val backUs: Long, val aheadUs: Long, val inUs: Long, val slot: Long,
                      /**
                       * Test builds' prototype (TimeMap, off by default): the frame's time in its piece as Media3 gives it – the
-                      * speed as the float Media3 plays it at (none below 0.1 % off 1×), Math.round – so the freeze frame is
+                      * speed as the float Media3 plays it at, Math.round – so the freeze frame is
                       * chosen at the same canonical time as playback and the export with the prototype on. Off: as before.
                       */
                      val media3Speed: Boolean = false) : HoldPick {
@@ -192,8 +192,8 @@ object HoldTarget {
          */
         private val ownUs = Math.round(step / 2) + FrameGrid.LEAD_US
 
-        /** The speed Media3 plays the piece at (the prototype, see [HoldPick.Shown.media3Speed]): none below 0.1 % off 1×, else the float. */
-        private val mediaSpeed: Double = if (abs(v - 1.0) <= 0.001) 1.0 else v.toFloat().toDouble()
+        /** The speed Media3 plays the piece at (the prototype, see [HoldPick.Shown.media3Speed]): the float (CompositionBuilder.itemSpeed). */
+        private val mediaSpeed: Double = v.toFloat().toDouble()
 
         fun tau(s: Long): Long = segStart + if (!p.media3Speed) Math.round((s - clipStart) / v)
             else if (mediaSpeed == 1.0) s - clipStart else Math.round((s - clipStart).toDouble() / mediaSpeed)

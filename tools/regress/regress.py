@@ -368,6 +368,27 @@ def segment_slots(start_s, dur_s, src_in_s, speed, src_fps, fps=FPS):
     return out
 
 
+def hold_frame(clips, c, src_fps, fps=FPS):
+    """
+    The source frame index freeze-frame clip [c] holds (a port of HoldPicks.forClip and HoldPick.Shown): the frame the
+    moving clip shows on the freeze frame's first slot – the clip as it was before the freeze frame went in, its piece
+    before and its piece after put together. Not the source frame nearest the freeze frame's time.
+    """
+    edge, ahead_cap = 1e-6, 1.0
+    def moving(o):
+        return (o["id"] != c["id"] and o.get("enabled", True) and o.get("hold") is None and not o.get("reverse")
+                and o["item"] == c["item"] and abs(o["speed"] - c["speed"]) < 1e-9)
+    start, end = c["start"], c["start"] + c["duration"]
+    before = max((o for o in clips if moving(o) and abs(o["start"] + o["duration"] - start) < edge), key=lambda o: o["start"], default=None)
+    after = min((o for o in clips if moving(o) and abs(o["start"] - end) < edge), key=lambda o: o["start"], default=None)
+    # no piece before: the clip began at the freeze frame, its first frame pinned there
+    seg_start, src_in = (before["start"], before["sourceIn"]) if before else (start, c["hold"])
+    # no piece after, or a long one: the clip's end is too far away to change the frame (HoldPicks.AHEAD_CAP_US)
+    ahead = after["duration"] if after and after["duration"] <= ahead_cap else ahead_cap
+    slot = math.ceil((round(start * 1e6) - LEAD_US) * fps / 1e6 - 1e-6)
+    return segment_slots(seg_start, start - seg_start + ahead, src_in, c["speed"], src_fps, fps)[slot]
+
+
 def expected(timeline, fps=FPS):
     """{slot: code} for the topmost clip of each slot, the slots inside transition windows (not checked for identity) and
     {slot: code} of the bottom track alone (the main player's)."""
@@ -381,8 +402,8 @@ def expected(timeline, fps=FPS):
                 continue
             cid, sfps = CLIPS[c["name"]]
             if c.get("hold") is not None:
-                # a freeze frame: the source frame nearest its time on every slot (FrameHolds: the closest frame)
-                n = round(c["hold"] * sfps)
+                # a freeze frame: the frame the moving clip shows on its first slot, on every slot
+                n = hold_frame(track["clips"], c, sfps, fps)
                 for k in range(math.ceil((c["start"] * 1e6 - LEAD_US) * fps / 1e6 - 1e-6),
                                math.ceil(((c["start"] + c["duration"]) * 1e6 - LEAD_US) * fps / 1e6 - 1e-6)):
                     exp[k] = cid * 2048 + n

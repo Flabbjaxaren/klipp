@@ -125,5 +125,42 @@ class ClipAudioSourceTest {
         }
     }
 
+    /** A speed within 0.1 % of 1 is kept: output frame f is the source at f × speed all the way (a ramp tells its own place). */
+    @Test fun aSpeedAHairOffNormalIsKept() {
+        for (speed in listOf(1.001, 0.999, 1.0005, 0.9995, 1.00005, 0.99995)) {
+            val dec = Fake(48000, 2, 201_000, block = { listOf(1000, 1, 4096, 2, 333)[it % 5] }) { i, c -> (if (c == 0) i else -i) / 1e6f }
+            val out = readAll(ClipAudioSource(dec, 0, speed, emptyList(), TrackFormat(48000, 2), 200_000), 200_000, 2)
+            for (f in 0 until 200_000) {
+                assertEquals("$speed, frame $f, left", f * speed, out[f * 2] * 1e6, 0.15)
+                assertEquals("$speed, frame $f, right", -f * speed, out[f * 2 + 1] * 1e6, 0.15)
+            }
+        }
+    }
+
+    /** With the file at another rate as well: the clicks at the ratio of both. */
+    @Test fun aSpeedAHairOffNormalIsKeptWithAnotherRate() {
+        val dec = Fake(44100, 1, 90_000) { i, _ -> if (i > 0 && i % 14_400 == 0) 1f else 0f }
+        val got = peaks(readAll(ClipAudioSource(dec, 0, 1.001, emptyList(), TrackFormat(48000, 2), 90_000), 90_000, 2), 2, over = 0.3f)
+        for (k in 1..5) {
+            val e = k * 14_400 * 48000.0 / 44100 / 1.001
+            assertTrue("click $k, expected $e of $got", got.any { abs(it - e) <= 3 })
+        }
+    }
+
+    /** A whole file slowed a little fills the voice to its end; then silence. */
+    @Test fun aFileSlowedAHairFillsItsLength() {
+        val s = ClipAudioSource(Fake(48000, 2, 9995) { _, _ -> 0.25f }, 0, 0.9995, emptyList(), TrackFormat(48000, 2), 10_100)
+        val out = readAll(s, 10_100, 2)
+        assertTrue((0 until 9_999 * 2).all { out[it] == 0.25f })
+        assertTrue((10_001 * 2 until out.size).all { out[it] == 0f })
+    }
+
+    /** Off 1 by less than a float can tell (rounding in a project): the samples untouched. */
+    @Test fun roundingIsNotASpeed() {
+        val dec = Fake(48000, 1, 2000) { i, _ -> if (i % 2 == 0) 0.5f else -0.5f }
+        val out = readAll(ClipAudioSource(dec, 0, 1.0 + 1e-9, emptyList(), TrackFormat(48000, 2), 1000), 1000, 2)
+        assertTrue((0 until 1000).all { out[it * 2] == if (it % 2 == 0) 0.5f else -0.5f })
+    }
+
     private data class Quad(val name: String, val rate: Int, val speed: Double, val expect: List<Int>)
 }

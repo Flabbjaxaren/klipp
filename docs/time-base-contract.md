@@ -243,8 +243,7 @@ Kontrollen gäller från första rapporten. Den kan inte avgöra vad som hände 
   Sₙ = 0 för period 0, annars `positionInWindowUs` (avsnitt 2.0). Posten ligger i byggets egen körning (`TimeMap.Run`), nycklad på τ, och tas bort när regeln tar rutan; äldre poster rensas samtidigt. Från 527 rensas posterna vid bildregelns kedjeflush, inte vid renderarens återställning (6.3). Två olika poster för samma τ gör körningen ogiltig.
 - Export och delrendering: `VideoEncoderGraphInput.onMediaItemChanged` ger varje objekts `KlippFrameFill` den förskjutning Media3 lägger på objektets rutor, innan objektets första ruta. Valet görs på `Kₙ + (pts − förskjutning) + origin`; `sources[]` behåller rutans egen τ.
 - Frysbild: `HoldPick.Shown.media3Speed` (taggen får `/f`) räknar rutans tid i objektet som Media3:
-  - hastigheten som float
-  - ingen hastighet under 0,1 % från 1×
+  - hastigheten som float, även inom 0,1 % från 1× (`CompositionBuilder.itemSpeed`)
   - Javas avrundning
 
   Från 527 följer den planens beslut (6.1).

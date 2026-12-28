@@ -186,7 +186,7 @@ object CompositionBuilder {
             // WAV – a stand-in, a reversed or rendered file, an imported recording – and a codec frame of others)
             val select = listOf(LengthCap(us(p.dur))) + if (pick.picks.isEmpty()) emptyList() else listOf(AudioChannels.processor(pick.picks, pick.layout))
             if (p.start > t + 0.001) b.addGap(us(p.start - t))
-            val speed = if (kotlin.math.abs(p.speed - 1.0) > 0.001) constantSpeed(p.speed.toFloat()) else null
+            val speed = itemSpeed(p.speed)
             val chain = fx?.create(p.clip, p.afx) ?: 0L
             // the track's own effects (inserts) after the clip's: a chain per piece, so its state starts over at each
             // piece (an echo's tail stops at the clip's end, and a gap carries none on). A clip is one piece on the base
@@ -258,6 +258,14 @@ object CompositionBuilder {
             null
         }
     }
+
+    /**
+     * The clip's speed as Media3 plays it on an item: always the one chosen, null only when it is 1 as a float. Within
+     * 0.1 % of 1 it was left out while the item was still cut at the clip's speed: ten minutes at 100.05 % showed the wrong
+     * source frame, up to 0.3 s off, lasted 0.3 s too long, and Media3 starts every later item after it.
+     */
+    internal fun itemSpeed(speed: Double): androidx.media3.common.audio.SpeedProvider? =
+        speed.toFloat().let { if (it == 1f) null else constantSpeed(it) }
 
     /**
      * The clip's part of the file. Media3 requires start ≥ 0 and end after start (otherwise IllegalArgumentException
@@ -429,7 +437,7 @@ object CompositionBuilder {
             val src = seg.src as? SegSrc.Media ?: SegSrc.Media(seg.src.item, (seg.src as SegSrc.Still).sec, 1.0)
             // speed on the item (Media3's supported path). The old speed effect was driven by the audio –
             // on a video item without audio it caused stutter, lag and crashes when the speed changed
-            val speed = if (still == null && kotlin.math.abs(src.speed - 1.0) > 0.001) constantSpeed(src.speed.toFloat()) else null
+            val speed = if (still == null) itemSpeed(src.speed) else null
             val c = seg.clip
             // without the compositor: motion and opacity directly on the clip (opacity = against black)
             // every frame is always fitted to the sequence format (different aspect ratio = black bars, never

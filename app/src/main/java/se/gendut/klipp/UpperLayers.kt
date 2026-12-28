@@ -853,7 +853,7 @@ private fun LayerVideo(
             val speed = media?.speed?.toFloat() ?: 1f
             // (… times the rate that keeps it on the main player's clock while playing, see LayerSync.Rate)
             val want = speed * rate.factor.toFloat()
-            if (abs(player.playbackParameters.speed - want) > (if (rate.factor == 1.0) 0.0001f else 0.002f * speed)) player.setPlaybackSpeed(want)
+            if (abs(player.playbackParameters.speed - want) > (if (rate.factor == 1.0) 0f else 0.002f * speed)) player.setPlaybackSpeed(want)
             // (the item starts at the segment's source time, less its pre-roll; inside the segment this is Seg.sourceAt – the
             // same mapping as the export – but it must hold before the segment's start too: during the edit point layer's
             // pre-roll t is before it. Taking the segment's start there instead (Seg.sourceAt is null outside) made the

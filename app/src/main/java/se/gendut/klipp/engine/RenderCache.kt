@@ -440,7 +440,7 @@ object RenderCache {
                         is SegSrc.Media -> {
                             val u = uriOf(s.item)
                             u?.let { sources[it] = srcOf(it) }
-                            sb.append("M").append(u).append(u?.let { SourceIds.tag(it) }).append(proxyKey(u, srcOf)).append(refKey(u)).append(',').append(r(s.srcIn)).append(',').append(s.speed)
+                            sb.append("M").append(u).append(u?.let { SourceIds.tag(it) }).append(proxyKey(u, srcOf)).append(refKey(u)).append(',').append(r(s.srcIn)).append(',').append(speedKey(s.speed))
                         }
                         is SegSrc.Still -> { sb.append(stillKey(uriOf(s.item), s.sec, s.pick)); heavy = true }
                     }
@@ -482,7 +482,7 @@ object RenderCache {
             val sb = StringBuilder()
             sb.append("v").append(VERSION).append(VideoPipeline.curveTag).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(from)).append('-').append(r(to)).append(plan.timeMap.token).append("|L0[").append(r(c.start)).append(',').append(r(c.end)).append(',')
-                .append("M").append(uriOf(s.item)).append(uriOf(s.item)?.let { SourceIds.tag(it) }).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
+                .append("M").append(uriOf(s.item)).append(uriOf(s.item)?.let { SourceIds.tag(it) }).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(speedKey(s.speed)).append(",C").append(videoKey(c))
             gradeOf(c.id)?.let { g -> sb.append(gradeKeyOf(g)) }
             sb.append(']')
             return sha1(sb.toString())
@@ -546,6 +546,10 @@ object RenderCache {
     ).joinToString(";") + if (c.reversedFile) ";rk" else "" // keys backwards on a reversed file (pieces before were forwards)
 
     private fun r(v: Double) = Math.round(v * 1e5) / 1e5
+
+    /** A speed in a key: parts within 0.1 % of 1 were rendered at 1 before and are made again; every other key is as it was. */
+    internal fun speedKey(speed: Double): String =
+        if (speed.toFloat() != 1f && speed in 0.999..1.001) "${speed}e" else speed.toString()
 
     /**
      * A freeze frame in a chunk's key: the file, the source's size, the frame's time – and the version of its picture

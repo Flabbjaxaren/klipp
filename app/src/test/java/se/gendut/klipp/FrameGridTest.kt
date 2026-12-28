@@ -202,6 +202,7 @@ class FrameGridTest {
         assertEquals(false, FrameGrid.onGrid(12.0, 3.013, 1.0, 25.0, fps))
         // another speed or rate, or a rate not known
         assertEquals(false, FrameGrid.onGrid(12.0, 3.0, 0.25, 25.0, fps))
+        assertEquals(false, FrameGrid.onGrid(12.0, 3.0, 1.0005, 25.0, fps))
         assertEquals(false, FrameGrid.onGrid(12.0, 3.0, 1.0, 120.0, fps))
         assertEquals(false, FrameGrid.onGrid(12.0, 3.0, 1.0, 0.0, fps))
         // and where it says on the grid, the rule indeed keeps every frame at its own time

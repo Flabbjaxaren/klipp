@@ -80,7 +80,8 @@ class FrameGrid(fps: Double) {
          */
         fun onGrid(segStartS: Double, srcInS: Double, speed: Double, srcFps: Double, fps: Double): Boolean {
             if (fps <= 0.0) return true
-            if (srcFps <= 0.0 || kotlin.math.abs(speed - 1.0) > 1e-3 || kotlin.math.abs(srcFps - fps) > 0.01) return false
+            // (a speed a hair off 1 too: its frames drift off the grid through the clip)
+            if (srcFps <= 0.0 || speed.toFloat() != 1f || kotlin.math.abs(srcFps - fps) > 0.01) return false
             // source frame k is at k / srcFps in the file: on the timeline at segStart + k / fps - srcIn
             val phase = (segStartS - srcInS) * fps
             return kotlin.math.abs(phase - Math.round(phase)) * 1e6 / fps <= LEAD_US
@@ -262,8 +263,17 @@ class FillPlanner(
     private var started = segStartUs != Long.MIN_VALUE
     // which source frame (its time) each slot shows: the frame itself, or the one kept before it (held)
     private var keptPts = Long.MIN_VALUE
+    // (a held frame's slots are all noted at once and read one by one after that: the bound grows by them – with 512 alone
+    // a frame held longer, 8.5 s at 60 fps, had lost its first slots before the effects asked for them)
+    private var keep = SOURCES_KEPT
     private val sources = object : LinkedHashMap<Long, Long>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Long>?) = size > 512
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Long>?) = size > keep
+    }
+
+    /** Notes that the slots [out] show the frames [of] gives. */
+    private fun note(out: List<Long>, of: (Long) -> Long) = synchronized(sources) {
+        keep = SOURCES_KEPT + out.size
+        for (t in out) sources[t] = of(t)
     }
 
     /** The source frame's own time (composition µs) the frame at [slotPts] carries – held frames give the frame they repeat. */
@@ -305,10 +315,8 @@ class FillPlanner(
         val out = ArrayList<Long>()
         if (last != Long.MIN_VALUE) for (k in last + 1 until slot) grid.timeOf(k).let { if (filled(it)) out += it - originUs }
         out += at - originUs
-        synchronized(sources) {
-            // (before the first kept frame the fill repeats the frame itself, see KlippFrameFill.Queue)
-            for (t in out) sources[t] = if (t == at - originUs || keptPts == Long.MIN_VALUE) ptsUs else keptPts
-        }
+        // (before the first kept frame the fill repeats the frame itself, see KlippFrameFill.Queue)
+        note(out) { t -> if (t == at - originUs || keptPts == Long.MIN_VALUE) ptsUs else keptPts }
         keptPts = ptsUs
         last = slot
         CutTrace.log("fill", "seg=$segStartUs in=$ptsUs out=$out")
@@ -322,7 +330,7 @@ class FillPlanner(
         var k = last + 1
         // (slots strictly before the item's end: the next item's first frame takes the slot at it)
         while (grid.timeOf(k) < endUs - FrameGrid.LEAD_US) { if (filled(grid.timeOf(k))) out += grid.timeOf(k) - originUs; k++ }
-        synchronized(sources) { for (t in out) sources[t] = keptPts }
+        note(out) { keptPts }
         last = Long.MIN_VALUE
         CutTrace.log("fill", "seg=$segStartUs end out=$out")
         return out.toLongArray()
@@ -332,6 +340,11 @@ class FillPlanner(
         sampler.reset()
         last = Long.MIN_VALUE
         keptPts = Long.MIN_VALUE
+    }
+
+    private companion object {
+        /** Slots remembered behind the latest frame's: far more than wait in the effects after the fill. */
+        const val SOURCES_KEPT = 512
     }
 }
 

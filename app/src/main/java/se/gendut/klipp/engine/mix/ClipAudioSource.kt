@@ -20,7 +20,7 @@ import java.nio.ByteOrder
  *   decode (the player's extractor, every channel) → from the first sample at or after the clip's source time, then by
  *   sample count (what the player does with every file it plays: a file whose timing is off plays from its stand-in,
  *   which is already placed by time) → the channel picks → speed as varispeed (pitch not kept, Sonic, as the player's
- *   speed) together with the resampling to the timeline's rate → mono to both sides → exactly the voice's frames: silence
+ *   speed; within 0.1 % of 1 [NearSpeed]) together with the resampling to the timeline's rate → mono to both sides → exactly the voice's frames: silence
  *   where the material ends.
  * Deliberate differences: float throughout (the player made it 16-bit first), and one Sonic for speed and rate (the old
  * path ran one for speed at the file's rate and another to the mix rate, after the effects) – not the same sound: see
@@ -94,8 +94,10 @@ internal class ClipAudioSource(
      */
     private val layout: se.gendut.klipp.engine.ChannelLayout? = null,
 ) : PcmSource {
-    // (the player applies a speed only when it differs by more than 0.1 %: the same here)
-    private val speed = if (kotlin.math.abs(speed - 1.0) > 0.001) speed else 1.0
+    // (the clip's own speed however near 1 – the picture's too, CompositionBuilder.itemSpeed; 1 only when it is 1 as a float)
+    private val speed = if (speed.toFloat() == 1f) 1.0 else speed
+    /** The speed when it is within 0.1 % of 1 (Sonic then only changes the rate). */
+    private var near: NearSpeed? = null
     private var next = 0L
     private var ended = false
     private var started = false
@@ -159,6 +161,7 @@ internal class ClipAudioSource(
             if (b == null) {
                 ended = true
                 sonic?.let { s -> s.queueEndOfStream(); drain(s) }
+                near?.let { put(it.next(FloatArray(0), end = true)) }
                 return fifoFrames > 0
             }
             if (!started) {
@@ -185,7 +188,7 @@ internal class ClipAudioSource(
             }
             val picked = pick(b.samples, k0, blockFrames)
             val s = sonic
-            if (s == null) append(picked, picked.size / outChannels)
+            if (s == null) append(picked)
             else {
                 if (sonicIn.capacity() < picked.size * 4) sonicIn = ByteBuffer.allocateDirect(picked.size * 4).order(ByteOrder.nativeOrder())
                 sonicIn.clear()
@@ -205,8 +208,11 @@ internal class ClipAudioSource(
         inRate = rate
         inChannels = channels
         outChannels = if (picks.isEmpty()) minOf(channels, 2) else minOf(picks.size, 2)
-        if (speed == 1.0 && rate == format.sampleRate) return
-        val s = resampler(speed.toFloat(), format.sampleRate)
+        val hair = speed != 1.0 && speed in 0.999..1.001
+        if (hair) near = NearSpeed(speed, outChannels)
+        val rest = if (hair) 1.0 else speed
+        if (rest == 1.0 && rate == format.sampleRate) return
+        val s = resampler(rest.toFloat(), format.sampleRate)
         try {
             s.configure(AudioProcessor.AudioFormat(rate, outChannels, C.ENCODING_PCM_FLOAT))
             s.flush(AudioProcessor.StreamMetadata.DEFAULT)
@@ -248,10 +254,14 @@ internal class ClipAudioSource(
         val tmp = FloatArray(n)
         out.asFloatBuffer().get(tmp)
         out.position(out.limit())
-        append(tmp, n / outChannels)
+        append(tmp)
     }
 
-    private fun append(samples: FloatArray, n: Int) {
+    /** Frames at the timeline's rate, through a speed near 1, into the fifo. */
+    private fun append(samples: FloatArray) = put(near?.next(samples) ?: samples)
+
+    private fun put(samples: FloatArray) {
+        val n = samples.size / outChannels
         val need = (fifoFrames + n) * outChannels
         if (fifo.size < need) fifo = fifo.copyOf(maxOf(need, fifo.size * 2))
         System.arraycopy(samples, 0, fifo, fifoFrames * outChannels, n * outChannels)
@@ -268,6 +278,45 @@ internal class ClipAudioSource(
         /** Blocks in a row that give nothing and don't move on in time before a decoder is given up on. */
         const val MAX_IDLE_BLOCKS = 1000
     }
+}
+
+/**
+ * Varispeed for a speed a hair off 1: output frame n is the input at n × [speed], between frames by a cubic through the
+ * four around it. Not Sonic: its processor counts speeds very near 1 as 1, and it rounds the ratio to whole hertz.
+ * The place is counted from the start, so nothing adds up however long the clip and however the input is split.
+ */
+internal class NearSpeed(private val speed: Double, private val channels: Int) {
+    /** Input frames still needed, the first of them being input frame [first]. */
+    private var kept = FloatArray(0)
+    private var first = 0L
+    private var out = 0L
+
+    /** What [samples] (the next input, interleaved) makes possible to give; [end]: no more comes, the rest is given. */
+    fun next(samples: FloatArray, end: Boolean = false): FloatArray {
+        val x = kept + samples
+        val until = first + x.size / channels
+        // (the cubic reads two frames on; at the end the last frame stands in for those that never come)
+        val limit = if (end) until else until - 2
+        var n = 0
+        while (at(out + n) < limit) n++
+        val y = FloatArray(n * channels)
+        for (k in 0 until n) {
+            val i = at(out + k)
+            val f = ((out + k) * speed - i).toFloat()
+            for (c in 0 until channels) {
+                fun s(frame: Long) = x[(frame.coerceIn(0L, until - 1) - first).toInt() * channels + c]
+                val a = s(i - 1); val b = s(i); val d = s(i + 1); val e = s(i + 2)
+                y[k * channels + c] = b + 0.5f * f * (d - a + f * (2 * a - 5 * b + 4 * d - e + f * (3 * (b - d) + e - a)))
+            }
+        }
+        out += n
+        val from = (at(out) - 1).coerceIn(first, until)
+        kept = x.copyOfRange((from - first).toInt() * channels, x.size)
+        first = from
+        return y
+    }
+
+    private fun at(n: Long): Long = Math.floor(n * speed).toLong()
 }
 
 /** Varispeed (pitch follows speed, as the player's speed) and the output rate, in one Sonic. */
