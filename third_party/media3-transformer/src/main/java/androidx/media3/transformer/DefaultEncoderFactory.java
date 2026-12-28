@@ -241,6 +241,12 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
    */
   public volatile java.util.function.BiConsumer<String, MediaFormat> videoFormatHook = null;
 
+  /**
+   * Klipp: the frame rate of the file being made, when the app puts the frames on a grid of its own (set right after
+   * build, before the factory is used); {@link Format#NO_VALUE} = Media3's, the first input's. Not kept by buildUpon.
+   */
+  public volatile float klippOutputFrameRate = Format.NO_VALUE;
+
   private DefaultEncoderFactory(Builder builder) {
     this.context = builder.context;
     this.videoEncoderSelector = builder.videoEncoderSelector;
@@ -337,6 +343,7 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
   @Override
   public DefaultCodec createForVideoEncoding(Format format, @Nullable LogSessionId logSessionId)
       throws ExportException {
+    format = klippWithOutputFrameRate(format, klippOutputFrameRate);
     if (format.frameRate == Format.NO_VALUE || deviceNeedsDefaultFrameRateWorkaround()) {
       format = format.buildUpon().setFrameRate(DEFAULT_FRAME_RATE).build();
     }
@@ -852,6 +859,21 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
     }
     int top = max(max((int) Math.floor(listed), fps), 1);
     return asked > top ? top : asked;
+  }
+
+  /**
+   * Klipp: [format] with the output's frame rate instead of the first input's. The encoder's rate control and keyframe
+   * distance count frames at this rate: 25 frames a second announced as 30 gave 25/30 of the bitrate asked for. Only the
+   * encoder's nominal rate; no timestamp changes. A rate that is not a number, or would be rounded to 0 in the encoder's
+   * format, leaves [format] as it is.
+   */
+  public static Format klippWithOutputFrameRate(Format format, float outputFrameRate) {
+    if (Float.isNaN(outputFrameRate)
+        || Float.isInfinite(outputFrameRate)
+        || round(outputFrameRate) < 1) {
+      return format;
+    }
+    return format.buildUpon().setFrameRate(outputFrameRate).build();
   }
 
   /** The fastest frame rate [encoderInfo] lists for [mimeType] at width × height (NaN = it doesn't say). */

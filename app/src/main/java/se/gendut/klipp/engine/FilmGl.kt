@@ -87,6 +87,15 @@ object FilmGl {
      */
     @Volatile var fusedBlur = true
 
+    /**
+     * The grain's sublayer table ([FilmFx.Setup.layerTab], a row per color and layer) as a row per color with the three
+     * layers in r, g and b: they are read at the same density, so one read replaces three.
+     */
+    internal fun packLayers(t: FloatArray) = FloatArray(9 * FilmFx.LAYER_N) {
+        val i = it / 3 % FilmFx.LAYER_N; val c = it / 3 / FilmFx.LAYER_N
+        t[(c * 3 + it % 3) * FilmFx.LAYER_N + i]
+    }
+
     /** Can this context render to RGBA16F (OpenGL ES 3 + EXT_color_buffer_(half_)float)? Probed once. */
     fun floatTargets(): Boolean {
         probed?.let { return it }
@@ -253,7 +262,14 @@ uniform int uDetail;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec3 s = vec3(0.0);
-  for (int t = 0; t <= 2 * uR; t++) s += uK[t] * texelFetch(uSrc, reflect2(p + uDir * (t - uR), uSrcSize), 0).rgb;
+  // the source has the target's size: only the blurred axis can leave the image, and only near its edges
+  int a = uDir.x == 1 ? p.x : p.y;
+  int n = uDir.x == 1 ? uSrcSize.x : uSrcSize.y;
+  if (a >= uR && a + uR < n) {
+    for (int t = 0; t <= 2 * uR; t++) s += uK[t] * texelFetch(uSrc, p + uDir * (t - uR), 0).rgb;
+  } else {
+    for (int t = 0; t <= 2 * uR; t++) s += uK[t] * texelFetch(uSrc, reflect2(p + uDir * (t - uR), uSrcSize), 0).rgb;
+  }
   if (uDetail == 1) s = texelFetch(uSrc, p, 0).rgb - s;
   if (uUseAcc == 1) s = texelFetch(uAcc, p, 0).rgb + uW * s;
   outColor = vec4(s, 1.0);
@@ -338,9 +354,16 @@ uniform float uK3[24];
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec3 s0 = vec3(0.0); vec3 s1 = vec3(0.0); vec3 s2 = vec3(0.0); vec3 s3 = vec3(0.0);
-  for (int t = 0; t <= 2 * uR; t++) {
-    vec3 v = texelFetch(uSrc, reflect2(p + ivec2(t - uR, 0), uSrcSize), 0).rgb;
-    s0 += uK0[t] * v; s1 += uK1[t] * v; s2 += uK2[t] * v; s3 += uK3[t] * v;
+  if (p.x >= uR && p.x + uR < uSrcSize.x) {
+    for (int t = 0; t <= 2 * uR; t++) {
+      vec3 v = texelFetch(uSrc, p + ivec2(t - uR, 0), 0).rgb;
+      s0 += uK0[t] * v; s1 += uK1[t] * v; s2 += uK2[t] * v; s3 += uK3[t] * v;
+    }
+  } else {
+    for (int t = 0; t <= 2 * uR; t++) {
+      vec3 v = texelFetch(uSrc, reflect2(p + ivec2(t - uR, 0), uSrcSize), 0).rgb;
+      s0 += uK0[t] * v; s1 += uK1[t] * v; s2 += uK2[t] * v; s3 += uK3[t] * v;
+    }
   }
   o0 = vec4(s0, 1.0); o1 = vec4(s1, 1.0); o2 = vec4(s2, 1.0); o3 = vec4(s3, 1.0);
 }
@@ -351,7 +374,7 @@ void main() {
      * (of its horizontal image from [BLUR_H4]) × its weight – what [LEVEL] and one [BLUR] per element did, summed in
      * 32 bits instead of being stored at 16 bits after every element.
      */
-    private const val BLUR_V_SUM = HEAD + """
+    private val BLUR_V_SUM = HEAD + """
 uniform sampler2D uSrc;
 uniform ivec2 uSrcSize;
 uniform vec3 uW0;
@@ -380,11 +403,16 @@ void main() {
   vec3 s = vec3(0.0);
   if (uUseUp == 1) s = texture(uUp, (vec2(p) + 0.5) * 0.5 / uUpSize).rgb;
   s += uW0 * texelFetch(uSrc, p, 0).rgb;
-  if (uN > 0) { vec3 v = vec3(0.0); for (int t = 0; t <= 2 * uR0; t++) v += uK0[t] * texelFetch(uH0, reflect2(p + ivec2(0, t - uR0), uSrcSize), 0).rgb; s += uWe0 * v; }
-  if (uN > 1) { vec3 v = vec3(0.0); for (int t = 0; t <= 2 * uR1; t++) v += uK1[t] * texelFetch(uH1, reflect2(p + ivec2(0, t - uR1), uSrcSize), 0).rgb; s += uWe1 * v; }
-  if (uN > 2) { vec3 v = vec3(0.0); for (int t = 0; t <= 2 * uR2; t++) v += uK2[t] * texelFetch(uH2, reflect2(p + ivec2(0, t - uR2), uSrcSize), 0).rgb; s += uWe2 * v; }
-  if (uN > 3) { vec3 v = vec3(0.0); for (int t = 0; t <= 2 * uR3; t++) v += uK3[t] * texelFetch(uH3, reflect2(p + ivec2(0, t - uR3), uSrcSize), 0).rgb; s += uWe3 * v; }
-  outColor = vec4(s, 1.0);
+""" + (0..3).joinToString("") { i -> """  if (uN > $i) {
+    vec3 v = vec3(0.0);
+    if (p.y >= uR$i && p.y + uR$i < uSrcSize.y) {
+      for (int t = 0; t <= 2 * uR$i; t++) v += uK$i[t] * texelFetch(uH$i, p + ivec2(0, t - uR$i), 0).rgb;
+    } else {
+      for (int t = 0; t <= 2 * uR$i; t++) v += uK$i[t] * texelFetch(uH$i, reflect2(p + ivec2(0, t - uR$i), uSrcSize), 0).rgb;
+    }
+    s += uWe$i * v;
+  }
+""" } + """  outColor = vec4(s, 1.0);
 }
 """
 
@@ -447,10 +475,11 @@ float poisson(float mu) {
   }
   return max(0.0, floor(mu + sqrt(mu) * normal() + 0.5));
 }
-float layerAt(int c, int l, float d) {
+// the three sublayers of color c in one read (see packLayers)
+vec3 layersAt(int c, float d) {
   float dm = c == 0 ? uDmax.r : (c == 1 ? uDmax.g : uDmax.b);
   float x = dm > 0.0 ? clamp(d / dm, 0.0, 1.0) * (uLayerN - 1.0) : 0.0;
-  return texture(uLayer, vec2((x + 0.5) / uLayerN, (float(c * 3 + l) + 0.5) / 9.0)).r;
+  return texture(uLayer, vec2((x + 0.5) / uLayerN, (float(c) + 0.5) / 3.0)).rgb;
 }
 float comp(vec3 v, int c) { return c == 0 ? v.r : (c == 1 ? v.g : v.b); }
 void main() {
@@ -462,12 +491,12 @@ void main() {
     st = pcg(uint(p.x) + pcg(uint(p.y) + pcg(uSeed)));
     vec3 g = vec3(0.0);
     for (int c = 0; c < 3; c++) {
-      float di = comp(d, c);
+      vec3 dls = layersAt(c, comp(d, c));
       float sum = 0.0;
       for (int l = 0; l < 3; l++) {
         float n = comp(uN[l], c);
         if (n <= 0.0) continue;
-        float dl = layerAt(c, l, di) + comp(uLo[l], c);
+        float dl = comp(dls, l) + comp(uLo[l], c);
         float pr = clamp(dl / comp(uHi[l], c), 1e-6, 1.0 - 1e-6);
         float sat = 1.0 - pr * comp(uUniformity, c) * (1.0 - 1e-6);
         sum += poisson(n * pr / sat) * comp(uOd[l], c) * sat;
@@ -869,7 +898,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
             tLutE = tex3(s.lutE, FilmFx.LUT_N)
             tDecode = tex2(FloatArray(FilmFx.DECODE_N * 3) { s.decode[it / 3] }, FilmFx.DECODE_N, 1, 3)
             tCurve = tex2(s.curve + s.curve0, FilmFx.CURVE_N, 2, 3)
-            tLayer = tex2(FloatArray(9 * FilmFx.LAYER_N * 3) { s.layerTab[it / 3] }, FilmFx.LAYER_N, 9, 3)
+            tLayer = tex2(packLayers(s.layerTab), FilmFx.LAYER_N, 3, 3)
             s.lutP?.let { tLutP = tex3(it, FilmFx.LUT_N) }
             s.printCurve?.let { tPrintCurve = tex2(it, FilmFx.CURVE_N, 1, 3) }
             tScan = tex3(s.scan, s.scanN)
@@ -897,9 +926,11 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
             pw = 0; ph = 0
         }
 
+        // A pyramid returns a full-size pool texture. Its smaller levels are written before use,
+        // so the next pyramid (camera, couplers or enlarger) can share the same scratch textures.
         private fun lv(name: String, k: Int): Tex {
             val d = FilmFx.Pyramid.dims(pw, ph, k)
-            return levels.getOrPut("$name$k") { Tex(d[0], d[1]) }
+            return levels.getOrPut("$name:$k") { Tex(d[0], d[1]) }
         }
 
         private fun prepare() {
@@ -966,7 +997,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
          */
         /** The kernel [fit] on [src] (full resolution, padded) using images from [pool] (not [src]); returns one of them. */
         private fun pyramid(src: Tex, fit: FilmFx.Fit, pool: List<Tex>, tag: String): Tex =
-            (if (fusedBlur) pyramidFused(src, fit, pool, tag) else null) ?: pyramidSplit(src, fit, pool[0], pool[1], pool[2], tag)
+            (if (fusedBlur) pyramidFused(src, fit, pool, tag) else null) ?: pyramidSplit(src, fit, pool[0], pool[1], pool[2])
 
         /**
          * [pyramidSplit] with the full-resolution work in two passes: [BLUR_H4] writes the horizontal Gaussian of every
@@ -1020,7 +1051,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 val pk = els[parent].k
                 val base: Tex
                 if (el.decimate) {
-                    base = lv("${tag}half", el.k)
+                    base = lv("half", el.k)
                     if (pk == 0) {
                         val h = hTex.getValue(parent)
                         target(base)
@@ -1030,16 +1061,16 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                         taps(blurVHalf, FilmFx.Pyramid.TAPS[parent])
                         draw()
                     } else {
-                        val pt = lv("${tag}e$parent", pk)
+                        val pt = lv("e$parent", pk)
                         target(base)
                         half.use()
                         half.tex("uSrc", GLES20.GL_TEXTURE_2D, pt.id)
                         half.i2("uSrcSize", pt.w, pt.h)
                         draw()
                     }
-                } else base = lv("${tag}e$parent", pk)
-                val t = lv("${tag}tmp", el.k)
-                val o = lv("${tag}e$e", el.k)
+                } else base = lv("e$parent", pk)
+                val t = lv("tmp", el.k)
+                val o = lv("e$e", el.k)
                 blurPass(base, t, 0, FilmFx.Pyramid.TAPS[e])
                 blurPass(t, o, 1, FilmFx.Pyramid.TAPS[e])
             }
@@ -1047,15 +1078,15 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
             var acc: Tex? = null
             for (k in maxK downTo 1) {
                 val es = (0 until fit.count).filter { els[it].k == k && used(fit, it) }
-                val lo = lv("${tag}acc", k)
+                val lo = lv("acc", k)
                 target(lo)
                 level.use()
                 level.i1("uUseUp", if (acc != null) 1 else 0)
-                level.tex("uUp", GLES20.GL_TEXTURE_2D, (acc ?: lo).id)
-                level.f2("uUpSize", (acc ?: lo).w.toFloat(), (acc ?: lo).h.toFloat())
+                level.tex("uUp", GLES20.GL_TEXTURE_2D, (acc ?: src).id)
+                level.f2("uUpSize", (acc ?: src).w.toFloat(), (acc ?: src).h.toFloat())
                 level.i1("uN", es.size)
-                level.tex("uE0", GLES20.GL_TEXTURE_2D, es.getOrNull(0)?.let { lv("${tag}e$it", k).id } ?: lo.id)
-                level.tex("uE1", GLES20.GL_TEXTURE_2D, es.getOrNull(1)?.let { lv("${tag}e$it", k).id } ?: lo.id)
+                level.tex("uE0", GLES20.GL_TEXTURE_2D, es.getOrNull(0)?.let { lv("e$it", k).id } ?: src.id)
+                level.tex("uE1", GLES20.GL_TEXTURE_2D, es.getOrNull(1)?.let { lv("e$it", k).id } ?: src.id)
                 es.getOrNull(0)?.let { val wv = wOf(fit, it + 1); level.f3("uW0", wv[0], wv[1], wv[2]) }
                 es.getOrNull(1)?.let { val wv = wOf(fit, it + 1); level.f3("uW1", wv[0], wv[1], wv[2]) }
                 draw()
@@ -1088,7 +1119,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
         }
 
         /** The kernel [fit] on [src] one pass per element (the original order, see [pyramidFused]). */
-        private fun pyramidSplit(src: Tex, fit: FilmFx.Fit, tmp: Tex, a: Tex, b: Tex, tag: String): Tex {
+        private fun pyramidSplit(src: Tex, fit: FilmFx.Fit, tmp: Tex, a: Tex, b: Tex): Tex {
             val els = FilmFx.Pyramid.ELS
             val need = FilmFx.Pyramid.needed(fit)
             var maxK = 0
@@ -1102,7 +1133,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 val pk = els[parent].k
                 val base: Tex
                 if (el.decimate) {
-                    base = lv("${tag}half", el.k)
+                    base = lv("half", el.k)
                     if (pk == 0) {
                         // the parent (σ = 2 at full resolution) is blurred and halved in one: horizontal into tmp, vertical + 2×2
                         blurPass(src, tmp, 0, FilmFx.Pyramid.TAPS[parent])
@@ -1113,16 +1144,16 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                         taps(blurVHalf, FilmFx.Pyramid.TAPS[parent])
                         draw()
                     } else {
-                        val pt = lv("${tag}e$parent", pk)
+                        val pt = lv("e$parent", pk)
                         target(base)
                         half.use()
                         half.tex("uSrc", GLES20.GL_TEXTURE_2D, pt.id)
                         half.i2("uSrcSize", pt.w, pt.h)
                         draw()
                     }
-                } else base = lv("${tag}e$parent", pk)
-                val t = lv("${tag}tmp", el.k)
-                val out = lv("${tag}e$e", el.k)
+                } else base = lv("e$parent", pk)
+                val t = lv("tmp", el.k)
+                val out = lv("e$e", el.k)
                 blurPass(base, t, 0, FilmFx.Pyramid.TAPS[e])
                 blurPass(t, out, 1, FilmFx.Pyramid.TAPS[e])
             }
@@ -1130,15 +1161,15 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
             var acc: Tex? = null
             for (k in maxK downTo 1) {
                 val es = (0 until fit.count).filter { els[it].k == k && used(fit, it) }
-                val out = lv("${tag}acc", k)
+                val out = lv("acc", k)
                 target(out)
                 level.use()
                 level.i1("uUseUp", if (acc != null) 1 else 0)
-                level.tex("uUp", GLES20.GL_TEXTURE_2D, (acc ?: out).id)
-                level.f2("uUpSize", (acc ?: out).w.toFloat(), (acc ?: out).h.toFloat())
+                level.tex("uUp", GLES20.GL_TEXTURE_2D, (acc ?: src).id)
+                level.f2("uUpSize", (acc ?: src).w.toFloat(), (acc ?: src).h.toFloat())
                 level.i1("uN", es.size)
-                level.tex("uE0", GLES20.GL_TEXTURE_2D, es.getOrNull(0)?.let { lv("${tag}e$it", k).id } ?: out.id)
-                level.tex("uE1", GLES20.GL_TEXTURE_2D, es.getOrNull(1)?.let { lv("${tag}e$it", k).id } ?: out.id)
+                level.tex("uE0", GLES20.GL_TEXTURE_2D, es.getOrNull(0)?.let { lv("e$it", k).id } ?: src.id)
+                level.tex("uE1", GLES20.GL_TEXTURE_2D, es.getOrNull(1)?.let { lv("e$it", k).id } ?: src.id)
                 es.getOrNull(0)?.let { val wv = wOf(fit, it + 1); level.f3("uW0", wv[0], wv[1], wv[2]) }
                 es.getOrNull(1)?.let { val wv = wOf(fit, it + 1); level.f3("uW1", wv[0], wv[1], wv[2]) }
                 draw()

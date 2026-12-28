@@ -1138,12 +1138,12 @@ object RenderCache {
         out.delete()
         // (test builds' prototype: a run made invalid while the file was made leaves no file – checked after the encode)
         fun valid(f: File): Result<Unit>? = built.run?.publishable()?.let { e -> f.delete(); Result.failure(e) }
-        if (end <= b) return Exporter.transform(context, built.composition, out, settings, tenBit = false, note = false, oneColor = export == null) { }
+        if (end <= b) return Exporter.transform(context, built.composition, out, settings, tenBit = false, note = false, oneColor = export == null, outputFps = export?.outputFps(s.fps)) { }
             .let { r -> if (r.isSuccess) valid(out) ?: r else r }
         // as a chunk: one frame past the end, cut away again (see renderEnd)
         val tmp = File(out.path + ".tmp")
         tmp.delete()
-        val r = Exporter.transform(context, built.composition, tmp, settings, tenBit = false, note = false, oneColor = export == null) { }
+        val r = Exporter.transform(context, built.composition, tmp, settings, tenBit = false, note = false, oneColor = export == null, outputFps = export?.outputFps(s.fps)) { }
         if (r.isFailure) { tmp.delete(); return r }
         valid(tmp)?.let { return it }
         return runCatching { concat(listOf(tmp to 0.0), out, limitUs = Math.round((b - a) * 1e6) - 500) }.also { tmp.delete() }

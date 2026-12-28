@@ -111,6 +111,14 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   0.1–1 of 7 Mbit/s, blurred. At 240 or 480 (what it lists) the bitrate comes back at once and the export is as fast;
   H.264 and AV1 were the same either way. `videoFormatHook`: the app sees (and in test builds adds to) the encoder's
   format before the encoder is made. `OperatingRateTest` (app tests).
+- `DefaultEncoderFactory.java` (new `klippOutputFrameRate`, `klippWithOutputFrameRate`): the app names the finished
+  file's frame rate for the video encoder. Media3 passes on the first input format's (`VideoEncoderWrapper`), or 30 when
+  that has none, though Klipp's exports have a frame grid of their own (`FrameRateEffect`). An export at 25 frames a
+  second whose encoder was told 30 came out at 25/30 of the bitrate (emulator, H.264 VBR: 8.332 of 10 and 9.998 of 12
+  Mbit/s, every timestamp right). `KEY_FRAME_RATE` is still rounded to a whole number (23.976 → 24), the operating rate
+  is still chosen by `klippOperatingRate` (its floor is now the file's rate), and Media3's device workaround (30) still
+  wins. Unset for proxies, pre-renders and other files: Media3's own value. No timestamp changes.
+  `ExportFrameRateTest` (app tests).
 - New `KlippHdrOutput.java`, `TransformerInternal.createDecodedSampleExporter`, `MuxerWrapper.klippOutputPath`: an export
   that keeps HDR writes the transfer the app names for its output file, not the first input format's. Media3 takes the
   output colour from whichever sequence's first input reaches the sample exporter first – with several layers the upper

@@ -30,6 +30,7 @@ import se.gendut.klipp.engine.VideoPipeline
 import se.gendut.klipp.engine.VideoStill
 import java.io.File
 import java.time.Duration
+import java.util.concurrent.ExecutorService
 
 /**
  * Pre-rendering as it runs: the timeline's parts rendered, checked, cut and joined, and what is left when a render fails,
@@ -85,7 +86,15 @@ class K75MediaRenderRunTest {
     private fun files(end: String) = dir.list()!!.filter { it.endsWith(end) }
     private fun fileOf(c: RenderCache.Chunk) = File(dir, "${c.hash}.mp4")
 
+    /** A marker on the single writer finishes after all previously queued metadata writes. */
+    private fun notesWritten() {
+        val writer = ReflectionHelpers.getStaticField<Lazy<ExecutorService>>(RenderCache::class.java, "noteWriter\$delegate")
+        val last = writer.value.submit(Runnable {})
+        K75MediaPlatform.until("the files' notes are written") { last.isDone }
+    }
+
     private fun atRest() {
+        notesWritten()
         assertNull(RenderCache.progress)
         assertNull(RenderCache.current)
         assertEquals(emptyList<String>(), files(".tmp") + files(".cut"))

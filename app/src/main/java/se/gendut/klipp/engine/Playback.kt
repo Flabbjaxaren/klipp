@@ -2868,8 +2868,9 @@ object Exporter {
             // (test builds' prototype: its run belongs to the build – not made anew)
             val anew: () -> Composition? = { if (run?.prototype == true) null else { fx.free(fx.takeAll()); build()?.composition } }
             // (the finished file's frame rate, see SdEncoder; not for the prototype, whose build can't be made anew after a failure)
-            val finalFps = st.outputFps(s.fps).takeIf { run?.prototype != true }
-            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress, date, run, hdrKeep?.pq == true, anew, finalFps)
+            val outputFps = st.outputFps(s.fps)
+            val finalFps = outputFps.takeIf { run?.prototype != true }
+            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress, date, run, hdrKeep?.pq == true, anew, finalFps, outputFps)
             val e = r.exceptionOrNull() as? androidx.media3.transformer.ExportException
             if (st.uncapped && e != null && !TimeMap.isInvalidAttempt(e) && run?.invalid == null && e.errorCode in androidx.media3.transformer.ExportException.ERROR_CODE_ENCODER_INIT_FAILED..androidx.media3.transformer.ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) {
                 se.gendut.klipp.CrashReport.note("export: the encoder refused ${st.bitrateMbps} Mbit/s (lists $listed) – again at its highest")
@@ -2877,7 +2878,7 @@ object Exporter {
                 // (a build of its own: the first one's effects have begun to count its frames, see RenderCache)
                 fx.free(fx.takeAll())
                 val again = build() ?: return r
-                return exportTo(context, again.composition, out, name, st.copy(uncapped = false), tenBit, expect, onProgress, date, again.run, hdrKeep?.pq == true, anew, finalFps)
+                return exportTo(context, again.composition, out, name, st.copy(uncapped = false), tenBit, expect, onProgress, date, again.run, hdrKeep?.pq == true, anew, finalFps, outputFps)
             }
             return r
         } finally {
@@ -2914,9 +2915,9 @@ object Exporter {
 
     /**
      * The encoders' settings from [st]: bitrate, CBR/VBR, keyframes, profile, audio bitrate. [calm]: without Media3's
-     * request for the encoder's highest pace.
+     * request for the encoder's highest pace. [outputFps]: see [transform].
      */
-    private fun encoderFactory(context: Context, st: ExportSettings, tenBit: Boolean = false, calm: Boolean = false): androidx.media3.transformer.DefaultEncoderFactory {
+    private fun encoderFactory(context: Context, st: ExportSettings, tenBit: Boolean = false, calm: Boolean = false, outputFps: Double? = null): androidx.media3.transformer.DefaultEncoderFactory {
         val v = androidx.media3.transformer.VideoEncoderSettings.Builder()
         if (st.bitrateMbps > 0f) v.setBitrate((st.bitrateMbps * 1_000_000).toInt())
         v.setBitrateMode(if (st.cbr) android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR else android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
@@ -2940,6 +2941,7 @@ object Exporter {
             .setRequestedAudioEncoderSettings(androidx.media3.transformer.AudioEncoderSettings.Builder().setBitrate(st.audioKbps * 1000).build())
             .build().also {
                 it.ignoreBitrateCap = st.uncapped
+                if (outputFps != null) it.klippOutputFrameRate = outputFps.toFloat()
                 it.videoFormatHook = java.util.function.BiConsumer { name, f -> EncoderTuning.apply(name, f, st) }
             }
     }
@@ -2970,10 +2972,10 @@ object Exporter {
                                  /** Test builds' prototype: the build's run (null with it off). */
                                  run: TimeMap.Run? = null, pq: Boolean = false,
                                  /** The composition built anew, for another try (see [transform]). */
-                                 rebuild: (() -> Composition?)? = null, finalFps: Double? = null): Result<Uri> {
+                                 rebuild: (() -> Composition?)? = null, finalFps: Double? = null, outputFps: Double? = null): Result<Uri> {
         val filmProgress = withContext(Dispatchers.Main.immediate) { ExportJobs.filmProgress() }
         filmFallbacks = FilmGl.colorOnly.get()
-        val result = transform(context, comp, out, st, tenBit, expect = expect, onFilmProgress = filmProgress, rebuild = rebuild, finalFps = finalFps, onProgress = onProgress)
+        val result = transform(context, comp, out, st, tenBit, expect = expect, onFilmProgress = filmProgress, rebuild = rebuild, finalFps = finalFps, outputFps = outputFps, onProgress = onProgress)
         result.exceptionOrNull()?.let { return Result.failure(it) }
         // (test builds' prototype: a run made invalid while the file was made – also after its last frame, before an error
         // in the chain could stop the encode – is never published: checked here, after the encode, before the save)
@@ -3086,7 +3088,12 @@ object Exporter {
         /** The encoder at its ordinary pace from the start (a render begun again after a failure, see [encoderFactory]). */
         calm: Boolean = false,
         /** The user's finished file: its frame rate (null for every other render – they keep the ordinary encoder, see [SdEncoder]). */
-        finalFps: Double? = null, onProgress: (Int) -> Unit,
+        finalFps: Double? = null,
+        /**
+         * The frame rate of the composition's own grid (FrameRateEffect), told to the encoder in every try; null: Media3's
+         * value, the first source's. Apart from [finalFps], which also decides which encoder is taken.
+         */
+        outputFps: Double? = null, onProgress: (Int) -> Unit,
     ): Result<Unit> {
         // Prepare the actual export nodes before Transformer starts its no-output timer.
         // Cache renders can use a different input resolution and have their own progress.
@@ -3102,7 +3109,7 @@ object Exporter {
                     .setAssetLoaderFactory(Perf.assetLoaderFactory(context))
                     .setVideoMimeType(st.codec)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                    .setEncoderFactory(encoderFactory(context, st, tenBit, calm).let { if (st.hlg) HlgEncoders(it) else if (oneColor) OneColorEncoders(it) else SdEncoder.prefer(it, st, tenBit, sdFps, software) })
+                    .setEncoderFactory(encoderFactory(context, st, tenBit, calm, outputFps).let { if (st.hlg) HlgEncoders(it) else if (oneColor) OneColorEncoders(it) else SdEncoder.prefer(it, st, tenBit, sdFps, software) })
                     // Dolby Vision through Android's muxer, which writes the Dolby Vision configuration (profile 8.4,
                     // level) into the MP4 – Media3's own muxer leaves it out
                     .apply { if (st.codec == MimeTypes.VIDEO_DOLBY_VISION) setMuxerFactory(androidx.media3.transformer.FrameworkMuxer.Factory()) }

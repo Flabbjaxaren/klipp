@@ -230,6 +230,7 @@ internal object K75Exporting {
         EncoderUtil.clearCachedEncoders()
         // (whether 10-bit buffers can be made is a phone's answer, asked once per process: given here)
         tenBitProfiles[MimeTypes.VIDEO_H265] = MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 to HEVC_LEVEL
+        forgetAvcHigh()
 
         K75ExportingEncoder.reset()
         K75ExportingMediaProvider.reset()
@@ -249,6 +250,7 @@ internal object K75Exporting {
         ShadowMediaCodecList.reset()
         EncoderUtil.clearCachedEncoders()
         tenBitProfiles.clear()
+        forgetAvcHigh()
         K75ExportingEncoder.reset()
         K75ExportingMediaProvider.reset()
         K75ExportingExtractorShadow.tracks = emptyList()
@@ -267,6 +269,22 @@ internal object K75Exporting {
     @Suppress("UNCHECKED_CAST")
     private val tenBitProfiles: HashMap<String, Pair<Int, Int>?>
         get() = K75ExportingEncoder.read(VideoPipeline, "profileCache") as HashMap<String, Pair<Int, Int>?>
+
+    /**
+     * The Exporter asks once per process whether some encoder makes H.264 High, and keeps the answer – also one from
+     * another test's phone, with other encoders or none. Its lazy value is put back to not asked: the Exporter's own code
+     * looks again, at its next use, in the list of the phone there is then.
+     */
+    private fun forgetAvcHigh() {
+        val kept = K75ExportingEncoder.read(Exporter, "avcHighSupported\$delegate")!!
+        // (the lazy value lets go of its block once it has an answer; the block itself is a static method of the Exporter)
+        val ask = Exporter::class.java.declaredMethods
+            .single { "avcHighSupported" in it.name && it.parameterCount == 0 && java.lang.reflect.Modifier.isStatic(it.modifiers) }
+            .apply { isAccessible = true }
+        val unasked = lazy { ask.invoke(null) as Boolean }
+        for (name in listOf("initializer", "_value"))
+            kept.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(kept, K75ExportingEncoder.read(unasked, name))
+    }
 
     private fun encoder(name: String, mime: String, vararg levels: MediaCodecInfo.CodecProfileLevel) {
         val format = MediaFormat.createVideoFormat(mime, 1280, 720)
