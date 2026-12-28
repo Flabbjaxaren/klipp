@@ -335,6 +335,23 @@ class SpeechCoverageRunTest {
         assertEquals(1, Native.sessionsClosed.get())
     }
 
+    /** The word-edge model can't be loaded (damaged, no memory): the words are stored with the times they were heard at, and it is tried once. */
+    @Test fun aWordEdgeModelThatCannotBeLoadedDoesNotLoseTheTranscript() {
+        installAligner()
+        val c = open(sound("j2.wav", 301), 301.0)
+        Native.transcribe = { if (Native.asked.size == 1) speechCoverageJson(Triple(1000, 1400, "Hej")) else speechCoverageJson(Triple(200, 600, "då")) }
+        Native.openSession = { error("damaged") }
+        transcribe(c)
+        val w = wordsOf(commands("transcript.set").single())
+        assertEquals(listOf("Hej", "då"), w.map { it.text })
+        assertEquals(1.0, w[0].start, 1e-6)
+        assertEquals(300.2, w[1].start, 1e-6)
+        assertTrue(AutoCaptions.message, AutoCaptions.message!!.startsWith("2 ord"))
+        assertEquals(1, Native.sessions.get())
+        assertEquals("there is nothing to close", 0, Native.sessionsClosed.get())
+        assertEquals(listOf(Native.HANDLE), Native.freed.toList())
+    }
+
     // ---- captions
 
     @Test fun captionsAreImportedAndTheSameSoundIsNotHeardTwice() {

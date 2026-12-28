@@ -512,7 +512,7 @@ internal fun SwitchRow(title: String, hint: String, on: Boolean, tag: String, on
             Text(hint, color = K.OnSurfaceVar, fontSize = 12.sp)
         }
         Spacer(Modifier.size(12.dp))
-        Switch(on, null, Modifier.minimumInteractiveComponentSize(), colors =SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
+        Switch(on, null, Modifier.minimumInteractiveComponentSize(), colors = SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
     }
 }
 

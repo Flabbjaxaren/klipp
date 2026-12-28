@@ -925,7 +925,7 @@ object AudioStreams {
     private const val SPARE = 64L * 1_000_000
 
     /** Whether the phone has any decoder for [mime] (one that is only busy is another matter: trying again helps). */
-    private fun hasDecoder(mime: String): Boolean = runCatching {
+    internal fun hasDecoder(mime: String): Boolean = runCatching {
         android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
     }.getOrDefault(true)
 

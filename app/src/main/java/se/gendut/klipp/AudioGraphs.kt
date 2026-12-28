@@ -124,10 +124,11 @@ fun EqGraph(
                         val grab = down.position - near.second
                         val changed = HashMap<String, Double>()
                         var moved = false
+                        var systemCancel = false
                         try { while (true) {
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
+                            if (!ch.pressed) { systemCancel = ev.isSystemCancel(); break }
                             val pos = ch.position - grab
                             if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                             if (!moved) continue
@@ -149,6 +150,11 @@ fun EqGraph(
                             throw e
                         }
                         dragging[0] = false
+                        // (the system took the gesture: the drag is undone – nothing saved, the handle and the sound back)
+                        if (systemCancel) {
+                            for (k in changed.keys) { live.remove(k); cancelCb(k, pv(k)) }
+                            return@awaitEachGesture
+                        }
                         if (moved) {
                             haptics.confirm()
                             commitCb(changed)
@@ -219,6 +225,8 @@ fun EqGraph(
             }
             PropSlider(stringResource(R.string.audiographs_q_width), v(band.qId).toFloat(), 0.1f, 10f, band.q.toFloat(), { "%.2f".format(it) }, "eqQ_${band.key}",
                 onLive = { q -> live[band.qId] = q.toDouble(); onLive(band.qId, q.toDouble()) }, lane = false,
+                // (called off: the saved width again, heard and shown)
+                onCancel = { live.remove(band.qId); onCancel(band.qId, FxCurves.value(fxId, params, band.qId)) },
             ) { q -> onCommit(mapOf(band.qId to q.toDouble())) }
         } else if (sel == "hp" || sel == "lp") {
             val slope = v("${sel}_slope").toInt()
@@ -297,10 +305,11 @@ fun CompGraph(
                         haptics.tick()
                         val changed = HashMap<String, Double>()
                         var moved = false
+                        var systemCancel = false
                         try { while (true) {
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
+                            if (!ch.pressed) { systemCancel = ev.isSystemCancel(); break }
                             if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                             if (!moved) continue
                             ch.consume()
@@ -327,6 +336,11 @@ fun CompGraph(
                         }
                         active = null
                         dragging[0] = false
+                        // (the system took the gesture: the drag is undone – nothing saved, the handle and the sound back)
+                        if (systemCancel) {
+                            for (k in changed.keys) { live.remove(k); cancelCb(k, pv(k)) }
+                            return@awaitEachGesture
+                        }
                         if (moved && changed.isNotEmpty()) { haptics.confirm(); commitCb(changed) }
                     }
                 }

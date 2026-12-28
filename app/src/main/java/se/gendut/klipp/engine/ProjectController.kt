@@ -2535,11 +2535,12 @@ class ProjectController(
     /**
      * The side file [f] to make something of: a copy, a package, a backup, the same with another name. Throws when it and
      * its backup are damaged. Read as an empty one, a backup without a single film was called complete, and a new name
-     * replaced the damaged file – the next opening then said nothing about the lost links.
+     * replaced the damaged file – the next opening then said nothing about the lost links. No rescue copy
+     * is made here, so the reason doesn't speak of one (as [readSide]'s does).
      */
     private fun wholeSide(f: File): JSONObject {
         val (o, how) = SideFile.read(f)
-        if (how == SideFile.Read.BROKEN) throw java.io.IOException(Str.t(R.string.projectcontroller_side_broken))
+        if (how == SideFile.Read.BROKEN) throw java.io.IOException(Str.t(R.string.projectcontroller_side_refused))
         return o
     }
 
@@ -4192,9 +4193,22 @@ class ProjectController(
      * running on past it is shortened to it – and fade out over their last [seconds] (at most half the clip), the
      * engine's audio fade (a transition on the clip's out edge only). [on] false takes those fades away again (the
      * length stays). One undo step. Returns the number of clips changed.
+     *
+     * Begun, it is finished: the sheet closed meanwhile (its scope runs this) left some sounds shortened without their
+     * fade, and the app not knowing it. One still waiting for the lock is dropped with the sheet – and does nothing when
+     * another project was opened while it waited, whose clips can have the same numbers.
      */
-    suspend fun fadeSoundsAtEnd(ids: List<Long>, filmEnd: Double, on: Boolean, seconds: Double = 2.0): Result<Int> = editLock.withLock {
-        val q = snapshot.sequence ?: return@withLock Result.success(0)
+    suspend fun fadeSoundsAtEnd(ids: List<Long>, filmEnd: Double, on: Boolean, seconds: Double = 2.0): Result<Int> {
+        // (null: no project's timeline is shown – the epoch is already that of the one being opened)
+        val epoch = projectEpoch.takeIf { snapshotOf == currentId } ?: return Result.success(0)
+        return editLock.toTheEnd {
+            if (epoch != projectEpoch) Result.success(0) else fadeSoundsAtEndLocked(ids, filmEnd, on, seconds)
+        }
+    }
+
+    /** [fadeSoundsAtEnd]'s work. The caller holds [editLock]. */
+    private suspend fun fadeSoundsAtEndLocked(ids: List<Long>, filmEnd: Double, on: Boolean, seconds: Double): Result<Int> {
+        val q = snapshot.sequence ?: return Result.success(0)
         val fps = snapshot.fps.coerceAtLeast(1.0)
         var n = 0
         var err: String? = null
@@ -4218,7 +4232,7 @@ class ProjectController(
             }
         }
         refresh()
-        err?.let { Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_fade_failed, it))) } ?: Result.success(n)
+        return err?.let { Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_fade_failed, it))) } ?: Result.success(n)
     }
 
     /**
@@ -5459,8 +5473,7 @@ class ProjectController(
         if (n == 0) return onMessage(Str.t(R.string.projectcontroller_captions_srt_none))
         val text = se.gendut.klipp.CaptionSrt.of(captions, track)
         val trackName = seq.captionTracks.firstOrNull { it.id == track }?.let { CaptionStyle.shownName(it.name) }.orEmpty()
-        val base = listOf(currentName.ifBlank { defaultName() }, trackName).filter { it.isNotBlank() }.joinToString(" – ")
-        val name = base.replace(Regex("[\\/:*?\"<>|]"), "_").take(100).ifBlank { "captions" } + ".srt"
+        val name = SrtSave.fileName(currentName.ifBlank { defaultName() }, trackName)
         val saver = captionSaver ?: return onMessage(Str.t(R.string.projectcontroller_picker_not_ready))
         // (kept on disk while the user picks the place: the app can be closed and made again meanwhile, and a callback
         // in memory was gone – the file picked stayed empty, nothing said (the alpha.14 review's B10))
@@ -5724,21 +5737,35 @@ class ProjectController(
      * (ids) whose takes are looked through (null: all); a pause goes only where no other track's words are spoken.
      */
     fun removePauses(minSec: Double, keepSec: Double, tracks: Collection<Long>? = null) =
-        transcriptCut("klipp.removePauses", withTracks(JSONObject().put("minSeconds", minSec).put("keepSeconds", keepSec), tracks), R.string.projectcontroller_undo_remove_pauses)
+        transcriptCut("klipp.removePauses", R.string.projectcontroller_undo_remove_pauses) { withTracks(JSONObject().put("minSeconds", minSec).put("keepSeconds", keepSec), tracks) }
 
     /**
-     * Remove filler words ("eh", "öh", "um" …) of [tracks] (ids; null: all) – never one another track's words are
-     * spoken over (the engine leaves it).
+     * Remove filler words ("eh", "öh" …) of [tracks] (ids; null: all) – never one another track's words are spoken over
+     * (the engine leaves it). The film itself is cut, so only sounds that are no word go ([FILLERS]); "um" too when every
+     * transcript in the project is known to be English ([ENGLISH_FILLERS]).
      */
     fun removeFillers(tracks: Collection<Long>? = null) =
-        transcriptCut("transcript.removeFillers", withTracks(JSONObject().put("fillers", JSONArray(FILLERS)), tracks), R.string.projectcontroller_undo_remove_fillers)
+        transcriptCut("transcript.removeFillers", R.string.projectcontroller_undo_remove_fillers) {
+            withTracks(JSONObject().put("fillers", JSONArray(if (onlyEnglishTranscripts()) FILLERS + ENGLISH_FILLERS else FILLERS)), tracks)
+        }
+
+    /**
+     * Whether every stored transcript was made as English. One whose language isn't known (heard with the language on
+     * automatic: stored as "") counts as another. The caller holds [editLock].
+     */
+    private suspend fun onlyEnglishTranscripts(): Boolean {
+        val made = engine.tryExec("transcript.inspect").getOrNull()?.optJSONArray("items") ?: return false
+        return made.length() > 0 && (0 until made.length()).all { made.optJSONObject(it)?.optString("language") == "en" }
+    }
 
     private fun withTracks(p: JSONObject, tracks: Collection<Long>?): JSONObject {
         if (tracks != null) p.put("tracks", JSONArray(tracks.toList()))
         return p
     }
 
-    private fun transcriptCut(cmd: String, p: JSONObject, label: Int) = scope.launch { editLock.withLock {
+    /** The cut [cmd] as one undo step, and what it removed said; its [params] are worked out with the lock held. */
+    private fun transcriptCut(cmd: String, label: Int, params: suspend () -> JSONObject) = scope.launch { editLock.withLock {
+        val p = params()
         var removed = 0
         var seconds = 0.0
         se.gendut.klipp.CrashReport.note("text edit: $cmd")
@@ -5869,8 +5896,16 @@ enum class SpeedRamp(@androidx.annotation.StringRes private val labelRes: Int, p
     }
 }
 
-/** Filler words removed by "Remove filler words" (Swedish and English hesitations; matched whole, case and punctuation ignored). */
-private val FILLERS = listOf("eh", "eeh", "öh", "öhm", "äh", "ähm", "ehm", "hmm", "mm", "mhm", "um", "umm", "uh", "uhm", "erm", "er", "ah")
+/**
+ * Filler words removed by "Remove filler words", whatever the language (matched whole, case and punctuation ignored).
+ * Hesitations only, none that is also a word: the film itself is cut. Left out for that: "er" (Swedish "you/your", Danish
+ * and Norwegian "is", German "he", the English ER), "mm" (yes; 5 mm), "mhm" (yes) and "ah" (an exclamation; 5 Ah). "um":
+ * see [ENGLISH_FILLERS].
+ */
+private val FILLERS = listOf("eh", "eeh", "öh", "öhm", "äh", "ähm", "ehm", "hmm", "umm", "uh", "uhm", "erm")
+
+/** Hesitations in English that are words elsewhere: "um" is German "around/at/in order to" and Portuguese "a/one". */
+private val ENGLISH_FILLERS = listOf("um")
 
 /** The animatable properties (see KfKeys). */
 private val KEYS = listOf(KfKeys.POSITION, KfKeys.SCALE, KfKeys.ROTATION, KfKeys.OPACITY, KfKeys.LEVEL)

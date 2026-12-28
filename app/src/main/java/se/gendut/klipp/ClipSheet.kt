@@ -129,7 +129,7 @@ internal fun ClipSheetHead(title: String, subtitle: String?, state: EditorState,
             }
         }
         if (undo) {
-            HeadIcon(Ic.Undo, stringResource(R.string.app_undo), state.undoCount > 0 || state.pendingChange, "sheet:undo") { state.undoRedo?.invoke(true) }
+            HeadIcon(Ic.Undo, stringResource(R.string.app_undo), state.canUndo, "sheet:undo") { state.undoRedo?.invoke(true) }
             HeadIcon(Ic.Redo, stringResource(R.string.app_redo), state.redoCount > 0, "sheet:redo") { state.undoRedo?.invoke(false) }
         }
         val src = remember { MutableInteractionSource() }

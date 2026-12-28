@@ -1103,7 +1103,8 @@ object AutoCaptions {
         val align = captionAlign ?: aligns(context, lang)
         val condensed = captions != null && model.condensed
         var aligner: WordAligner.Session? = null
-        // (captions do without exact edges when the model can't be loaded or fails – once is enough to know)
+        // (captions do without exact edges when the model can't be loaded or fails, a transcript when it can't be loaded –
+        // once is enough to know)
         var noEdges = captions != null && align && !canAlign(context)
         if (noEdges) edgeFallback = true
         try {
@@ -1147,13 +1148,23 @@ object AutoCaptions {
                         }
                         words += exact?.words?.map { it.copy(start = it.start + a, end = it.end + a) } ?: heard
                         exact?.uncertain?.mapTo(uncertain) { it + a }
-                    } else if (align && captions == null && heard.isNotEmpty()) {
+                    } else if (align && captions == null && !noEdges && heard.isNotEmpty()) {
                         phase = Str.t(R.string.transcribe_aligning, i + 1, items.size)
                         // (noted where it is made: called off meanwhile, it never came back here and its 1.3 GB stayed)
-                        val s = aligner ?: withContext(Dispatchers.IO) { WordAligner.Session(context).also { aligner = it } }
+                        val s = aligner ?: try {
+                            withContext(Dispatchers.IO) { WordAligner.Session(context).also { aligner = it } }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            // (damaged, or no memory for it: what was heard is kept with its own times, as when an alignment
+                            // fails – the whole transcription was lost)
+                            noEdges = true
+                            se.gendut.klipp.CrashReport.note("align: could not load the model: ${e.message}")
+                            null
+                        }
                         val t0 = System.nanoTime()
                         // (times relative to the decoded piece, then back to media seconds)
-                        val exact = runCatching { WordAligner.align(s, pcm, heard.map { it.copy(start = it.start - a, end = it.end - a) }) }
+                        val exact = if (s == null) null else runCatching { WordAligner.align(s, pcm, heard.map { it.copy(start = it.start - a, end = it.end - a) }) }
                             .onFailure { if (it is CancellationException) throw it; se.gendut.klipp.CrashReport.note("align: ${it.message}") }.getOrNull()
                         se.gendut.klipp.CrashReport.note("align: %.1f s for %.1f s of audio".format(java.util.Locale.ROOT, (System.nanoTime() - t0) / 1e9, part))
                         words += exact?.map { it.copy(start = it.start + a, end = it.end + a) } ?: heard

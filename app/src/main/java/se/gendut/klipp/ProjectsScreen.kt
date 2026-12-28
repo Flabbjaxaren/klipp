@@ -1037,11 +1037,13 @@ fun ProjectSettingsDialog(
     // (the project's exact rate: only a rate picked here changes it – B01)
     var f by remember { mutableStateOf<Double?>(settingsFps(fps)) }
     var sr by remember { mutableStateOf(sampleRate) }
-    // the size typed: the project's own as it is, else as in New project – said when it can't be used (an empty width was
-    // saved as the old one, 9 as 16 and 99999 as 8192, without a word)
-    fun side(t: String, own: Int): Int? = t.toIntOrNull()?.takeIf { it == own || it in 16..8192 }
-    val typedW = side(w, width)
-    val typedH = side(h, height)
+    // the project's own size is kept exactly, whatever it is (saving a new name made 9000 to 8192 and 1081 to 1080); a new
+    // size is as in New project, on both sides – said when it can't be used (an empty width was saved as the old one, 9 as
+    // 16 and 99999 as 8192, without a word)
+    val ownSize = w.toIntOrNull() == width && h.toIntOrNull() == height
+    fun side(t: String): Int? = t.toIntOrNull()?.takeIf { it in 16..8192 }?.let { it / 2 * 2 }
+    val newW = if (ownSize) width else side(w)
+    val newH = if (ownSize) height else side(h)
     AlertDialog(
         modifier = Modifier.aboveKeyboard(), properties = TypingDialog,
         onDismissRequest = onDismiss,
@@ -1055,7 +1057,7 @@ fun ProjectSettingsDialog(
                     TextInput(stringResource(R.string.projectsscreen_width), w, Modifier.weight(1f), stacked = true, number = true) { w = it.filter(Char::isDigit).take(5); preset = null }
                     TextInput(stringResource(R.string.projectsscreen_height), h, Modifier.weight(1f), stacked = true, number = true) { h = it.filter(Char::isDigit).take(5); preset = null }
                 }
-                if (typedW == null || typedH == null) Text(stringResource(R.string.projectsscreen_size_error), color = K.Error, fontSize = 11.sp,
+                if (newW == null || newH == null) Text(stringResource(R.string.projectsscreen_size_error), color = K.Error, fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 16.dp).testTag("sizeError"))
                 // the clips in the frame: a project setting, also for clips added later
                 Text(stringResource(R.string.projectsscreen_clips_title), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
@@ -1077,10 +1079,8 @@ fun ProjectSettingsDialog(
         } },
         confirmButton = {
             FlatTextButton(onClick = {
-                val ww = (typedW ?: width).coerceIn(16, 8192) / 2 * 2
-                val hh = (typedH ?: height).coerceIn(16, 8192) / 2 * 2
-                onApply(n.ifBlank { name }, ww, hh, f ?: fps, sr, fillSet)
-            }, enabled = typedW != null && typedH != null, modifier = Modifier.testTag("applySettings")) { Text(stringResource(R.string.projectsscreen_save)) }
+                if (newW != null && newH != null) onApply(n.ifBlank { name }, newW, newH, f ?: fps, sr, fillSet)
+            }, enabled = newW != null && newH != null, modifier = Modifier.testTag("applySettings")) { Text(stringResource(R.string.projectsscreen_save)) }
         },
         dismissButton = { FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.projectsscreen_cancel)) } },
         containerColor = K.SurfaceHigh,

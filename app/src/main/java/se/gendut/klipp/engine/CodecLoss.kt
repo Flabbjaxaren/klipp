@@ -18,6 +18,10 @@ internal object CodecLoss {
     fun errorsOf(e: Throwable): List<Int> =
         generateSequence(e) { it.cause }.take(10).filterIsInstance<MediaCodec.CodecException>().map { it.errorCode }.toList()
 
+    /** The phone had no codec to spare, or took it back: says nothing about the file. (Keeps no state: any thread.) */
+    fun busy(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.take(10).any { it is MediaCodec.CodecException && (it.errorCode in CODES || it.isTransient) }
+
     fun seen(code: Int, errors: List<Int>, nowMs: Long): Boolean {
         if (code == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED || errors.any { it in CODES }) {
             lastAt = nowMs

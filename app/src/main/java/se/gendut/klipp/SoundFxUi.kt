@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -92,6 +94,7 @@ fun SoundFxSheet(
     val ctx = LocalContext.current
     val preview = remember { Preview(ctx) }
     DisposableEffect(Unit) { onDispose { preview.release() } }
+    StopWhenHidden { preview.stop() }
     var pending by remember { mutableStateOf<Triple<File, String, Double>?>(null) }
     val item = pending
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -146,6 +149,16 @@ fun SoundFxSheet(
         MessageHost(Modifier.align(Alignment.TopCenter).padding(top = 6.dp))
         }
     }
+}
+
+/**
+ * [stop] when the app goes to the background (home, the screen locked, a call), as the film does: a long sound of the
+ * user's own played on with nothing on screen to stop it.
+ */
+@Composable
+internal fun StopWhenHidden(stop: () -> Unit) {
+    val now by rememberUpdatedState(stop)
+    LifecycleStartEffect(Unit) { onStopOrDispose { now() } }
 }
 
 /** Plays one sound at a time (a file or a URL). */

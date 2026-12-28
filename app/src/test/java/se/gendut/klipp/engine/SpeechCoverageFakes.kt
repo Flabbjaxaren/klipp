@@ -52,6 +52,8 @@ internal object SpeechCoverageNative {
 
     val sessions = AtomicInteger()
     val sessionsClosed = AtomicInteger()
+    /** Runs as the word-edge model is loaded: throws where it can't be. */
+    @Volatile var openSession: () -> Unit = {}
     @Volatile var logProbs: (FloatArray) -> Array<FloatArray> = { speechCoverageProbs(it.size / 320) }
 
     /** A file's hash as the test says it (sparse files of hundreds of MB); null = its real one. */
@@ -67,7 +69,7 @@ internal object SpeechCoverageNative {
         speechProbs = { FloatArray((it.size + 511) / 512) }; retry = { "[]" }; probsAsked.set(0)
         convert = { _, _, _, _ -> false }
         project = Snapshot.EMPTY; execute = { _, _ -> JSONObject() }
-        sessions.set(0); sessionsClosed.set(0); logProbs = { speechCoverageProbs(it.size / 320) }
+        sessions.set(0); sessionsClosed.set(0); openSession = {}; logProbs = { speechCoverageProbs(it.size / 320) }
         hash = { null }
         decoders.set(0); decoder = { SpeechCoverageDecoder() }
     }
@@ -134,7 +136,7 @@ internal class SpeechCoverageEngine {
 
 @Implements(WordAligner.Session::class)
 internal class SpeechCoverageSession {
-    @Implementation fun __constructor__(c: Context) { SpeechCoverageNative.sessions.incrementAndGet() }
+    @Implementation fun __constructor__(c: Context) { SpeechCoverageNative.sessions.incrementAndGet(); SpeechCoverageNative.openSession() }
     @Implementation fun logProbs(pcm: FloatArray, k: Continuation<Array<FloatArray>>): Any? = SpeechCoverageNative.logProbs(pcm)
     @Implementation fun close() { SpeechCoverageNative.sessionsClosed.incrementAndGet() }
 }

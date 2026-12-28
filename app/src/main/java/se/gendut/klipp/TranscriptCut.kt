@@ -1,7 +1,9 @@
 package se.gendut.klipp
 
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.round
 import se.gendut.klipp.engine.ProjectController.TxWord
 
 /**
@@ -68,8 +70,34 @@ fun transcriptCut(
     clips: List<Clip>, trackStates: List<TrackState>, targetVideo: Int, targetAudio: Int, captions: List<UiCaption>,
     tracks: List<TrackDef> = DEFAULT_TRACKS, targeted: Set<Long>? = null, captionTracksCut: Set<Long>? = null,
 ): TranscriptCut {
-    val start = floor(wordStart / frame + 1e-4f) * frame
-    val end = ceil(wordEnd / frame - 1e-4f) * frame
+    val (start, end) = cutRange(wordStart.toDouble(), wordEnd.toDouble(), frame)
+    return cutOf(start.toFloat(), end.toFloat(), clips, trackStates, targetVideo, targetAudio, captions, tracks, targeted, captionTracksCut)
+}
+
+/**
+ * The words' range widened to whole frames as the engine widens it (its snap_outward): at least one frame. Counted in
+ * Double: as Floats a word ending on a frame an hour in ended up a hair after it, and the summary took a frame more than
+ * the cut – with a word there that stayed.
+ */
+private fun cutRange(wordStart: Double, wordEnd: Double, frame: Float): Pair<Double, Double> {
+    val fps = rateOf(frame)
+    val first = floor(wordStart * fps + 1e-4)
+    val last = maxOf(ceil(wordEnd * fps - 1e-4), first + 1)
+    return first / fps to last / fps
+}
+
+/** The frame rate whose frame is [frame] long, exact for whole rates and theirs × 1000/1001 (a Float's error grows with the time). */
+private fun rateOf(frame: Float): Double {
+    val r = 1.0 / frame
+    return listOf(round(r), round(r * 1.001) / 1.001).firstOrNull { abs(it - r) < r * 1e-6 } ?: r
+}
+
+/** [transcriptCut] for the range [start]–[end], already whole frames. */
+private fun cutOf(
+    start: Float, end: Float,
+    clips: List<Clip>, trackStates: List<TrackState>, targetVideo: Int, targetAudio: Int, captions: List<UiCaption>,
+    tracks: List<TrackDef>, targeted: Set<Long>?, captionTracksCut: Set<Long>?,
+): TranscriptCut {
     val cut = cutRows(trackStates, targetVideo, targetAudio, tracks, targeted)
     val withClips = clips.map { it.track }.distinct().sorted()
     val cutTracks = tracks.indices.filter { cut(it) && it in withClips }
@@ -95,11 +123,10 @@ fun transcriptCut(
     clips: List<Clip>, trackStates: List<TrackState>, targetVideo: Int, targetAudio: Int, captions: List<UiCaption>,
     tracks: List<TrackDef> = DEFAULT_TRACKS, targeted: Set<Long>? = null, captionTracksCut: Set<Long>? = null,
 ): TranscriptCut {
-    val base = transcriptCut(picked.minOf { it.start }.toFloat(), picked.maxOf { it.end }.toFloat(), frame, clips, trackStates, targetVideo, targetAudio,
-        captions, tracks, targeted, captionTracksCut)
+    val (s, e) = cutRange(picked.minOf { it.start }, picked.maxOf { it.end }, frame)
+    val base = cutOf(s.toFloat(), e.toFloat(), clips, trackStates, targetVideo, targetAudio, captions, tracks, targeted, captionTracksCut)
     val cut = cutRows(trackStates, targetVideo, targetAudio, tracks, targeted)
     val cutsWord = { w: TxWord -> rowOf(w, tracks).let { it >= 0 && cut(it) } }
-    val (s, e) = base.start.toDouble() to base.end.toDouble()
     // every word on a cut track whose middle lies in the range: what the engine's cut takes
     val gone = all.filter { w -> cutsWord(w) && w.mid >= s - 1e-5 && w.mid < e - 1e-5 }
     val keys = picked.mapTo(HashSet()) { it.key }

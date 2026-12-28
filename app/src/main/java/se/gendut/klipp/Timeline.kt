@@ -718,22 +718,25 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
     // Removal animations. Each removal gets its own job that always ends with finishRemove – even if
     // the animation is cancelled (another animation on the clip, the timeline leaves the screen). Otherwise a
     // clip could stay behind invisible without the engine knowing (undo did nothing, the picture still played).
-    val removeJobs = remember { HashMap<Long, Job>() }
+    // (kept with the deletion it belongs to: undone and deleted again, the clip gets a new animation)
+    val removeJobs = remember { HashMap<Long, Pair<EditorState.Removal?, Job>>() }
     LaunchedEffect(Unit) {
-        snapshotFlow { state.removing.toList() }.collect { list ->
-            for (id in list) {
+        snapshotFlow { state.removing.map { it to state.removalOf(it) } }.collect { list ->
+            // undone while it was running: the animation stops (its finishRemove then does nothing)
+            for ((id, running) in removeJobs.toList()) if ((id to running.first) !in list) { removeJobs.remove(id); running.second.cancel() }
+            for ((id, removal) in list) {
                 if (removeJobs.containsKey(id)) continue
                 val a = anims[id]
-                if (a == null) { state.finishRemove(id); continue }
-                removeJobs[id] = scope.launch {
+                if (a == null) { state.finishRemove(id, removal); continue }
+                removeJobs[id] = removal to scope.launch {
                     try {
                         kotlinx.coroutines.withTimeoutOrNull(700) {
                             a.lift.animateTo(0.6f, Springs.lift())
                             a.appear.animateTo(0f, tween(200))
                         }
                     } finally {
-                        removeJobs.remove(id)
-                        state.finishRemove(id)
+                        if (removeJobs[id]?.first === removal) removeJobs.remove(id)
+                        state.finishRemove(id, removal)
                     }
                 }
             }
@@ -1945,7 +1948,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             when {
                                 slipping && !lockedHit -> {
                                     // drag right = earlier frames into the clip (a slip, as in other editing programs)
-                                    val want = -dt * orig.speed
+                                    val want = state.slipFor(orig, dt)
                                     slipD = state.slipLimit(orig, want)
                                     if (DEBUG_GESTURES) println("slip move want=$want d=$slipD")
                                     if (orig.kind == ClipKind.VIDEO) state.trimView = orig.copy(srcIn = orig.srcIn + slipD).frameAt(orig.start)
@@ -2611,11 +2614,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                     // in when the clip appears – and back if a removal didn't go through (the clip is still there)
                     val beingRemoved = c.id in state.removing
                     val wasRemoved = remember { booleanArrayOf(false) }
-                    LaunchedEffect(beingRemoved) {
-                        if (beingRemoved) { wasRemoved[0] = true; return@LaunchedEffect }
+                    val removal = if (beingRemoved) state.removalOf(c.id) else null
+                    val lastRemoval = remember { arrayOfNulls<EditorState.Removal>(1) }
+                    LaunchedEffect(beingRemoved, removal) {
+                        if (beingRemoved) { wasRemoved[0] = true; lastRemoval[0] = removal; return@LaunchedEffect }
                         if (wasRemoved[0]) {
                             // the engine has received the removal; if the clip is still there a while later, it didn't go through
-                            delay(1500)
+                            // (undone before the engine got it: back at once)
+                            kotlinx.coroutines.withTimeoutOrNull(1500) { snapshotFlow { lastRemoval[0]?.undone == true }.first { it } }
+                            lastRemoval[0] = null
                             wasRemoved[0] = false
                             launch { a.lift.animateTo(0f, Springs.lift()) }
                             // (dragged out of the timeline it was drawn where it was dropped: back to its place)

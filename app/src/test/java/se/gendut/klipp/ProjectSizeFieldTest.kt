@@ -24,9 +24,10 @@ import org.robolectric.annotation.GraphicsMode
 class ProjectSizeFieldTest {
     @get:Rule val rule = createComposeRule()
     private val saved = mutableListOf<Pair<Int, Int>>()
+    private val names = mutableListOf<String>()
 
     private fun show(w: Int, h: Int) {
-        rule.setContent { KlippTheme { ProjectSettingsDialog("Film", w, h, 25.0, 48_000, {}) { _, sw, sh, _, _, _ -> saved += sw to sh } } }
+        rule.setContent { KlippTheme { ProjectSettingsDialog("Film", w, h, 25.0, 48_000, {}) { n, sw, sh, _, _, _ -> names += n; saved += sw to sh } } }
         rule.waitForIdle()
     }
 
@@ -55,5 +56,33 @@ class ProjectSizeFieldTest {
         rule.onNodeWithTag("sizeError").assertExists()
         rule.onNodeWithTag("applySettings").assertIsNotEnabled()
         assertEquals(emptyList<Pair<Int, Int>>(), saved)
+    }
+
+    /** A size New project wouldn't take is the project's own all the same: only the name is changed. */
+    private fun renamedKeeps(w: Int, h: Int) {
+        show(w, h)
+        type("Film", "Nytt")
+        rule.onNodeWithTag("sizeError").assertDoesNotExist()
+        rule.onNodeWithTag("applySettings").assertIsEnabled().performClick()
+        assertEquals(listOf("Nytt"), names)
+        assertEquals(listOf(w to h), saved)
+    }
+
+    @Test fun aNewNameKeepsATooLargeSize() = renamedKeeps(9000, 5000)
+
+    @Test fun aNewNameKeepsAnOddSize() = renamedKeeps(1921, 1081)
+
+    @Test fun aNewNameKeepsATooSmallSize() = renamedKeeps(12, 9)
+
+    /** A new size is usable on both sides: the side left as it was isn't made another without a word. */
+    @Test fun aNewSizeIsCheckedOnBothSides() {
+        show(9000, 5000)
+        type("5000", "4000")
+        rule.onNodeWithTag("sizeError").assertExists()
+        rule.onNodeWithTag("applySettings").assertIsNotEnabled()
+        type("9000", "8001")
+        rule.onNodeWithTag("sizeError").assertDoesNotExist()
+        rule.onNodeWithTag("applySettings").assertIsEnabled().performClick()
+        assertEquals("even, as in New project", listOf(8000 to 4000), saved)
     }
 }

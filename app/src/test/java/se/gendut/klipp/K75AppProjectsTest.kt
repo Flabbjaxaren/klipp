@@ -2,11 +2,14 @@ package se.gendut.klipp
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -159,6 +162,25 @@ class K75AppProjectsTest {
         assertTrue(film.engine.calls("sequence.settings").isEmpty())
         assertEquals(0, film.steps)
         assertEquals("Filmen", film.controller.currentName)
+    }
+
+    /** A size New project wouldn't take: a new name makes no edit, and a new rate is sent with the size as it is. */
+    @Test fun aNewNameOrRateKeepsAnUnusualSize() {
+        film.write("odd", "Udda") { it.getJSONObject("sequence").put("width", 9001).put("height", 5063) }
+        film.run { openProject("odd") }
+        app.show(film.state)
+        assertEquals(9001 to 5063, film.seq.width to film.seq.height)
+        settings()
+        rule.onNode(hasSetTextAction() and hasText("Udda")).performTextReplacement("Nytt")
+        app.click("applySettings")
+        assertEquals("Nytt", film.controller.currentName)
+        assertTrue(film.engine.calls("sequence.settings").isEmpty())
+        assertEquals(9001 to 5063, film.seq.width to film.seq.height)
+        settings()
+        app.choose("fps", "50")
+        app.click("applySettings")
+        assertEquals(50.0, film.controller.snapshot.fps, 0.0)
+        assertEquals(9001 to 5063, film.seq.width to film.seq.height)
     }
 
     @Test fun fillIsKeptAsTheProjectsSetting() {

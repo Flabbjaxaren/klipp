@@ -341,7 +341,7 @@ class K75ControllerPackageTest {
         assertEquals("only looked at", before, fx.dir.list()!!.toSet())
         fx.messages.clear()
         fx.run { backupProject("two", "Andra") }
-        assertEquals(listOf(Str.t(R.string.projectcontroller_backup_failed, Str.t(R.string.projectcontroller_side_broken))), said())
+        assertEquals(listOf(Str.t(R.string.projectcontroller_backup_failed, Str.t(R.string.projectcontroller_side_refused))), said())
         assertEquals(emptyList<String>(), backups())
         assertEquals(Backups.Status.NEVER, fx.controller.backupStatus("two").second)
         idle()

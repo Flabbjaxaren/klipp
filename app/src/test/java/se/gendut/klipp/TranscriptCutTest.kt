@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import se.gendut.klipp.engine.ProjectController.TxWord
 
 /** What deleting transcript words cuts, said before (TranscriptCut.kt) – the engine's rule: targeted or sync-locked, unlocked tracks. */
 class TranscriptCutTest {
@@ -55,5 +56,32 @@ class TranscriptCutTest {
         // a bridge that doesn't say: every caption track is cut (the app makes no other)
         val all = transcriptCut(3f, 4f, f, clips, List(6) { TrackState() }, 2, 3, caps)
         assertEquals(listOf(1, 3, 0), listOf(all.captions, all.captionsGone, all.captionsKept))
+    }
+
+    private val rows = trackRows(3, 3, listOf(1L, 2L, 3L), listOf(11L, 12L, 13L))
+    private fun word(text: String, s: Double, e: Double, track: Int, index: Int = 0) =
+        TxWord(0, text, s, e, clip = track + 1L, index = index, item = track + 1L, track = track, trackId = 11L + track)
+    private val long = (0..1).map { k -> Clip(k + 1L, "c$k", ClipKind.AUDIO, rows.audioRow(k), 0f, 4000f, 0f, 4000f, 0) }
+
+    /**
+     * An hour in, a word ending on a frame (3600.12 s = frame 90003 at 25 fps): the cut ends there and leaves the word that
+     * begins there. (Counted as Floats the summary ended a frame later and named that word as one that goes.)
+     */
+    @Test fun aWordEndingOnAFrameAnHourInIsCutThereAndNotAFrameLater() {
+        val last = word("sista", 3599.5, 3600.12, 0)
+        val next = word("nästa", 3600.12, 3600.14, 1)
+        val c = transcriptCut(listOf(last), listOf(last, next), f, long, List(rows.size) { TrackState() }, -1, -1, emptyList(), rows)
+        assertEquals(90003, Math.round(c.end / f.toDouble()).toInt())
+        assertEquals(emptyList<CutWord>(), c.otherWords)
+        assertEquals(listOf(last.key), c.gone)
+    }
+
+    /** A word without any length on a frame: the engine cuts that frame, and so says the summary (Delete was dimmed). */
+    @Test fun aWordWithoutLengthOnAFrameTakesThatFrame() {
+        val w = word("å", 1.0, 1.0, 0)
+        val c = transcriptCut(listOf(w), listOf(w), f, long, List(rows.size) { TrackState() }, -1, -1, emptyList(), rows)
+        assertEquals(1.0f, c.start, 1e-4f)
+        assertEquals(1.04f, c.end, 1e-4f)
+        assertEquals(listOf(w.key), c.gone)
     }
 }

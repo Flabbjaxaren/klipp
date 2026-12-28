@@ -105,9 +105,17 @@ fun SourceTextView(
     val ctx = LocalContext.current
     val ac = AutoCaptions
     var words by remember(item) { mutableStateOf<List<SpeechLine>?>(null) }
-    LaunchedEffect(item, text.revision) { words = text.words() }
+    LaunchedEffect(item, text.revision) {
+        val now = text.words()
+        // (the marked sentences are numbers into these words: in others they name other sentences – the in and out points
+        // stay, they are times)
+        if (words != null && words != now) onSelect(null)
+        words = now
+    }
     val ws = words
     val parts = remember(ws) { ws?.let { sentences(it) }.orEmpty() }
+    // (changed while this view was away: a marked sentence there is no longer – reading it crashed)
+    val shown = selection?.takeIf { it.first >= 0 && it.last < parts.size }
     var redo by remember(item) { mutableStateOf(false) }
     Column(modifier.background(K.Deep).testTag("sourceText")) {
         // which transcript this is: the source clip's (the sequence's is the edit page's other view)
@@ -144,7 +152,7 @@ fun SourceTextView(
             }
             else -> {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val sel = selection
+                    val sel = shown
                     Text(
                         if (sel == null) stringResource(R.string.source_text_hint)
                         else stringResource(R.string.source_text_selected, durText(ws[parts[sel.last].last].end - ws[parts[sel.first].first].start)),
@@ -158,14 +166,14 @@ fun SourceTextView(
                 LazyColumn(Modifier.fillMaxWidth(), state = list) {
                     itemsIndexed(parts, key = { _, r -> r.first }) { si, r ->
                         val a = ws[r.first]; val b = ws[r.last]
-                        val marked = selection != null && si in selection
+                        val marked = shown != null && si in shown
                         val playing = pos >= a.start && pos < b.end
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(RoundedCornerShape(10.dp))
                                 .background(if (marked) K.PrimaryContainer else Color.Transparent)
                                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                                     haptics.tick()
-                                    val sel = selection
+                                    val sel = shown
                                     // tap = mark this sentence; another = stretch the marks to it; inside the marks = clear
                                     val next = when {
                                         sel != null && si in sel -> null

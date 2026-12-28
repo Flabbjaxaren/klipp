@@ -36,7 +36,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Files Klipp makes playable itself pass: ProRes and CineForm (converted, see [ProRes]), APV on a phone without an APV
  * decoder (converted when the user allows it, [ProRes.apvAsk]), and Klipp's own files
  * (developed RAW video, placeholders, pictures). Only a definite failure refuses: a decoder that neither fails nor gives
- * a frame within the time allowed lets the file in, as before.
+ * a frame within the time allowed lets the file in, as before, and so does one that is only busy – the preview, a proxy
+ * or an export can hold the phone's decoders. A refusal is never remembered: picked again, the file is tried again.
  */
 @OptIn(UnstableApi::class)
 object ImportCheck {
@@ -47,8 +48,11 @@ object ImportCheck {
     /** Imported, with [why] said: its sound can't be decoded. */
     data class SoundWarning(val why: String) : Verdict
 
-    /** What was found per kind of stream (mime, profile, size …): decodes or not – one trial per kind and session. */
-    private val known = ConcurrentHashMap<String, Boolean>()
+    /**
+     * The kinds of stream (mime, profile, size …) that have decoded in this session: not tried again. Failures aren't kept
+     * – one from a decoder that was busy refused every file of its kind until the app was restarted.
+     */
+    private val decoded: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     // ------------------------------------------------------------------ first bytes
 
@@ -160,21 +164,33 @@ object ImportCheck {
     /**
      * Whether the picture decodes: the decoders the player would pick (in its order, falling back as it does when one
      * can't be set up) given the first frames, to a surface as in playback. true = a frame came out; false = no decoder,
-     * or the one that took the stream failed; null = neither within the time allowed.
+     * or the one that took the stream failed; null = not known: neither within the time allowed, or a decoder that could
+     * have taken it was busy (what a fallback says of the stream then doesn't count against it).
      */
     private fun videoDecodes(context: Context, ex: MediaExtractorCompat, track: Int, f: MediaFormat): Boolean? {
         val key = listOf("v", f.mime(), f.int(MediaFormat.KEY_PROFILE), f.int(MediaFormat.KEY_LEVEL), f.int(MediaFormat.KEY_WIDTH), f.int(MediaFormat.KEY_HEIGHT),
             f.int(MediaFormat.KEY_COLOR_TRANSFER), f.getString(KEY_CODECS), csd(f)).joinToString("|")
-        known[key]?.let { return it }
+        if (key in decoded) return true
         val format = MediaFormatUtil.createFormatFromMediaFormat(f)
-        val infos = runCatching { MediaCodecUtil.getDecoderInfosSoftMatch(MediaCodecSelector.DEFAULT, format, false, false) }.getOrDefault(emptyList())
-            .let { MediaCodecUtil.getDecoderInfosSortedByFormatSupport(context, it, format) }
-        if (infos.isEmpty()) return false.also { known[key] = it }
+        val listed = try {
+            MediaCodecUtil.getDecoderInfosSoftMatch(MediaCodecSelector.DEFAULT, format, false, false)
+        } catch (e: MediaCodecUtil.DecoderQueryException) {
+            // (the phone's list couldn't be read: not the same as no decoder)
+            return null
+        }
+        if (listed.isEmpty()) return false
+        val infos = MediaCodecUtil.getDecoderInfosSortedByFormatSupport(context, listed, format)
         val st = SurfaceTexture(false)
         val surface = Surface(st)
+        var busy = false
         try {
             for (info in infos.take(3)) {
-                val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
+                // (the phone lists it: one that can't be made now is no word on the stream)
+                val codec = try { MediaCodec.createByCodecName(info.name) } catch (e: Exception) {
+                    se.gendut.klipp.CrashReport.note("import check: ${info.name} not to be had (${e.javaClass.simpleName}: ${e.message})")
+                    busy = true
+                    continue
+                }
                 try {
                     val fmt = MediaFormat().apply {
                         for (k in f.keys) when (f.getValueTypeForKey(k)) {
@@ -192,39 +208,42 @@ object ImportCheck {
                         codec.start()
                     } catch (e: Exception) {
                         // (set up failed: the player tries the next decoder too)
+                        if (CodecLoss.busy(e)) busy = true
                         continue
                     }
                     val r = trial(codec, ex, track, video = true, lossless = false)
                     se.gendut.klipp.CrashReport.note("import check: ${info.name} on ${f.mime()} → $r")
-                    if (r != null) known[key] = r
-                    return r
+                    if (r == true) decoded += key
+                    return if (r == false && busy) null else r
                 } finally {
                     runCatching { codec.release() }
                 }
             }
-            return false.also { known[key] = it }
+            return if (busy) null else false
         } finally {
             surface.release()
             st.release()
         }
     }
 
-    /** Whether the sound track decodes, with the decoder the app's own sound reading takes (by type). */
+    /** Whether the sound track decodes, with the decoder the app's own sound reading takes (by type); null as in [videoDecodes]. */
     private fun audioDecodes(ex: MediaExtractorCompat, track: Int, f: MediaFormat): Boolean? {
         val key = listOf("a", f.mime(), f.int(MediaFormat.KEY_PROFILE), f.int(MediaFormat.KEY_SAMPLE_RATE), f.int(MediaFormat.KEY_CHANNEL_COUNT),
             f.int(MediaFormat.KEY_PCM_ENCODING), csd(f)).joinToString("|")
-        known[key]?.let { return it }
-        val codec = runCatching { MediaDecoder.audio(f.mime()) }.getOrNull() ?: return false.also { known[key] = it }
+        if (key in decoded) return true
+        val codec = try { MediaDecoder.audio(f.mime()) } catch (e: Exception) {
+            return if (AudioStreams.hasDecoder(f.mime())) null else false
+        }
         try {
             try {
                 codec.configure(f, null, null, 0)
                 codec.start()
             } catch (e: Exception) {
-                return false.also { known[key] = it }
+                return if (CodecLoss.busy(e)) null else false
             }
             val r = trial(codec, ex, track, video = false, lossless = f.mime() in LOSSLESS)
             se.gendut.klipp.CrashReport.note("import check: ${codec.name} on ${f.mime()} → $r")
-            if (r != null) known[key] = r
+            if (r == true) decoded += key
             return r
         } finally {
             runCatching { codec.release() }
@@ -234,7 +253,8 @@ object ImportCheck {
     private val LOSSLESS = setOf("audio/alac", MediaFormat.MIMETYPE_AUDIO_FLAC)
 
     /**
-     * Feeds the track's first samples until decoded output comes: true, false on a codec error, null on time. A
+     * Feeds the track's first samples until decoded output comes: true, false on a codec error, null on time or when the
+     * phone took the decoder back ([CodecLoss.busy]). A
      * [lossless] sound is decoded further, ~[LOSSLESS_BLOCKS] blocks: nothing but zeros out of packets averaging more
      * than [SILENT_PACKET] bytes – digital silence packs into a few bytes a packet in a lossless codec – is false.
      */
@@ -283,10 +303,8 @@ object ImportCheck {
                 }
             }
             return if (lossless && blocks > 0) silentVerdict(inBytes, fed) else null
-        } catch (e: MediaCodec.CodecException) {
-            return false
-        } catch (e: IllegalStateException) {
-            return false
+        } catch (e: IllegalStateException) { // (a CodecException is one)
+            return if (CodecLoss.busy(e)) null else false
         }
     }
 

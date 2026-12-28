@@ -985,6 +985,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
         return d
     }
 
+    /**
+     * The source shift that makes [c]'s content follow a finger that moved [dt] s: to the right, earlier frames come in –
+     * in a reversed clip, which plays its source from the end, that is a later stretch of the source.
+     */
+    fun slipFor(c: Clip, dt: Float): Float = (if (c.reverse) dt else -dt) * c.speed
+
     /** How far the content can shift: not before the source's start or past its end. */
     fun slipLimit(c: Clip, dSrc: Float): Float = dSrc.coerceIn(-c.srcIn, (c.srcLen - c.srcIn - c.length * c.speed).coerceAtLeast(0f))
 
@@ -1286,10 +1292,19 @@ class EditorState(initial: List<Clip> = initialClips()) {
         commit(clips.map { if (it.id in moving) it.copy(start = it.start + d) else it })
     }
 
-    /** Pending group deletions (clips, ripple) – several can be in progress at once (a new one doesn't overwrite the previous). */
-    /** Clips being animated away together ([ids]), and the [captions] that go in the same step once they are. */
-    private class Batch(val ids: Set<Long>, val ripple: Boolean, val captions: List<Long>)
-    private val batches = ArrayList<Batch>()
+    /**
+     * One deletion on its way: the clips animated away together ([ids]), and the [captions] that go in the same step once
+     * they are. Each deletion is an object of its own, so that an undone one's animation can't finish a later one of the
+     * same clip.
+     */
+    internal class Removal(val ids: Set<Long>, val ripple: Boolean, val group: Boolean, val captions: List<Long> = emptyList()) {
+        /** Undone before it was made: the timeline brings the clips back at once. */
+        var undone by mutableStateOf(false)
+    }
+    /** Several can be in progress at once; a clip is in one of them at most. */
+    private val removals = mutableStateListOf<Removal>()
+    /** The deletion clip [id] is in, until it is made or undone. */
+    internal fun removalOf(id: Long): Removal? = removals.firstOrNull { id in it.ids }
 
     /** Delete the group: selected captions and clips. */
     /**
@@ -1307,14 +1322,15 @@ class EditorState(initial: List<Clip> = initialClips()) {
 
     /** Delete all multi-selected clips – and [withCaptions] – as one undo step. False when no clip could go (locked). */
     fun removeMarked(ripple: Boolean, withCaptions: List<Long> = emptyList()): Boolean {
-        val all = multi.filter { id -> clips.any { it.id == id } }.toSet()
+        // (one already on its way out belongs to that deletion)
+        val all = multi.filter { id -> id !in removing && removalOf(id) == null && clips.any { it.id == id } }.toSet()
         val ids = all.filter { id -> clips.first { it.id == id }.let { !locked(it.track) } }.toSet()
         if (ids.size < all.size) onNotice?.invoke(Str.t(R.string.model_locked_left))
         if (ids.isEmpty()) return false
         multi = emptySet()
         selected = null
-        batches += Batch(ids, ripple, withCaptions)
-        for (id in ids) if (id !in removing) removing += id
+        removals += Removal(ids, ripple, group = true, withCaptions)
+        removing += ids
         return true
     }
 
@@ -1336,7 +1352,20 @@ class EditorState(initial: List<Clip> = initialClips()) {
 
     /** Clips being animated away before they are removed from the model. */
     val removing = mutableStateListOf<Long>()
-    private val pendingRemove = mutableMapOf<Long, Boolean>()
+
+    /**
+     * Undo while a removal is still being animated: the engine hasn't heard of it, so it is called off. (Undo took the
+     * step before it, and the clip was deleted all the same.) The latest one, a group whole. False when there is none.
+     */
+    private fun undoRemoval(): Boolean {
+        val last = removing.lastOrNull() ?: return false
+        val r = removalOf(last)
+        if (r == null) { removing.remove(last); return true }
+        removals.remove(r)
+        r.undone = true
+        removing.removeAll(r.ids)
+        return true
+    }
 
     /** Delay (ms) per clip for the cascade animation on ripple. */
     val rippleDelay = mutableMapOf<Long, Int>()
@@ -1446,9 +1475,13 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** Such a change is shown now: Undo is there for it (the button was off until it rested, with no step before it). */
     var pendingChange by mutableStateOf(false)
 
+    /** Undo has something to take: a step, a change still resting, or a deletion still being animated. */
+    val canUndo: Boolean get() = undoCount > 0 || pendingChange || removing.isNotEmpty()
+
     /** Undo the latest – a color step or a timeline step, in the order they were done. */
     fun undo(): Boolean {
         settle()
+        if (undoRemoval()) return true
         val s = side.lastOrNull()
         if (s != null && (!engineCanUndo() || s.anchor >= engineTop())) {
             side.removeLast()
@@ -1574,8 +1607,22 @@ class EditorState(initial: List<Clip> = initialClips()) {
     private fun trackAtLevel(like: Int, level: Int): Int =
         if (tracks.getOrNull(like)?.kind == TrackKind.AUDIO) tracks.audioRow(level.coerceIn(0, tracks.audioCount - 1))
         else tracks.videoRow(level.coerceIn(0, tracks.videoCount - 1))
-    /** Where linked [partner] goes when [orig] moves to [track]: as many tracks out from the middle. */
-    fun partnerTrack(orig: Clip, track: Int, partner: Clip): Int = trackAtLevel(partner.track, levelOf(partner.track) + levelOf(track) - levelOf(orig.track))
+    /**
+     * Where linked [partner] goes when [orig] moves to [track]: as many tracks out from the middle. Where the tracks end,
+     * several partners of a kind (a camera's two sounds) stop together: stopped one by one they landed on the same track,
+     * and the engine laid the one over the other – a sound was gone.
+     */
+    fun partnerTrack(orig: Clip, track: Int, partner: Clip): Int {
+        if (partner.track == orig.track) return track
+        val kind = tracks.getOrNull(partner.track)?.kind
+        val d = levelOf(track) - levelOf(orig.track)
+        val levels = (partnersOf(orig) + partner).filter { it.track != orig.track && tracks.getOrNull(it.track)?.kind == kind }.map { levelOf(it.track) }
+        val last = (if (kind == TrackKind.AUDIO) tracks.audioCount else tracks.videoCount) - 1
+        val shift = d.coerceIn(-levels.min(), (last - levels.max()).coerceAtLeast(0))
+        // (the same kind as the dragged clip, and no room to go along: they stay, and one on the track it takes gets its old one)
+        if (shift != d && kind == tracks.getOrNull(orig.track)?.kind) return if (partner.track == track) orig.track else partner.track
+        return trackAtLevel(partner.track, levelOf(partner.track) + shift)
+    }
 
     /** Receives a new timeline from the engine and prepares the animations for what changed. */
     /** Older form (tests): only whether there is anything to undo/redo. */
@@ -1717,22 +1764,26 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
 
     fun requestRemove(id: Long, ripple: Boolean) {
-        if (id in removing) return
+        if (id in removing || removalOf(id) != null) return
         clips.firstOrNull { it.id == id }?.let { c -> if (locked(c.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return } }
-        pendingRemove[id] = ripple
+        removals += Removal(setOf(id), ripple, group = false)
         removing += id
         if (selected == id) selected = null
     }
 
-    /** Called when the removal animation is done. */
-    fun finishRemove(id: Long) {
-        batches.firstOrNull { id in it.ids }?.let { b ->
+    /** Called when the removal animation is done – or cut short: nothing is removed if the removal was undone meanwhile. */
+    fun finishRemove(id: Long): Unit = finishRemove(id, removalOf(id))
+
+    /** As above, for the animation of the deletion [of]: does nothing if the clip is by now in another one. */
+    internal fun finishRemove(id: Long, of: Removal?) {
+        if (id !in removing || removalOf(id) !== of) return
+        of?.takeIf { it.group }?.let { b ->
             val ids = b.ids
             val ripple = b.ripple
             run {
                 removing.remove(id)
                 if (ids.any { it in removing }) return
-                batches.remove(b)
+                removals.remove(b)
                 // magnetic: storyline clips close up (or become gap clips) and take their connected clips
                 if (magnetic) { magDelete(ids, ripple, b.captions); return }
                 backend?.let { if (b.captions.isEmpty()) it.removeMany(ids.toList(), ripple) else it.removeWithCaptions(ids.toList(), b.captions, ripple); return }
@@ -1749,7 +1800,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
             }
         }
         removing.remove(id)
-        val ripple = pendingRemove.remove(id) ?: false
+        of?.let { removals.remove(it) }
+        val ripple = of?.ripple ?: false
         val c = clips.firstOrNull { it.id == id } ?: return
         if (magnetic) { magDelete(withPartners(listOf(id)), ripple); return }
         backend?.let { it.remove(id, ripple); return }

@@ -48,6 +48,7 @@
     <string name="projectcontroller_save_media_failed">Couldn\'t save the media file: %1$s</string>
     <string name="projectcontroller_side_backup_used">the media file was damaged – the backup was used</string>
     <string name="projectcontroller_side_broken">the media file is damaged – the clips couldn\'t be linked; a copy of it is kept, and earlier versions are in the project\'s menu</string>
+    <string name="projectcontroller_side_refused">the media file is damaged and can\'t be read</string>
     <string name="projectcontroller_default_project_name">Project %1$s</string>
     <string name="projectcontroller_restore_last_failed">Couldn\'t open the last project: %1$s. Nothing is saved until you open or create a project.</string>
     <string name="projectcontroller_my_project">My project</string>

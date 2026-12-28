@@ -319,8 +319,9 @@ class MagTimeline(
             w.layout()
             val idx = w.nearestBoundary(toStart)
             val el = El(c.copy(level = 0), c.len)
+            val down = soundsDown(sub, c.level)
             for (s in sub) {
-                val lvl = if (s.video) 0 else (s.level - c.level).coerceAtLeast(0)
+                val lvl = if (s.video) 0 else s.level - down
                 el.members += Member(s.copy(level = lvl), s.start - c.start)
             }
             w.els.add(idx, el)
@@ -333,6 +334,12 @@ class MagTimeline(
         u.wanted = true
         return w.finish()
     }
+
+    /**
+     * How many tracks in the sounds among [cs] go when their clip goes [by] tracks in to the storyline: all as many, no
+     * further than the innermost reaches A1 (each stopped there on its own, a camera's two sounds landed on one track).
+     */
+    private fun soundsDown(cs: List<MClip>, by: Int): Int = minOf(by, cs.filter { !it.video }.minOfOrNull { it.level } ?: by)
 
     /**
      * Several selected clips dragged together by [dt]: the storyline clips among them go as a block (in their order) to
@@ -555,7 +562,8 @@ class MagTimeline(
         val sub = u.clips.filter { it.id == id || (c.link != null && it.link == c.link) }
         u.clips.removeAll(sub)
         val el = El(c.copy(level = 0), c.len)
-        for (s in sub) el.members += Member(s.copy(level = if (s.video) 0 else (s.level - c.level).coerceAtLeast(0)), s.start - c.start)
+        val down = soundsDown(sub, c.level)
+        for (s in sub) el.members += Member(s.copy(level = if (s.video) 0 else s.level - down), s.start - c.start)
         w.overwrite(el, c.start, preserveSound = true)
         return w.finish()
     }
@@ -937,7 +945,13 @@ class MagTimeline(
             val order = placed.sortedWith(compareBy<Pair<CUnit, Float>>({ if (it.second == 0f && !it.first.wanted) 0 else 1 }, { p -> p.first.clips.minOf { it.start } + p.second }))
             for ((u, d) in order) {
                 val moved = u.clips.map { it.copy(start = it.start + d) }
-                for ((lane, block) in moved.groupBy { it.video to it.level }) {
+                // (moved towards the middle, two of the group that lie over each other in time – a camera's two sounds – can
+                // both have come to the innermost track: each then looks for a track of its own, or one covered the other)
+                val blocks = moved.groupBy { it.video to it.level }.flatMap { (lane, all) ->
+                    val byTime = all.sortedBy { it.start }
+                    if (byTime.zipWithNext().any { (a, b) -> b.start < a.end - EPS }) all.map { lane to listOf(it) } else listOf(lane to all)
+                }
+                for ((lane, block) in blocks) {
                     val (video, level) = lane
                     val ranges = block.map { it.start to it.end }
                     val max = if (video) maxVideo else maxAudio

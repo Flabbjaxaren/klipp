@@ -358,7 +358,7 @@ class K75ControllerProjectsTest {
         fx.messages.clear()
         fx.run { duplicateProject("two") }
         fx.run { renameProject("two", "Nytt") }
-        val why = Str.t(R.string.projectcontroller_side_broken)
+        val why = Str.t(R.string.projectcontroller_side_refused)
         assertEquals(listOf(Str.t(R.string.projectcontroller_duplicate_failed, why), Str.t(R.string.projectcontroller_rename_failed_reason, why)), fx.messages.toList())
         assertEquals(before, files())
         assertEquals("{\"media\":[{\"item\":1", fx.side("two").readText())
@@ -373,7 +373,7 @@ class K75ControllerProjectsTest {
         val before = files()
         fx.messages.clear()
         fx.run { restoreVersion("film", stamp) }
-        assertEquals(listOf(Str.t(R.string.projectcontroller_version_failed, Str.t(R.string.projectcontroller_side_broken))), fx.messages.toList())
+        assertEquals(listOf(Str.t(R.string.projectcontroller_version_failed, Str.t(R.string.projectcontroller_side_refused))), fx.messages.toList())
         assertEquals(before, files())
     }
 

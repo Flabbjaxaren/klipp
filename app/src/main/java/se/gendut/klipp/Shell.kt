@@ -789,7 +789,7 @@ internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit, in
         horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = joint, bottomEnd = joint)).background(fill)) {
-            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0 || state.pendingChange, modifier = Modifier.size(half, h).testTag("undo"), haptic = false, helpTag = "undo", onClick = undo)
+            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.canUndo, modifier = Modifier.size(half, h).testTag("undo"), haptic = false, helpTag = "undo", onClick = undo)
         }
         Box(Modifier.clip(RoundedCornerShape(topStart = joint, bottomStart = joint, topEnd = 28.dp, bottomEnd = 28.dp)).background(fill)) {
             RoundIcon(Ic.Redo, stringResource(R.string.app_redo), enabled = state.redoCount > 0, modifier = Modifier.size(half, h).testTag("redo"), haptic = false, helpTag = "redo", onClick = redo)

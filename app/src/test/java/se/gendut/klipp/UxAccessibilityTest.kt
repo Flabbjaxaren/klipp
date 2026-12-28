@@ -102,12 +102,13 @@ class UxAccessibilityTest {
 
     /** Choosing several: a project is named and says whether it is chosen, and has no menu button that does something else. */
     @Test fun projectsSayWhetherTheyAreChosen() {
-        rule.setContent { KlippTheme { ProjectsScreen(FakeProjects()) {} } }
+        val projects = FakeProjects()
+        rule.setContent { KlippTheme { ProjectsScreen(projects) {} } }
         rule.waitForIdle()
         rule.onNodeWithTag("selectProjects").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("projectMenu:p2").assertDoesNotExist()
-        rule.onNodeWithTag("project:p2").assertContentDescriptionEquals("Musikhjälpen teaser").assertIsNotSelected().performClick()
+        rule.onNodeWithTag("project:p2").assertContentDescriptionEquals(projects.items.single { it.id == "p2" }.name).assertIsNotSelected().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("project:p2").assertIsSelected()
         rule.onNodeWithText("1 valt").assertExists()

@@ -43,6 +43,15 @@ internal object SrtSave {
     }
 
     /**
+     * The file name proposed for a caption track: "project – track.srt". What a file system or another computer takes as a
+     * path or refuses is "_" (a backslash went through), no dots or spaces at its ends (a dot first hides the file), at
+     * most 100 characters before the ending, a pair of surrogates (an emoji) never cut in half.
+     */
+    fun fileName(project: String, track: String): String = listOf(project, track).filter { it.isNotBlank() }.joinToString(" – ")
+        .map { if (it.isISOControl() || it in "/\\:*?\"<>|") '_' else it }.joinToString("")
+        .trim(' ', '.').take(100).dropLastWhile { it.isHighSurrogate() }.trimEnd(' ', '.').ifBlank { "captions" } + ".srt"
+
+    /**
      * The SRT waiting in [record] written to [uri] (null: no place picked) whole – read back byte for byte when readable,
      * otherwise checked by length – or the document just made for it removed (R08: a write that
      * failed left an empty or half file). What to say, or null. The record goes once it is saved or its failure said;
