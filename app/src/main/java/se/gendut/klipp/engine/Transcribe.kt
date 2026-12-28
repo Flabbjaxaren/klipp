@@ -749,6 +749,13 @@ object AutoCaptions {
         val align = aligns(context, lang)
     }
 
+    /**
+     * Whether a job asked to place words with the word-edge model ([align]) goes without it from the start: too little
+     * memory to load it ([roomy] false, see [canAlign]; only asked when [align]). The same for captions and transcripts;
+     * the words heard keep their own times then.
+     */
+    internal inline fun skipsEdges(align: Boolean, roomy: () -> Boolean): Boolean = align && !roomy()
+
     private fun aligns(context: Context, lang: String) = lang == WordAligner.LANGUAGE && WordAligner.enabled(context) && WordAligner.ready(context)
 
     /**
@@ -1104,9 +1111,10 @@ object AutoCaptions {
         val condensed = captions != null && model.condensed
         var aligner: WordAligner.Session? = null
         // (captions do without exact edges when the model can't be loaded or fails, a transcript when it can't be loaded –
-        // once is enough to know)
-        var noEdges = captions != null && align && !canAlign(context)
-        if (noEdges) edgeFallback = true
+        // once is enough to know. Too little free memory for it is known before loading, for a transcript too: loading
+        // it anyway could take the app down with the whole transcription – the words are kept with their own times.)
+        var noEdges = skipsEdges(align) { canAlign(context) }
+        if (noEdges && captions != null) edgeFallback = true
         try {
         // (the snapshot and files the job was asked for, to make a stream's stand-in)
         val asked = controller.snapshot

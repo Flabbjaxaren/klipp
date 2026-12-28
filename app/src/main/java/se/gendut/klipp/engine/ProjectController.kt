@@ -1467,10 +1467,13 @@ class ProjectController(
         // edits move them themselves)
         if (ripple && !state.magnetic && c != null) {
             scope.launch { editLock.withLock {
+                // (the clip as it is now: an edit queued before this one – a second quick trim – has moved its end since
+                // the call, and the captions were moved from the end it had before that)
+                val now = runCatching { clipSnap(old.id, engine.snapshot()) }.getOrNull() ?: c
                 val top = undoTop()
                 var failed: String? = null
                 group(Str.t(R.string.projectcontroller_undo_trim)) {
-                    failed = engine.tryExec("timeline.trim", p).complaint() ?: rippleCaptions(old.id, c.start, c.start + c.duration, if (plan.startEdge) Ripple.START else Ripple.END)
+                    failed = engine.tryExec("timeline.trim", p).complaint() ?: rippleCaptions(old.id, now.start, now.start + now.duration, if (plan.startEdge) Ripple.START else Ripple.END)
                     if (failed == null) sweepSlivers()
                 }
                 failed?.let { rollBackTo(top); onMessage(friendly(it)) }
@@ -1694,6 +1697,9 @@ class ProjectController(
                 var failed: Throwable? = null
                 group(Str.t(R.string.projectcontroller_undo_move)) {
                     val caps = if (insert && moves.isNotEmpty() && captions.isNotEmpty()) captionFrames() else null
+                    // (where the lead clip was: its start is sent rounded to a frame on its own, so a drag of n and a half
+                    // frames moved the clips by n and the captions by round(dt · fps) = n + 1 – text a frame from its picture)
+                    val leadFrom = if (moves.isNotEmpty() && captions.isNotEmpty()) runCatching { clipSnap(moves.first().first.id, engine.snapshot())?.start }.getOrNull() else null
                     if (moves.isNotEmpty()) {
                         val arr = JSONArray()
                         for ((c, start, track) in moves) arr.put(JSONObject().put("clip", c.id).put("track", engineTrack(track)).put("time", frameTicks(start.toDouble())))
@@ -1703,10 +1709,11 @@ class ProjectController(
                         // (an insert has moved the captions after it already, the group's own among them: each of those is
                         // put where the group went, not moved once more on top of that)
                         val lead = moves.first().first
-                        val by = clipSnap(lead.id, engine.snapshot())?.let { Math.round((it.start - lead.start) * snapshot.fps) } ?: f
+                        val by = clipSnap(lead.id, engine.snapshot())?.let { Math.round((it.start - (leadFrom ?: lead.start.toDouble())) * snapshot.fps) } ?: f
                         placeCaptions(captionFrames(), caps.filter { it.id in captions }.associate { it.id to (it.start + by to it.end + by) })?.let { failed = IllegalStateException(it) }
-                    } else if (failed == null && captions.isNotEmpty() && f != 0L) {
-                        failed = engine.tryExec("captions.move", JSONObject().put("captions", JSONArray().apply { captions.forEach { put(it) } }).put("deltaFrames", f)).exceptionOrNull()
+                    } else if (failed == null && captions.isNotEmpty()) {
+                        val by = leadFrom?.let { from -> clipSnap(moves.first().first.id, engine.snapshot())?.let { Math.round((it.start - from) * snapshot.fps) } } ?: f
+                        if (by != 0L) failed = engine.tryExec("captions.move", JSONObject().put("captions", JSONArray().apply { captions.forEach { put(it) } }).put("deltaFrames", by)).exceptionOrNull()
                     }
                     if (failed == null) sweepSlivers()
                 }
@@ -1728,25 +1735,33 @@ class ProjectController(
 
     override fun razorTracks(at: Float, tracks: List<Int>) {
         scope.launch {
-            val q0 = snapshot.sequence
-            val before = (q0?.let { it.video + it.audio }?.flatMap { it.clips }?.map { it.id } ?: emptyList()).toSet()
-            val oldUi = state.clips.associateBy { it.id }
-            val t = frameTicks(at.toDouble())
-            var cuts = 0
-            var err: Throwable? = null
             editLock.withLock {
+                // The timeline before the cut, the refresh and the pieces' origins all under the lock, as in [split]: read
+                // at the call, a second quick cut took the first cut's tails for its own – a tail of the clip cut first
+                // was given the grade of the clip cut second – and the first cut's refresh outside the lock could see
+                // the second's pieces and hand them the wrong clip's grade.
+                val q0 = runCatching { engine.snapshot() }.getOrNull()?.sequence
+                val before = (q0?.let { it.video + it.audio }?.flatMap { it.clips }?.map { it.id } ?: emptyList()).toSet()
+                val t = frameTicks(at.toDouble())
+                val sec = t / TICKS_PER_SECOND.toDouble()
+                var cuts = 0
+                var err: Throwable? = null
                 group(Str.t(R.string.projectcontroller_undo_razor)) {
                     for (tr in tracks) engine.tryExec("timeline.razor", JSONObject().put("time", t).put("track", engineTrack(tr)))
                         .onSuccess { cuts++ }.onFailure { err = it }
-                    if (cuts > 0 && q0 != null) relinkTails(q0, before, at.toDouble())
+                    if (cuts > 0 && q0 != null) relinkTails(q0, before, sec)
                 }
-            }
-            if (cuts == 0) err?.let { onMessage(friendly(it.message)) }
-            refresh()
-            // color page: each new piece belongs to the clip that was on the same track at that time
-            val fresh = state.clips.filter { it.id !in before }
-            for ((old, pieces) in fresh.groupBy { f -> oldUi.values.firstOrNull { o -> o.track == f.track && o.start < at && o.end > at }?.id }) {
-                if (old != null) onSplit(old, pieces.map { it.id })
+                if (cuts == 0) err?.let { onMessage(friendly(it.message)) }
+                refresh()
+                // color page: each new piece belongs to the clip that was on the same track at that time
+                val now = snapshot.sequence
+                if (q0 != null && now != null && cuts > 0) {
+                    val fresh = (now.video + now.audio).flatMap { tr -> tr.clips.filter { it.id !in before }.map { tr.id to it.id } }
+                    val origin = fresh.groupBy({ (track, _) ->
+                        (q0.video + q0.audio).firstOrNull { it.id == track }?.clips?.firstOrNull { o -> o.start < sec && o.start + o.duration > sec }?.id
+                    }, { it.second })
+                    for ((old, pieces) in origin) if (old != null) onSplit(old, pieces)
+                }
             }
         }
     }
@@ -1777,9 +1792,17 @@ class ProjectController(
     }
 
     override fun roll(left: Clip, right: Clip, dt: Float) {
-        val cut = clipSnap(right.id)?.start
-        val delta = if (cut != null) frameTicks(cut + dt) - exactTicks(cut) else frameTicks(dt.toDouble())
-        runEdit("timeline.roll", JSONObject().put("left", left.id).put("right", right.id).put("delta", delta), Str.t(R.string.projectcontroller_undo_roll))
+        // the cut where it is when the roll's turn comes: read at the call, a second quick roll of a cut off the frame grid
+        // used the cut the first roll had already moved onto the grid, and the engine's relative delta left it off the grid
+        scope.launch { editLock.withLock {
+            val cut = runCatching { clipSnap(right.id, engine.snapshot()) }.getOrNull()?.start
+            val delta = if (cut != null) frameTicks(cut + dt) - exactTicks(cut) else frameTicks(dt.toDouble())
+            group(Str.t(R.string.projectcontroller_undo_roll)) {
+                engine.tryExec("timeline.roll", JSONObject().put("left", left.id).put("right", right.id).put("delta", delta)).onFailure { onMessage(friendly(it.message)) }
+                sweepSlivers()
+            }
+            refresh()
+        } }
     }
 
     override fun setTrackFlag(track: Int, flag: String, on: Boolean) {
@@ -5519,6 +5542,11 @@ class ProjectController(
 
     /** Reads SRT/VTT: copied to the app's cache (the engine reads the file by path). */
     fun importCaptionsFrom(uri: Uri) = scope.launch { editLock.withLock {
+        // (a sequence made here for the captions, and the undo stack's top before it: a file the engine can't read took
+        // nothing in, and an empty project was left with a new, empty sequence and an undo step for it)
+        val priorFormat = openFormat
+        var made = false
+        var top: Any? = null
         try {
             val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { displayName(uri) }.ifBlank { Str.t(R.string.projectcontroller_captions_file_fallback) }
             val ext = name.substringAfterLast('.', "srt").lowercase().takeIf { it in setOf("srt", "vtt", "scc", "xml", "stl", "mcc", "txt") } ?: "srt"
@@ -5527,13 +5555,23 @@ class ProjectController(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 context.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
             }
-            if (snapshot.sequence == null) newProvisionalSequence()
+            if (snapshot.sequence == null) {
+                top = engine.snapshot().undoIds.lastOrNull()
+                made = true
+                newProvisionalSequence()
+            }
             val before = snapshot.sequence?.captionTracks.orEmpty().map { it.id }.toSet()
             val r = engine.exec("captions.import", JSONObject().put("path", f.absolutePath).put("name", name.substringBeforeLast('.')))
+            made = false
             refresh()
             snapshot.sequence?.captionTracks?.lastOrNull { it.id !in before }?.let { onCaptionsImported?.invoke(it.id) }
             onMessage(r.optInt("captions").let { n -> Str.p(R.plurals.projectcontroller_captions_imported, n, n) })
         } catch (e: Exception) {
+            if (made) withContext(NonCancellable) {
+                rollBackTo(top)
+                openFormat = priorFormat
+                runCatching { refresh() }
+            }
             onMessage(Str.t(R.string.projectcontroller_captions_read_failed, e.message.orEmpty()))
         }
     } }
