@@ -167,3 +167,18 @@ TransformerInternal passes the video sequence indices to VideoSampleExporter. Kl
 them in order at graph initialization. An image loader can queue a transparent gap before
 another loader requests its input. Waiting to register that input until then lets the compositor
 emit a frame without the bottom layer. Stream formats and effects still arrive per item.
+
+## Keep a clip's decoder until its last frames are taken
+
+`SequenceAssetLoader.switchAssetLoader` releases the finished item's decoder only when the frame
+processor has taken every video frame the decoder rendered (`KlippSwitchDrain`). A rendered frame
+waits in the input surface's buffer queue, and releasing the decoder drops what is still queued
+there, also frames that have already arrived. An export then lost an item's last frame or two
+before a cut and showed the frame before it instead. The pending count
+(`getPendingVideoFrameCount`, registered and not taken) is checked on the sequence's thread, at
+once and then every 2 ms while frames are left. Nothing blocks and there is no fixed delay. With
+nothing left the switch happens as before. The wait ends without a switch when the export ends or
+is cancelled. If the count has not gone down for 2 s (a frame that never arrives), the switch
+happens anyway, as it did before, and a warning is logged. Image and gap inputs report 0 and
+switch at once, and so does an audio-only sequence. The last item never switches and is not
+affected. Check this again on a Media3 upgrade if the input surface or the pending count changes.

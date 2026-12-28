@@ -41,6 +41,7 @@ import androidx.media3.common.OnInputFrameProcessedListener;
 import androidx.media3.common.util.Clock;
 import androidx.media3.common.util.ConstantRateTimestampIterator;
 import androidx.media3.common.util.HandlerWrapper;
+import androidx.media3.common.util.Log;
 import androidx.media3.common.util.TimestampIterator;
 import androidx.media3.common.util.Util;
 import androidx.media3.decoder.DecoderInputBuffer;
@@ -82,6 +83,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private static final float BLANK_IMAGE_FRAME_RATE = 30.0f;
 
   private static final int RETRY_DELAY_MS = 10;
+
+  private static final String TAG = "SequenceAssetLoader";
 
   private final List<EditedMediaItem> editedMediaItems;
   private final ImmutableSet<@C.TrackType Integer> sequenceTrackTypes;
@@ -545,6 +548,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     return currentMediaItemIndex == editedMediaItems.size() - 1;
   }
 
+  /** Klipp: video frames registered with this sequence's input and not yet taken from it. */
+  private int klippPendingVideoFrames() {
+    @Nullable SampleConsumerWrapper video = sampleConsumersByTrackType.get(C.TRACK_TYPE_VIDEO);
+    return video == null ? 0 : video.getPendingVideoFrameCount();
+  }
+
+  private boolean klippConsumersClosed() {
+    synchronized (consumerLock) {
+      return consumersClosed;
+    }
+  }
+
   // Classes accessed from AssetLoader threads.
 
   private final class SampleConsumerWrapper implements SampleConsumer {
@@ -743,7 +758,30 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       }
     }
 
+    // Klipp (see KLIPP.md): the finished item's decoder is released only once the frame processor
+    // has taken every video frame it rendered (KlippSwitchDrain); releasing it earlier dropped the
+    // item's last frames that were still queued on the input surface.
     private void switchAssetLoader() {
+      handler.post(
+          () ->
+              KlippSwitchDrain.start(
+                  SequenceAssetLoader.this::klippPendingVideoFrames,
+                  () -> released || klippConsumersClosed(),
+                  () -> System.nanoTime() / 1_000_000,
+                  (check, delayMs) -> handler.postDelayed(check, delayMs),
+                  (framesLeft, stalled) -> {
+                    if (stalled) {
+                      Log.w(
+                          TAG,
+                          "Switched to item " + (currentMediaItemIndex + 1) + " with "
+                              + framesLeft + " video frames not taken from the input surface");
+                    }
+                    klippSwitchNow();
+                  }));
+    }
+
+    // Media3's switch, unchanged (kept at its old indent).
+    private void klippSwitchNow() {
       handler.post(
           () -> {
             try {
