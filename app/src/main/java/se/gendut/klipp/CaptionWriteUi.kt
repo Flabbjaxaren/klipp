@@ -3,6 +3,9 @@ package se.gendut.klipp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -286,9 +289,10 @@ fun CaptionInspector(state: EditorState) {
         // no room for over the keys is under them. Made anew, or its rows given another height, it leapt on the last frame.
         // The text's least room goes before it: on a very low screen it begins further down, and is scrolled up.
         fun px(v: Float) = with(density) { v.dp.roundToPx() }
-        val leastBody = px(WRITE_TEXT_MIN + WRITE_TEXT_AIR)
+        // (with large text the head and the track's row are higher too, and are counted in: else they took the text's room)
+        val leastBody = px(restBody(trackRow, scale, state.simple))
         val restPx = px(rest.strip)
-        val restSeen = stripSeen(restPanel, px(restHead), leastBody, restPx)
+        val restSeen = stripSeen(restPanel, px(restHeadSeen(restHead, restTyping, scale)), leastBody, restPx)
         val restHidden = restPx - restSeen
         val typedStrip = typedRows(dp(typedPanel), rest)
         val typedPx = px(typedStrip)
@@ -306,10 +310,14 @@ fun CaptionInspector(state: EditorState) {
         // Keep the position below the field clear of a tall keyboard without shrinking the letters.
         val tight = scale > WRITE_LARGE_TEXT && !typed.strip
         val text = remember(textRest, way, typed, keys, tight) { WriteTextRoom(textRest, typed.field.dp, !keys || typed.word, tight, way) }
-        val count = kept(leaving) { remember(state.captions, c, draft, w.track, drafting, keys, moving, scale, way) {
+        // The text typed where the timeline has no room over the keys: it stands right under the head, see WriteParts.
+        val home: Any? = if (keys && !typed.strip) c?.id ?: draft else null
+        val count = kept(leaving) { remember(state.captions, c, draft, w.track, drafting, keys, moving, scale, way, typed.count) {
             val at = if (c != null) captionPosition(state.captions, c) else draft?.takeIf { drafting }?.let { captionPosition(state.captions, w.track, it) }
-            // (a new line has it from the start: its keyboard is on the way)
-            at?.let { WriteCount(it, keys || drafting, keys || drafting || moving, scale > WRITE_LARGE_TEXT, if (drafting) ({ 1f }) else way) }
+            // (a new line has it from the start: its keyboard is on the way. Over the keys it is seen only where it is whole;
+            // the arrows in the head go by it all the same, and say it)
+            val room = typed.count || drafting && !keys
+            at?.let { WriteCount(it, keys || drafting, (keys || drafting || moving) && room, scale > WRITE_LARGE_TEXT, if (drafting) ({ 1f }) else way) }
         } }
         val wide = maxWidth.value >= WRITE_PLUS_WIDTH
         WriteParts(
@@ -326,6 +334,8 @@ fun CaptionInspector(state: EditorState) {
             },
             hidden = { between(restHidden, typedHidden, way()) },
             low = restHidden > 0 || typedHidden > 0,
+            rows = if (typed.strip || floats) 0 else typedPx, way = way,
+            home = home, settled = settled,
             head = {
                 Box(Modifier.graphicsLayer { alpha = if (headTurns) motion.headSeen(way()) else 1f }.then(if (headLeaves) Modifier.untouched() else Modifier)) { when {
                     c != null && typingHead -> TypingHead(state, c, backend, typing, count?.at, wide, keys, if (keys) typed else null,
@@ -376,17 +386,33 @@ fun CaptionInspector(state: EditorState) {
  *
  * What the timeline lacks room for, [hidden] px of it, is room to scroll at the end of what is between: scrolled there, the
  * timeline follows it up. Where there is such a part ([low]) the head scrolls too: the timeline can then fill all there is
- * under it, and takes the touches there itself.
+ * under it, and takes the touches there itself. Where not even that is enough for its [rows] over the keyboard it goes on
+ * over the head's foot until they are whole, see [stripTop] ([way]: how far the layout is on its way to the keyboard's).
+ *
+ * [home]: the text being typed where the timeline has no room over the keys (null: none, or there is room). Its field is
+ * the first of what is between, so its place is the scroll's very start. It is put there as the keyboard begins to come,
+ * when the layout has [settled], and for each new text – to that place, not "into view": as the text took the focus it was
+ * brought into view at the height it has without the keyboard, and when it then shrank on the way the scroll was left
+ * past its end. Until the layout has settled nothing is brought into view, therefore; after that the scroll is the user's.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WriteParts(
-    over: () -> Int, left: () -> Int, hidden: () -> Int, low: Boolean,
+    over: () -> Int, left: () -> Int, hidden: () -> Int, low: Boolean, rows: Int, way: () -> Float, home: Any?, settled: Boolean,
     head: @Composable () -> Unit, body: @Composable ColumnScope.() -> Unit, strip: @Composable (Modifier) -> Unit,
 ) {
     val scroll = rememberScrollState()
+    LaunchedEffect(home, settled) {
+        if (home == null) return@LaunchedEffect
+        // (settled: at once, and always – it also ends a scroll that is still on its way somewhere else)
+        if (settled) scroll.scrollTo(0) else if (scroll.value != 0) scroll.animateScrollTo(0)
+    }
+    val usual = LocalBringIntoViewSpec.current
     Layout(content = {
         Box(Modifier.layoutId("head").scrollable(scroll, Orientation.Vertical, enabled = low, reverseDirection = true)) { head() }
-        Column(Modifier.layoutId("body").verticalScroll(scroll).roomUnder(hidden)) { body() }
+        androidx.compose.runtime.CompositionLocalProvider(LocalBringIntoViewSpec provides if (home != null && !settled) StaysPut else usual) {
+            Column(Modifier.layoutId("body").verticalScroll(scroll).roomUnder(hidden)) { body() }
+        }
         strip(Modifier.layoutId("strip"))
     }, modifier = Modifier.fillMaxSize()) { parts, c ->
         val wide = Constraints(minWidth = c.maxWidth, maxWidth = c.maxWidth)
@@ -398,11 +424,16 @@ private fun WriteParts(
         layout(c.maxWidth, c.maxHeight) {
             top.place(0, 0)
             middle.place(0, top.height)
-            // (never up over the head)
             val lift = stripLift(scroll.value, scroll.maxValue, hidden())
-            foot.place(0, if (lift > 0) maxOf(at - lift, minOf(at, top.height)) else at)
+            foot.place(0, stripTop(at, lift, top.height, rows, WRITE_HEAD_LEFT.dp.roundToPx(), way()))
         }
     }
+}
+
+/** Nothing is scrolled for what asks to be brought into view. */
+@OptIn(ExperimentalFoundationApi::class)
+private object StaysPut : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
 
 // ---------------------------------------------------------------- the head

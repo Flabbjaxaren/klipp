@@ -503,8 +503,10 @@ private const val WRITE_TYPED_AIR = 28f
  * What stands over the keyboard, each part whole or not at all: the timeline's [strip], the [track] chosen for a new line,
  * the [tools] (start, split, end) and the [note] under them. What isn't there is in the menu, and the timeline is scrolled
  * up. [field]: the most the text's box is high (dp). [word]: there is room under an empty text to say it isn't saved.
+ * [count]: there is room for the position, also where it has a line of its own.
  */
-internal data class TypedLayout(val field: Float, val strip: Boolean, val tools: Boolean, val note: Boolean, val track: Boolean = false, val word: Boolean = true)
+internal data class TypedLayout(val field: Float, val strip: Boolean, val tools: Boolean, val note: Boolean, val track: Boolean = false, val word: Boolean = true,
+                                val count: Boolean = true)
 
 /** The position's own line under the text, when the text is too large to share its box with it. */
 internal fun typedCountHeight(scale: Float): Float = if (scale > WRITE_LARGE_TEXT) 16f * scale else 0f
@@ -526,8 +528,22 @@ internal fun typedLayout(room: Float, strip: Float, scale: Float, track: Float =
     val picker = track > 0f && fits(if (large) track * scale / WRITE_LARGE_TEXT else track)
     val tools = fits(12f + maxOf(48f, 40f * scale))
     val note = tools && fits(36f * maxOf(1f, scale))
-    return TypedLayout(field, seen, tools, note, picker, field - least >= 20f * scale)
+    // (the lowest field, as WriteTextRoom.tight has it: one line with 5 dp over and under. The air under the count may go)
+    val count = !large || room - WRITE_HEAD_TYPING - WRITE_TEXT_AIR / 2f - typedCountHeight(scale) >= maxOf(48f, 10f + 21f * scale)
+    return TypedLayout(field, seen, tools, note, picker, field - least >= 20f * scale, count)
 }
+
+/** The head's height (dp) without the keyboard, [head] at the ordinary text size: with large text its title (34 sp a line) is higher than that. */
+internal fun restHeadSeen(head: Float, typing: Boolean, scale: Float): Float =
+    if (scale > WRITE_LARGE_TEXT && !typing) maxOf(head, 34f * scale) else head
+
+/**
+ * What the timeline leaves (dp) under the head without the keyboard, in a panel too low for it all: the text's least room.
+ * With large text that is a whole line of it, and the [track]'s row over it (0: none) as high as its words make it.
+ */
+internal fun restBody(track: Float, scale: Float, simple: Boolean): Float =
+    if (scale <= WRITE_LARGE_TEXT) WRITE_TEXT_MIN + WRITE_TEXT_AIR
+    else maxOf(WRITE_TEXT_MIN, 16f + 21f * scale) + WRITE_TEXT_AIR + if (track > 0f) maxOf(track, (if (simple) 15f else 24f) * scale) else 0f
 
 /**
  * How much (px) of the timeline's [strip] stands in a panel [panel] high: what the [head] and the text's least room
@@ -540,6 +556,20 @@ internal fun stripSeen(panel: Int, head: Int, body: Int, strip: Int): Int = (pan
  * end of what is scrolled.
  */
 internal fun stripLift(scroll: Int, max: Int, hidden: Int): Int = (scroll - (max - hidden).coerceAtLeast(0)).coerceIn(0, hidden)
+
+/** What is always left (dp) of the head as the timeline is scrolled up: there the finger scrolls it down again. */
+internal const val WRITE_HEAD_LEFT = 32f
+
+/**
+ * Where (px) the timeline's top stands when it begins at [at] and is scrolled up by [lift]: never over the [head] – but
+ * over the keyboard, where there is less room under the head than its [rows] are high (0: they have it), as far over the
+ * head's foot as they need to be whole, with [keep] px of the head left. [way]: how far the layout is on its way there.
+ */
+internal fun stripTop(at: Int, lift: Int, head: Int, rows: Int, keep: Int, way: Float): Int {
+    if (lift <= 0) return at
+    val least = between(head, maxOf(at - rows, keep).coerceAtMost(head), way)
+    return maxOf(at - lift, minOf(at, least))
+}
 
 /**
  * Write in a panel [height] high, of which the floating bar covers [bar]. The same for a caption and for a gap, so the

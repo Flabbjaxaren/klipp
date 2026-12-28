@@ -15,9 +15,12 @@ object Str {
 
     fun init(context: Context) { app = context.applicationContext }
 
-    /** The application (also in tests, where no activity has called [init]). */
+    /**
+     * The application given to [init] (MainActivity does it), else the process's current one: before that, and in tests.
+     * The latter is asked for each time and never kept – every test has an application of its own, in its own language.
+     */
     private val ctx: Context
-        get() = app ?: (Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as Context).also { app = it }
+        get() = app ?: Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as Context
 
     fun t(@StringRes id: Int, vararg args: Any): String = ctx.getString(id, *args)
 

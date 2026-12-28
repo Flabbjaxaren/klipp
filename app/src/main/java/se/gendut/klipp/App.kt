@@ -2232,7 +2232,7 @@ internal fun RenderChip(modifier: Modifier, selection: ClosedFloatingPointRange<
         ) {
             Icon(Ic.Bolt, null, tint = if (p != null) K.Primary else K.OnSurface, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(3.dp))
-            Text(
+            FixedRowText(11f, 15f) { size -> Text(
                 when {
                     rc.waitingForDevelop -> stringResource(R.string.mcraw_waiting_develops)
                     rc.waitingForProxy -> stringResource(R.string.app_waiting_proxies)
@@ -2242,8 +2242,8 @@ internal fun RenderChip(modifier: Modifier, selection: ClosedFloatingPointRange<
                     todo -> stringResource(R.string.app_render)
                     else -> pluralStringResource(R.plurals.app_preparing, prep.size, prep.size, prepPct)
                 },
-                color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-            )
+                color = K.OnSurface, fontSize = size, fontWeight = FontWeight.Bold, maxLines = 1,
+            ) }
         }
     }
 }

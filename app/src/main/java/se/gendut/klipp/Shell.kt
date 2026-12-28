@@ -388,11 +388,14 @@ internal fun TransportTime(state: EditorState, modifier: Modifier = Modifier, ce
                 // (on a narrow phone the numbers shrink to the room they have – never cut. The monospaced face is about
                 // a quarter wider than the phone's tabular figures these sizes were first set for, so each size is that
                 // much smaller: 14 sp here is as wide as 16–17 was, and the smallest as wide as the smallest was)
+                // (with larger text the smallest sizes are as large on the screen as at the ordinary size, not as large
+                // as the text setting makes them: else at 2× the numbers couldn't shrink to the room and were cut – in the
+                // ordinary row as in Write's. Only what doesn't fit shrinks; with room the numbers keep the user's size)
                 val density = androidx.compose.ui.platform.LocalDensity.current
-                val largeWrite = state.captionWriteShown && density.fontScale > 1f
-                fun floor(size: Float) = if (largeWrite) with(density) { size.dp.toSp() } else size.sp
+                val large = density.fontScale > 1f
+                fun floor(size: Float) = timecodeFloor(size, density)
                 val tabular = LocalTextStyle.current.merge(TextStyle(fontFamily = Type.Mono, letterSpacing = 0.sp,
-                    lineHeight = if (largeWrite) 1.2.em else androidx.compose.ui.unit.TextUnit.Unspecified))
+                    lineHeight = if (large) 1.2.em else androidx.compose.ui.unit.TextUnit.Unspecified))
                 BasicText(
                     formatTc(state.playhead), color = { K.OnSurface }, maxLines = 1, softWrap = false,
                     style = tabular.merge(TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium)),
@@ -410,6 +413,13 @@ internal fun TransportTime(state: EditorState, modifier: Modifier = Modifier, ce
         tcOpen = false; haptics.confirm(); state.playhead = snapFrame(t.coerceIn(0f, state.projectEnd))
     }
 }
+
+/**
+ * The least size (sp) the timecode's [size] may shrink to: with larger text as large on the screen as [size] sp at the
+ * ordinary text size, never more than [size] sp itself (a text setting below 1× keeps its own).
+ */
+internal fun timecodeFloor(size: Float, density: androidx.compose.ui.unit.Density): androidx.compose.ui.unit.TextUnit =
+    if (density.fontScale > 1f) with(density) { size.dp.toSp() } else size.sp
 
 private fun saySnapping(on: Boolean, toaster: Toaster?) { toaster?.show(Str.t(if (on) R.string.app_snapping_on else R.string.app_snapping_off)) }
 

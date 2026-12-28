@@ -803,8 +803,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
             }.fillMaxWidth().padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 // (all of the header but the eye takes the double tap)
                 Box(Modifier.weight(1f).fillMaxHeight().captionLaneTaps(state).padding(start = 8.dp), contentAlignment = Alignment.CenterStart) {
-                    Text("TXT", color = if (state.captionsOn) K.Teal else K.Outline, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, softWrap = false)
+                    FixedRowText(11f, 14f) { size ->
+                        Text("TXT", color = if (state.captionsOn) K.Teal else K.Outline, fontSize = size, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, softWrap = false)
+                    }
                 }
                 // show/hide the captions (like the eye on a video track)
                 HeaderToggle(if (state.captionsOn) Ic.Eye else Ic.EyeOff, if (state.captionsOn) stringResource(R.string.timeline_hide_captions) else stringResource(R.string.timeline_show_captions), !state.captionsOn, "capToggle") {
@@ -863,18 +865,32 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         onAdd = { menu = false; haptics.confirm(); state.addTrack(t.kind) }, onDelete = { menu = false; deleting = t.id },
                     ) { flag, on -> haptics.tick(); state.setTrackFlag(i, flag, on) }
                     // an empty track as a slim lane: just its name (tap = target it, which opens it)
-                    if (slim) { Text(t.name, color = K.Outline, fontSize = 9.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(start = 14.dp)); return@Row }
+                    val largeText = density.fontScale > 1f
+                    if (slim) {
+                        // (enlarged, its line is no higher than the lane: the usual one hangs out under it)
+                        FixedRowText(9f, 12f) { size ->
+                            Text(t.name, color = K.Outline, fontSize = size, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(start = 14.dp),
+                                lineHeight = if (largeText) SLIM_TRACK_DP.sp else androidx.compose.ui.unit.TextUnit.Unspecified)
+                        }
+                        return@Row
+                    }
                     Box(
                         Modifier.size(6.dp, lampH).clip(RoundedCornerShape(3.dp))
                             .background(lamp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    // (a larger name takes the gap's room, not the button's beside it: 22 dp are left for the name and the level
+                    // meter. Three characters – A10 – have no room to grow, and fit only without the style's letter spacing)
+                    Spacer(Modifier.width(if (largeText) 2.dp else 8.dp))
                     Column {
-                        Text(t.name, color = if (ts.enabled && !ts.muted) K.OnSurfaceVar else K.Outline, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                        val long = t.name.length > 2
+                        FixedRowText(12f, if (long) 12f else 15f) { size ->
+                            Text(t.name, color = if (ts.enabled && !ts.muted) K.OnSurfaceVar else K.Outline, fontSize = size, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
+                                letterSpacing = if (largeText && long) 0.sp else androidx.compose.ui.unit.TextUnit.Unspecified)
+                        }
                         // the states as small badges under the name
                         Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (ts.locked) androidx.compose.material3.Icon(Ic.Lock, stringResource(R.string.timeline_locked), tint = K.Mark, modifier = Modifier.size(11.dp))
-                            if (ts.solo) Text("S", color = K.Teal, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            if (ts.solo) FixedRowText(9f, 11f) { size -> Text("S", color = K.Teal, fontSize = size, fontWeight = FontWeight.Bold) }
                             // the magnetic timeline: V1 is the storyline (what closes up and makes room)
                             if (state.magnetic && t.kind == TrackKind.VIDEO && t.name == "V1") androidx.compose.material3.Icon(Ic.Storyline,
                                 stringResource(R.string.magnetic_storyline_badge), tint = K.PrimarySoft, modifier = Modifier.size(11.dp).testTag("storylineBadge"))
@@ -2923,7 +2939,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                     // over the closed lane's single one and are not broken anew for each height
                     val open = if (focus != null) 1f else (laneOpen.value / 100f).coerceIn(0f, 1f)
                     val shutRow = rowOf(CAPTION_LANE_DP.dp.toPx())
-                    val shutSize = if (capRows.size < 2) 11.sp.toPx() else (shutRow * 0.62f).coerceIn(1f, 11.sp.toPx())
+                    val shutSize = (shutRow * 0.62f).coerceIn(1f, 11.sp.toPx())
                     val fullRow = if (open > 0f) rowOf(laneFullPx) else shutRow
                     val fullSize = if (open > 0f) (fullRow * 0.62f).coerceIn(1f, 14.sp.toPx()) else shutSize
                     val most = if (open > 0f) ((fullRow - 4.dp.toPx()) / (fullSize * 1.25f)).toInt().coerceAtLeast(1) else 1
@@ -3039,7 +3055,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                     }
                 }
                 volTip?.let { (at, db) ->
-                    val paint = capPaint.apply { textSize = 13.sp.toPx(); color = android.graphics.Color.rgb(0xD8, 0xF5, 0xEC) }
+                    val paint = capPaint.apply { textSize = min(13.sp.toPx(), 18.dp.toPx()); color = android.graphics.Color.rgb(0xD8, 0xF5, 0xEC) }
                     val text = (if (db > 0.05f) "+" else "") + "%.1f dB".format(db).replace('-', '−')
                     val tw = paint.measureText(text)
                     val pad = 8.dp.toPx()
@@ -3063,7 +3079,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                     // the dragged edge: a line exactly where the clip now ends
                     tip.edge?.let { e -> drawRect(K.Primary, Offset(e * pps - sx() - 1.dp.toPx(), rulerPx), Size(2.dp.toPx(), size.height - rulerPx)) }
                     if (tip.text.isEmpty()) return@let  // (a trim's numbers are in the loupe)
-                    val paint = tipPaint.apply { textSize = 13.sp.toPx(); color = K.OnPrimary.toArgb() }
+                    val paint = tipPaint.apply { textSize = min(13.sp.toPx(), 18.dp.toPx()); color = K.OnPrimary.toArgb() }
                     val w = paint.measureText(tip.text) + 18.dp.toPx()
                     val edge = 4.dp.toPx()
                     // over the magnifier (it sits above the finger); with no room there, beside it
@@ -3103,7 +3119,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                 drawRect(K.Mark, Offset(px - 1.dp.toPx(), rulerBasePx - 4.dp.toPx()), Size(2.dp.toPx(), size.height))
                 // the head: a chip with the time (minutes:seconds, as the ruler counts) – read where the eye already is
                 val headText = formatTc(state.playhead).substring(3, 8)
-                val hp = headPaint.apply { textSize = 11.sp.toPx(); color = K.OnMark.toArgb(); typeface = Type.monoTypeface ?: android.graphics.Typeface.MONOSPACE }
+                // (large text: no larger than the chip has room for)
+                val hp = headPaint.apply { textSize = min(11.sp.toPx(), 16.dp.toPx()); color = K.OnMark.toArgb(); typeface = Type.monoTypeface ?: android.graphics.Typeface.MONOSPACE }
                 val hw = hp.measureText(headText) + 12.dp.toPx()
                 // (whole while its line is in view: at the lane's ends the chip stays inside and the line moves within it;
                 // it leaves with the line)
@@ -3153,6 +3170,22 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
     }
 }
 
+/**
+ * Text in one of the timeline's fixed rows, whose height doesn't follow the phone's text size: [content] is given the
+ * size to write with – [base] sp enlarged as the phone asks, up to the [most] dp the row has room for. The line keeps
+ * the height it has at normal text size, so the letters stay in the middle of the row instead of sinking out of it.
+ * At normal text size (and smaller) nothing is changed.
+ */
+@Composable
+internal fun FixedRowText(base: Float, most: Float, content: @Composable (androidx.compose.ui.unit.TextUnit) -> Unit) {
+    val d = LocalDensity.current
+    val large = d.fontScale > 1f
+    val size = if (large) with(d) { base.sp.toDp().value }.coerceIn(base, maxOf(base, most)) else base
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalDensity provides if (large) androidx.compose.ui.unit.Density(d.density, 1f) else d,
+    ) { content(size.sp) }
+}
+
 @Composable
 private fun RulerLabels(pps: () -> Float, scroll: () -> Float, width: () -> Float) {
     val density = LocalDensity.current
@@ -3171,18 +3204,20 @@ private fun RulerLabels(pps: () -> Float, scroll: () -> Float, width: () -> Floa
         }
     }
     Box(Modifier.fillMaxWidth().height(28.dp)) {
-        for (k in range) key(k, major) {
-            val t = k * major
-            Text(
-                formatTc(t).substring(3, 8),
-                color = K.Outline,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.layout { m, c ->
-                    val pl = m.measure(c)
-                    layout(pl.width, pl.height) { pl.place((t * pps() - scroll() + padX).roundToInt(), padY) }
-                }
-            )
+        FixedRowText(10f, 16f) { size ->
+            for (k in range) key(k, major) {
+                val t = k * major
+                Text(
+                    formatTc(t).substring(3, 8),
+                    color = K.Outline,
+                    fontSize = size,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.layout { m, c ->
+                        val pl = m.measure(c)
+                        layout(pl.width, pl.height) { pl.place((t * pps() - scroll() + padX).roundToInt(), padY) }
+                    }
+                )
+            }
         }
     }
 }
@@ -3260,13 +3295,13 @@ private fun ClipView(
         if (clip.kind == ClipKind.AUDIO || clip.kind == ClipKind.MUSIC) {
             Waveform(clip, uri, span, { f -> clip.start + leftCut() + f * anim.len.value }, pps, Modifier.fillMaxSize(), level)
         } else if (uri != null) Filmstrip(clip, uri, span, pps, Modifier.fillMaxSize())
-        Text(
+        FixedRowText(11f, 16f) { size -> Text(
             (if (clip.enabled) "" else stringResource(R.string.timeline_clip_off_prefix)) + (if (clip.hold) "❄ " else "") + (if (clip.reverse) "◀◀ " else "") + (if (clip.group != null) "⧉ " else "") + (if (clip.kind == ClipKind.MUSIC) "♪ " else "") + (if (clip.kind == ClipKind.TITLE) "T  ${clip.name}" else clip.name) +
                 if (!clip.hold && kotlin.math.abs(clip.speed - 1f) > 0.001f) "  ${(clip.speed * 100).roundToInt()}%" else "",
             color = clip.kind.fg,
-            fontSize = 11.sp,
+            fontSize = size,
             fontWeight = FontWeight.Medium,
-            lineHeight = 16.sp,
+            lineHeight = (size.value * 16f / 11f).sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
@@ -3275,7 +3310,7 @@ private fun ClipView(
             modifier = Modifier.padding(start = if (selected) 10.dp else 4.dp, top = 4.dp, end = 4.dp)
                 .then(if (clip.kind == ClipKind.VIDEO) Modifier.background(Color(0xC70F1012), RoundedCornerShape(5.dp)) else Modifier)
                 .padding(horizontal = 4.dp)
-        )
+        ) }
         if (level != null && (editLine || level.animated || abs(level.db) > 0.05f)) VolumeLine(clip, level, editLine, Modifier.fillMaxSize())
         BadgeMark(badges, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = if (selected) 13.dp else 4.dp).testTag("badgeMark:${clip.id}"))
         if (selected) {
@@ -3612,8 +3647,10 @@ private fun AddTrackRow(canVideo: Boolean, canAudio: Boolean, onAdd: (TrackKind)
                     .testTag("addTrack:${kind.name.lowercase()}"),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("+" + if (kind == TrackKind.VIDEO) "V" else "A", color = if (on) K.OnSurfaceVar else K.OutlineVar, fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                FixedRowText(11f, 16f) { size ->
+                    Text("+" + if (kind == TrackKind.VIDEO) "V" else "A", color = if (on) K.OnSurfaceVar else K.OutlineVar, fontSize = size,
+                        fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

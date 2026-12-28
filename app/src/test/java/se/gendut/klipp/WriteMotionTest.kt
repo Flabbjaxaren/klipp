@@ -422,6 +422,141 @@ class WriteMotionTest {
         assertFalse(there("captionEdgeWhy") || there("captionWriteTip"))
     }
 
+    // ---- the smallest phone with the text at 2× (as reproduced on an AVD, where the keyboard leaves Write about 145 dp)
+
+    private fun top(tag: String) = node(tag).positionInRoot.y
+    private fun end(tag: String) = node(tag).let { it.positionInRoot.y + it.size.height }
+    /** What is scrolled in Write, [field] in it. */
+    private fun scroller(field: String) = rule.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and
+        androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasTestTag(field))).fetchSemanticsNode().config
+    private fun scrolled(field: String) = scroller(field)[SemanticsProperties.VerticalScrollAxisRange].value()
+    private fun scrollToTheEnd(field: String) = ui { scroller(field)[SemanticsActions.ScrollBy].action!!(0f, 5000f) }
+
+    /** The text's [field] stands right under the head, whole, and nothing over the keys ([keys]: their top) is cut into. */
+    private fun atHome(what: String, field: String, keys: Float) {
+        val dp = rule.density.density
+        assertEquals("$what: at the very start of the scroll", 0f, scrolled(field), 0f)
+        assertTrue("$what: under the head: ${top(field)} < ${end("captionTypedHead")}", top(field) >= end("captionTypedHead") - 1f)
+        // (the new line's tag is within the field's own air, 5 dp over and under; the other's is on the box that is seen)
+        val air = if (field == "captionDraftText") 5 * dp else 0f
+        assertTrue("$what: whole over the keys: ${end(field) + air} > $keys", end(field) + air <= keys + 1f)
+        assertTrue("$what: with room for a line", node(field).size.height + 2 * air >= 48 * dp - 1f)
+        assertTrue("$what: the timeline isn't over it: ${top("placementStrip")}", top("placementStrip") >= keys - 1f)
+        if (there("captionPosition")) assertTrue("$what: the position is whole or not there", end("captionPosition") <= keys + 1f)
+    }
+
+    /**
+     * The keyboard comes up to [room] dp from the top, and on its way Write is scrolled to its end, as the text's own way
+     * into view did it on the phone: a scroll left there hid the field above the head. It must be at its place all the same
+     * when the keyboard is there; the timeline is still scrolled up by hand, and stays; the [next] text is at its place too.
+     */
+    private fun typedAtHome(field: String, room: Int, next: () -> Unit) {
+        val dp = rule.density.density
+        val bottom = rule.onRoot().fetchSemanticsNode().size.height.toFloat()
+        val keys = (bottom - room * dp).toInt()
+        rule.mainClock.autoAdvance = false
+        fun step(now: Int) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.runOnUiThread { goal.intValue = keys; ime.intValue = now; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+            rule.waitForIdle()
+        }
+        val late = keys * 7 / 10
+        for (now in 0 until late step 50) step(now)
+        scrollToTheEnd(field)
+        var most = 0f
+        for (now in late until keys step 20) { step(now); most = maxOf(most, scrolled(field)) }
+        assertTrue("it was scrolled away on the way: $most", most > 10 * dp)
+        step(keys)
+        rule.mainClock.autoAdvance = true
+        rule.mainClock.advanceTimeBy(1000)
+        rule.waitForIdle()
+        atHome("the keyboard is up", field, bottom - keys)
+
+        scrollToTheEnd(field)
+        rule.mainClock.advanceTimeBy(1000)
+        rule.waitForIdle()
+        assertTrue("the timeline is scrolled up over the keys by hand, and stays: ${end("captionLaneHead")} > ${bottom - keys}",
+            end("captionLaneHead") <= bottom - keys + 1f)
+        assertEquals("the lane is as high as ever", 60 * dp, node("captionLaneHead").size.height.toFloat(), 2f)
+        assertTrue("enough of the head is left to scroll it down by: ${top("placementStrip")}",
+            top("placementStrip") >= top("captionTypedHead") + WRITE_HEAD_LEFT * dp - 1f)
+        ui(next)
+        rule.mainClock.advanceTimeBy(1000)
+        rule.waitForIdle()
+        atHome("the next text", field, bottom - keys)
+    }
+
+    private fun newLineAtHome(room: Int) {
+        AppPrefs.setTipSeen(rule.activity, WRITE_TIP)
+        val st = page(state())
+        ui { startCaptionDraft(st, CaptionSlot(4f, 2f, null), 10) }
+        assertEquals("", st.captionDraft)
+        typedAtHome("captionDraftText", room) { startCaptionDraft(st, CaptionSlot(8f, 2f, null), 10) }
+        rule.onNodeWithTag("captionDraftText").assertIsFocused()
+    }
+
+    @Config(qualifiers = "sv-w320dp-h640dp-xxhdpi", fontScale = 2.0f)
+    @Test fun aNewLinesEmptyFieldIsSeenOverTheKeysOnTheSmallestPhoneWithLargeText() = newLineAtHome(145)
+
+    /** Lower still: the position has no room, the field has. */
+    @Config(qualifiers = "sv-w320dp-h640dp-xxhdpi", fontScale = 2.0f)
+    @Test fun aNewLinesFieldGoesBeforeItsPosition() {
+        newLineAtHome(125)
+        assertFalse("the position", there("captionPosition"))
+        assertFalse("the arrow to the caption before still works", node("captionPrev").config.contains(SemanticsProperties.Disabled))
+    }
+
+    @Config(qualifiers = "sv-w320dp-h640dp-xxhdpi", fontScale = 2.0f)
+    @Test fun aCaptionsTextIsSeenOverTheKeysOnTheSmallestPhoneWithLargeText() {
+        AppPrefs.setTipSeen(rule.activity, WRITE_TIP)
+        val b = UiCaption(2, 3f, 5f, "Vi ses igen", track = 10)
+        val st = page(state().apply { captions = listOf(a, b) })
+        ui { openCaptionWrite(st, 1, keyboard = true) }
+        typedAtHome("captionTextBox", 145) { goToCaption(st, b) }
+        assertEquals(2L, st.selectedCaption)
+        rule.onNodeWithTag("captionText").assertIsFocused()
+    }
+
+    /** Without the keyboard, in a panel as low as there: a line of the text over the timeline (20 dp of its box were), which is scrolled up. */
+    @Config(qualifiers = "sv-w320dp-h380dp-xxhdpi", fontScale = 2.0f)
+    @Test fun aLineOfTheTextIsSeenInALowPanelWithLargeText() {
+        AppPrefs.setTipSeen(rule.activity, WRITE_TIP)
+        val st = page(state())
+        ui { openCaptionWrite(st, 1, keyboard = false) }
+        val dp = rule.density.density
+        val seen = (top("placementStrip") - top("captionTextBox")) / dp
+        assertTrue("a line and the air in its box: $seen dp", seen >= 56f)
+        scrollToTheEnd("captionTextBox")
+        assertTrue("the lane is scrolled up", end("captionLaneHead") <= rule.onRoot().fetchSemanticsNode().size.height + 1f)
+    }
+
+    /** Scrolled up, the timeline goes over the head's foot only over the keyboard, and only as far as its rows need. */
+    @Test fun theHeadGivesWayOnlyToRowsThatHaveNoRoom() {
+        fun top(at: Int, lift: Int, rows: Int = 88, way: Float = 1f) = stripTop(at, lift, head = 52, rows = rows, keep = 32, way = way)
+        assertEquals("not scrolled", 125, top(at = 125, lift = 0))
+        assertEquals("on its way up", 85, top(at = 125, lift = 40))
+        assertEquals("whole over the keys", 125 - 88, top(at = 125, lift = 88))
+        assertEquals("room enough: right under the head", 52, top(at = 140, lift = 88))
+        assertEquals("and no higher than it was lifted", 57, top(at = 145, lift = 88))
+        assertEquals("the head is never wholly covered", 32, top(at = 100, lift = 88))
+        assertEquals("without the keyboard never over the head", 52, top(at = 125, lift = 88, way = 0f))
+        assertEquals("nor where its rows have their room", 52, top(at = 125, lift = 88, rows = 0))
+        val back = (0..10).map { top(at = 125, lift = 88, way = 1f - it / 10f) }
+        assertTrue("no leap as the keyboard goes: $back", back.zipWithNext().all { (a, b) -> b - a in 0..2 })
+    }
+
+    /** What the timeline leaves without the keyboard: as ever at the ordinary sizes, the higher rows counted in with large text. */
+    @Test fun largeTextsHigherRowsAreCountedIn() {
+        for (scale in listOf(1f, 1.3f)) for (track in listOf(0f, WRITE_TRACK)) {
+            assertEquals(WRITE_TEXT_MIN + WRITE_TEXT_AIR, restBody(track, scale, simple = false), 0f)
+            assertEquals(WRITE_HEAD, restHeadSeen(WRITE_HEAD, typing = false, scale), 0f)
+        }
+        assertEquals("the text alone", 72f, restBody(0f, 2f, simple = false), 0f)
+        assertEquals("the track's row over it", 120f, restBody(WRITE_TRACK, 2f, simple = false), 0f)
+        assertEquals(68f, restHeadSeen(WRITE_HEAD, typing = false, 2f), 0f)
+        assertEquals("keys only", WRITE_HEAD_TYPING, restHeadSeen(WRITE_HEAD_TYPING, typing = true, 2f), 0f)
+    }
+
     /** The keyboard up to 140 dp from the top, scrolled to the end, and the keyboard down again. */
     private fun veryLow() {
         val dp = rule.density.density
