@@ -81,10 +81,26 @@ class ProjectController(
     private var busyJobs by androidx.compose.runtime.mutableIntStateOf(0)
     val busy: Boolean get() = busyJobs > 0
 
-    private val uris = mutableMapOf<Long, Uri>()
-    private val crawSources = androidx.compose.runtime.mutableStateMapOf<Long, CrawSource>()
-    /** RAW develops that replaced one another with the same frames ([sourceFileOf]). */
-    private val sameFrames = se.gendut.klipp.SameFrames()
+    /** The open project's own state: replaced as a whole with every project switch ([clearFor]). */
+    internal var projectSession by mutableStateOf(ProjectSession())
+        private set
+    private val uris get() = projectSession.uris
+    private val offline get() = projectSession.offline
+    private val relinked get() = projectSession.relinked
+    private val crawSources get() = projectSession.crawSources
+    private val sameFrames get() = projectSession.sameFrames
+    private val analysedGens get() = projectSession.analysedGens
+    private val fds get() = projectSession.fds
+    private val pastDucking get() = projectSession.pastDucking
+    private var wordTimes: CaptionWordTimes
+        get() = projectSession.wordTimes
+        set(v) { projectSession.wordTimes = v }
+    private var pendingSeq: PendingSequence
+        get() = projectSession.pendingSeq
+        set(v) { projectSession.pendingSeq = v }
+    private var openFormat: SequenceFormat?
+        get() = projectSession.openFormat
+        set(v) { projectSession.openFormat = v }
 
     fun crawSettings(item: Long): CrawSettings? = crawSources[item]?.settings
 
@@ -93,14 +109,6 @@ class ProjectController(
         check(dir.isDirectory || dir.mkdirs()) { "Cannot create project media folder" }
         return File(dir, "${java.util.UUID.randomUUID()}.mp4")
     }
-    /** Addresses of media that couldn't be opened – saved anyway, otherwise they're gone after the next save. */
-    private val offline = mutableMapOf<Long, Uri>()
-
-    /**
-     * The missing files linked in this session ([linkFile], a step the user can undo): item → the address it had and the
-     * file it got. [followLinks] keeps [uris] and [offline] with the engine's undo and redo.
-     */
-    private val relinked = HashMap<Long, Pair<Uri?, Uri>>()
     private val projectDir = java.io.File(context.filesDir, "projekt").apply { mkdirs() }
     /** [ProjectStore.sweepLeftovers] has run in this process. */
     private var leftoversSwept = false
@@ -154,7 +162,6 @@ class ProjectController(
     /** True while a saved project exists and is being opened. */
     var restoring by mutableStateOf(false)
         private set
-    private val fds = mutableListOf<ParcelFileDescriptor>()
 
     /**
      * Engine steps the app made on its own in the background – a develop taking its placeholder's place, a RAW clip
@@ -206,11 +213,6 @@ class ProjectController(
     private var snapshotOf: String? = null
     /** The engine's last answer couldn't be read: [snapshot] is older than what a save would write ([saveLocked] reads again). */
     private var snapshotLost = false
-    /**
-     * The open project's auto caption word times: put in each [snapshot] ([refresh]), saved in the side file. Those of
-     * captions edited or undone stay for the session, so an Undo or Redo finds them; only what still fits is saved.
-     */
-    private var wordTimes = CaptionWordTimes.EMPTY
 
     // the open project's side of the MotionCam develops (McrawStore): set while this controller lives
     private val mcrawRelink: (Uri, Uri) -> Unit = { old, new -> relinkMcraw(old, new) }
@@ -477,8 +479,9 @@ class ProjectController(
     }
 
     /** Missing files the last folder search found only other files of the same name for ([RelinkDoubt]), asked one by one. */
-    var relinkDoubts by mutableStateOf<List<RelinkDoubt>>(emptyList())
-        private set
+    var relinkDoubts: List<RelinkDoubt>
+        get() = projectSession.relinkDoubts
+        private set(v) { projectSession.relinkDoubts = v }
 
     internal fun linkForTest(item: Long, doc: Uri): kotlinx.coroutines.Job {
         relinkDoubts = listOf(RelinkDoubt(item, "", null, 0.0, emptyList(), projectEpoch))
@@ -1179,8 +1182,9 @@ class ProjectController(
     // ------------------------------------------------------------------ copy and paste
 
     /** What Copy took (empty = nothing to paste): the clips as they were, for finding their copies after a paste. */
-    var copied: List<CopiedClip> = emptyList()
-        private set
+    var copied: List<CopiedClip>
+        get() = projectSession.copied
+        private set(v) { projectSession.copied = v }
     /** Clips were copied: their ids (the app keeps what it holds per clip beside the engine – the grades – as it is now). */
     var onCopied: (List<Long>) -> Unit = {}
     /** A paste made clips: pasted id → the copied clip's id (the app gives each copy its original's grade). */
@@ -2611,14 +2615,6 @@ class ProjectController(
         } }
     }
 
-    /**
-     * Per media item: the address and content generation ([SourceIds]) its transcript and analyses in this project were
-     * made of – saved with the links ("gen"), set again when a change has been dealt with ([sourceChanged]). Without
-     * it, a change found while another project was open, or one found just before the app died with this project
-     * unsaved, left the old file's words and analyses in the project for good.
-     */
-    private val analysedGens = HashMap<Long, Pair<String, Int>>()
-
     private fun analysedGen(item: Long, u: Uri): Int = analysedGens[item]?.takeIf { it.first == u.toString() }?.second ?: SourceIds.gen(u)
 
     /** The sources whose content is another generation than this project's data was made of: handled as changed. */
@@ -2848,45 +2844,23 @@ class ProjectController(
 
     /** Empty engine under a new project id: old addresses and file handles are released. */
     private suspend fun clearFor(id: String, recovery: Boolean = false) {
-        pastDucking.clear()
-        wordTimes = CaptionWordTimes.EMPTY
         projectEpoch++
         readId = null
         snapshotOf = null
-        sameFrames.clear()
         if (recovery) engine.exec("file.newProject") else engine.tryExec("file.newProject")
-        // (what was copied belongs to the project it was copied in: its clips are of that project's files)
-        copied = emptyList()
+        // (its open files are closed only now that the engine is emptied)
+        projectSession.close()
+        projectSession = ProjectSession()
         state.clipboard = null
         AudioRenders.forgetProject()
-        relinkDoubts = emptyList()
-        uris.clear()
-        offline.clear()
-        relinked.clear()
-        crawSources.clear()
-        fds.forEach { runCatching { it.close() } }
-        fds.clear()
         if (recovery) currentId = id else switchTo(id)
         currentName = ""
-        // (the choices of the project left are not this one's; an opened project's come from its side file)
-        pendingSeq = PendingSequence()
-        openFormat = null
         runCatching { onExtraRestore(JSONObject()) }
     }
 
     /** Save the current one and start a new one. Resolution/frame rate null = like the first clip. */
     fun newProject(spec: se.gendut.klipp.NewProjectSpec) =
         newProject(spec.name, spec.width, spec.height, spec.fps, spec.sampleRate, spec.mono, spec.export)
-
-    /**
-     * The open project's choices for the sequence it doesn't have yet (made at the first import): see [PendingSequence].
-     * Reset with every project switch and kept in the side file – in memory only, a project opened after a Mono one got a
-     * Mono sequence at its first import, and a Mono project reopened before it had one got a Stereo one.
-     */
-    private var pendingSeq = PendingSequence()
-
-    /** The provisional format, while no video and no choice in Project settings has decided it. */
-    private var openFormat: SequenceFormat? = null
 
     /** Parameters for a new sequence, with the project's audio choices. */
     private fun newSeqParams(): JSONObject = pendingSeq.params(Str.t(R.string.projectcontroller_default_sequence_name))
@@ -4070,9 +4044,6 @@ class ProjectController(
 
     /** Whether [c]'s volume curve is the one the ducking drew (or it has none). */
     private fun duckedOrFlat(c: ClipSnap): Boolean = !c.kf.containsKey(KfKeys.LEVEL) || state.duckMarks[c.id]?.matches(levelKeys(c)) == true
-
-    /** The marks earlier ducking runs replaced: Undo brings such a run's curve back, but not its mark ([markAgain]). */
-    private val pastDucking = LinkedHashSet<Pair<Long, se.gendut.klipp.DuckMark>>()
 
     /** After Undo or Redo: a curve an earlier (or undone) ducking run drew is ducking again, not one drawn by hand. */
     private fun markAgain() {
@@ -5683,13 +5654,12 @@ class ProjectController(
     private fun txWordOf(o: JSONObject, k: Int) = TxWord.of(o, k)
 
     /** The audio tracks (ids) whose words the transcript view leaves out, for this project load. */
-    private var hiddenTx by mutableStateOf(0L to emptySet<Long>())
-    val hiddenTranscriptTracks: Set<Long> get() = hiddenTx.takeIf { it.first == projectEpoch }?.second.orEmpty()
+    val hiddenTranscriptTracks: Set<Long> get() = projectSession.hiddenTranscriptTracks
 
     /** Show or leave out the words of audio track [trackId] in the transcript view (the words stay stored). */
     fun showTranscriptTrack(trackId: Long, shown: Boolean) {
         val now = hiddenTranscriptTracks
-        hiddenTx = projectEpoch to (if (shown) now - trackId else now + trackId)
+        projectSession.hiddenTranscriptTracks = if (shown) now - trackId else now + trackId
     }
 
     /**
@@ -5888,8 +5858,7 @@ class ProjectController(
         saveJob?.cancel()
         ControllerClose.close(editLock, if (pending) ({ saveLocked(); Unit }) else null, {
             engine.close()
-            fds.forEach { runCatching { it.close() } }
-            fds.clear()
+            projectSession.close()
         })
     }
 }

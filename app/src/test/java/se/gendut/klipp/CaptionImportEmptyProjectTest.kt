@@ -38,8 +38,7 @@ class CaptionImportEmptyProjectTest {
         film.run { importCaptionsFrom(srt("not a caption file")) }
         film.call { refresh(force = true) }
         assertEquals("no step is left in the engine", emptyList<String>(), film.engine.labels)
-        val format = film.controller.javaClass.getDeclaredField("openFormat").apply { isAccessible = true }
-        assertNull("no provisional format remains", format.get(film.controller))
+        assertNull("no provisional format remains", film.controller.projectSession.openFormat)
         assertNull("no sequence is left from an import that failed", film.controller.snapshot.sequence)
         assertEquals("no undo step is left", steps, film.controller.snapshot.undoIds)
         assertEquals(false, film.controller.snapshot.canRedo)

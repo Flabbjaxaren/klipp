@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -58,6 +59,21 @@ class K75ControllerProjectsTest {
         assertEquals("opening is nothing to undo", 0, fx.steps)
         assertEquals(0, fx.controller.switching)
         assertNull("the film's media are not this project's", fx.controller.originalUriOf(1))
+    }
+
+    /** Everything the controller keeps by clip, media or track number is the open project's own. */
+    @Test fun aNewProjectGetsASessionOfItsOwn() {
+        desk.openFilm()
+        fx.run { copyClips(listOf(100)); showTranscriptTrack(20, shown = false) }
+        val film = fx.controller.projectSession
+        assertTrue(film.uris.isNotEmpty() && film.fds.isNotEmpty() && film.copied.isNotEmpty())
+        assertEquals(setOf(20L), fx.controller.hiddenTranscriptTracks)
+        fx.run { newProject("Ny") }
+        val new = fx.controller.projectSession
+        assertNotSame(film, new)
+        assertEquals("its files are closed", 0, film.fds.size)
+        assertTrue(new.uris.isEmpty() && new.offline.isEmpty() && new.analysedGens.isEmpty() && new.fds.isEmpty() && new.copied.isEmpty())
+        assertEquals(emptySet<Long>(), fx.controller.hiddenTranscriptTracks)
     }
 
     @Test fun aProjectThatIsGoneOrOpenIsNotOpened() {
