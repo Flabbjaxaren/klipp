@@ -175,7 +175,7 @@ fun ColumnScope.RawPanel(picked: List<Uri>, sort: PickSort, refresh: Int, onList
     val startAt = remember { Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADocuments") }
     // (a phone without a folder picker: said in the page – the launch threw, and took the app with it)
     var noPicker by remember { mutableStateOf(false) }
-    fun add() { noPicker = runCatching { addSource.launch(startAt) }.isFailure }
+    fun add() { noPicker = !addSource.openPicker(startAt, null) }
     val addLabel = stringResource(R.string.raw_add_source)
     val removeLabel = stringResource(R.string.raw_remove_source)
     // the sources: × removes one, + adds a folder

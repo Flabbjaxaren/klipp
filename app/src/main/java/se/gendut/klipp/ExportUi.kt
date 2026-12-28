@@ -703,7 +703,6 @@ private fun ExportPlaceRow(sound: Boolean) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val tree = se.gendut.klipp.engine.ExportPlace.load(ctx)
     val failed = stringResource(R.string.exportui_place_failed)
-    val noPicker = stringResource(R.string.own_sounds_no_picker)
     val toaster = LocalToaster.current
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) runCatching { se.gendut.klipp.engine.ExportPlace.choose(ctx, uri) }.onFailure { toaster?.show(failed) }
@@ -723,7 +722,7 @@ private fun ExportPlaceRow(sound: Boolean) {
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.testTag("exp:placeName"))
             }
             // (a phone without a folder picker: said – the button did nothing)
-            FlatTextButton(onClick = { runCatching { pick.launch(tree) }.onFailure { toaster?.show(noPicker) } }, modifier = Modifier.testTag("exp:placeChange")) { Text(stringResource(R.string.exportui_place_change)) }
+            FlatTextButton(onClick = { pick.openPicker(tree, toaster) }, modifier = Modifier.testTag("exp:placeChange")) { Text(stringResource(R.string.exportui_place_change)) }
         }
         if (tree != null) FlatTextButton(onClick = { se.gendut.klipp.engine.ExportPlace.choose(ctx, null) }, modifier = Modifier.testTag("exp:placeReset")) {
             Text(stringResource(if (sound) R.string.sound_reset else R.string.exportui_place_reset), fontSize = 13.sp)

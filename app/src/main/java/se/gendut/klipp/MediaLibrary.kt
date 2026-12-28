@@ -202,6 +202,7 @@ fun MediaSheet(
                 val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { tree ->
                     if (tree != null) lib.relinkFromFolder(tree)
                 }
+                val toaster = LocalToaster.current
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val kinds = if (missing > 0) lib.missingLibraryKinds else emptySet()
                 var permissionRevision by remember { mutableIntStateOf(0) }
@@ -224,8 +225,8 @@ fun MediaSheet(
                         Text(pluralStringResource(R.plurals.medialibrary_missing, missing, missing), color = K.Error, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         if (requestable.isNotEmpty()) {
                             PillButton(stringResource(R.string.medialibrary_allow_media), { haptics.confirm(); askMedia.launch(VideoLibrary.permissionsFor(requestable)) }, Modifier.testTag("media:allowVideos"), filled = true)
-                            RoundIcon(Ic.Folder, stringResource(R.string.medialibrary_find_in_folder), modifier = Modifier.testTag("media:relink")) { pickFolder.launch(null) }
-                        } else PillButton(stringResource(R.string.medialibrary_find_in_folder), { haptics.confirm(); pickFolder.launch(null) }, Modifier.testTag("media:relink"), icon = Ic.Folder, filled = false)
+                            RoundIcon(Ic.Folder, stringResource(R.string.medialibrary_find_in_folder), modifier = Modifier.testTag("media:relink")) { pickFolder.openPicker(null, toaster) }
+                        } else PillButton(stringResource(R.string.medialibrary_find_in_folder), { haptics.confirm(); pickFolder.openPicker(null, toaster) }, Modifier.testTag("media:relink"), icon = Ic.Folder, filled = false)
                     }
                 }
                 if (selecting) {

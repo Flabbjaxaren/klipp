@@ -276,6 +276,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var deletingMany by remember { mutableStateOf(false) }
     fun endSelect() { selecting = false; picked = emptySet() }
+    val toaster = LocalToaster.current
     // the project and choice waiting for the file picker (kept if the activity is recreated meanwhile)
     var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
     val createDoc = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -360,7 +361,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                     androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = K.Primary, trackColor = K.SurfaceHigh)
                 }
             }
-            for (k in kept) KeptRow(k.second, video = k.first.startsWith("video"), onSave = { pendingKept = k.first; saveKeptDoc.launch(k.second) }, onRemove = { droppingKept = k })
+            for (k in kept) KeptRow(k.second, video = k.first.startsWith("video"), onSave = { pendingKept = k.first; if (!saveKeptDoc.openPicker(k.second, toaster)) pendingKept = null }, onRemove = { droppingKept = k })
             LazyVerticalGrid(
                 GridCells.Adaptive(160.dp), Modifier.weight(1f).testTag("projectGrid"), state = grid,
                 // (room for New project under the last row)
@@ -375,7 +376,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                         }
                     }
                     item(key = "all", span = { GridItemSpan(maxLineSpan) }) {
-                        AllProjectsRow(projects.size) { haptics.tick(); openDoc.launch(arrayOf("*/*")) }
+                        AllProjectsRow(projects.size) { haptics.tick(); openDoc.openPicker(arrayOf("*/*"), toaster) }
                     }
                 }
                 items(shown, key = { it.id }) { p ->
@@ -413,7 +414,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                     fun export(withMedia: Boolean) {
                         menuFor = null
                         pendingExport = (if (withMedia) "m:" else "p:") + p.id
-                        createDoc.launch(ProjectPackageName.of(p.name, System.currentTimeMillis()))
+                        if (!createDoc.openPicker(ProjectPackageName.of(p.name, System.currentTimeMillis()), toaster)) pendingExport = null
                     }
                     // backups: a new file in the chosen folder each time
                     val folder = remember(backend.revision) { backend.backupFolder() }
@@ -424,7 +425,8 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                         }
                     } else {
                         ExportChoice(stringResource(R.string.projectsscreen_backup_choose), stringResource(R.string.projectsscreen_backup_choose_hint), "backupChoose") {
-                            menuFor = null; pendingBackup = p.id + ":" + p.name; pickFolder.launch(null)
+                            menuFor = null; pendingBackup = p.id + ":" + p.name
+                            if (!pickFolder.openPicker(null, toaster)) pendingBackup = null
                         }
                     }
                     info?.let { b ->
@@ -434,7 +436,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                     ExportChoice(stringResource(R.string.projectsscreen_backup_with_media), stringResource(R.string.projectsscreen_export_with_media_hint), "exportWithMedia") { export(true) }
                     ExportChoice(stringResource(R.string.projectsscreen_export_file_only), stringResource(R.string.projectsscreen_export_only_hint), "exportProjectOnly") { export(false) }
                     MenuRow(stringResource(R.string.projectsscreen_versions)) { menuFor = null; versionsOf = p }
-                    if (folder != null) MenuRow(stringResource(R.string.projectsscreen_backup_change)) { menuFor = null; pendingBackup = null; pickFolder.launch(null) }
+                    if (folder != null) MenuRow(stringResource(R.string.projectsscreen_backup_change)) { menuFor = null; pendingBackup = null; pickFolder.openPicker(null, toaster) }
                     MenuRow(stringResource(R.string.project_cache_menu), tag = "projectCache") { menuFor = null; clearingCache = p }
                     if (!p.current) MenuRow(stringResource(R.string.projectsscreen_delete), danger = true) { menuFor = null; deleting = p }
                     Text(stringResource(R.string.projectsscreen_safety_note), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp,
@@ -774,6 +776,7 @@ private fun AllProjectsRow(count: Int, onImport: () -> Unit) {
 fun PackageFailedDialog(backend: ProjectsBackend) {
     // (the project waiting for the file picker, kept if the activity is recreated meanwhile)
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    val toaster = LocalToaster.current
     val createDoc = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val id = pending; pending = null
         if (uri != null && id != null) backend.export(id, false, uri)
@@ -786,10 +789,13 @@ fun PackageFailedDialog(backend: ProjectsBackend) {
             Text(f.message, color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.testTag("packageFailed:why"))
             Text(stringResource(R.string.projectsscreen_package_failed_safe, f.name), color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp)
             Text(stringResource(R.string.projectsscreen_package_failed_without), color = K.OnSurfaceVar, fontSize = 13.sp, lineHeight = 18.sp)
+            MessageHost(inline = true)
         } },
         confirmButton = { FlatTextButton(onClick = {
-            backend.dismissPackageFailure(); pending = f.id
-            createDoc.launch(ProjectPackageName.of(f.name, System.currentTimeMillis()))
+            pending = f.id
+            // (no picker to open: the dialog stays, with what it says about the project)
+            if (createDoc.openPicker(ProjectPackageName.of(f.name, System.currentTimeMillis()), toaster)) backend.dismissPackageFailure()
+            else pending = null
         }, modifier = Modifier.testTag("packageFailed:without")) { Text(stringResource(R.string.projectsscreen_package_failed_save)) } },
         dismissButton = { FlatTextButton(onClick = { backend.dismissPackageFailure() }) { Text(stringResource(R.string.projectsscreen_close)) } },
         containerColor = K.SurfaceHigh,

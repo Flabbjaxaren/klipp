@@ -525,6 +525,7 @@ private fun CaptionTextPart(st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
     val haptics = rememberHaptics()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val toaster = LocalToaster.current
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             runCatching { withContext(Dispatchers.IO) { Fonts.import(ctx, uri) } }
@@ -557,7 +558,7 @@ private fun CaptionTextPart(st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
             for (name in all) FontName(name, st.font == name) { set(mapOf("font" to name)) }
             Box(
                 Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh)
-                    .clickable { haptics.tick(); fontPicker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*")) }
+                    .clickable { haptics.tick(); fontPicker.openPicker(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*"), toaster) }
                     .padding(horizontal = 14.dp).testTag("font:import"),
                 contentAlignment = Alignment.Center,
             ) { Text(stringResource(R.string.captionui_import), color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
@@ -767,6 +768,7 @@ fun TitleFontRow(current: String, onPick: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
+    val toaster = LocalToaster.current
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             runCatching { withContext(Dispatchers.IO) { Fonts.import(ctx, uri) } }
@@ -774,7 +776,7 @@ fun TitleFontRow(current: String, onPick: (String) -> Unit) {
                 .onFailure { android.widget.Toast.makeText(ctx, Str.t(R.string.captionui_font_error, it.message.toString()), android.widget.Toast.LENGTH_LONG).show() }
         }
     }
-    FontGrid(current, { haptics.tick(); onPick(it) }) { haptics.tick(); fontPicker.launch(arrayOf("*/*")) }
+    FontGrid(current, { haptics.tick(); onPick(it) }) { haptics.tick(); fontPicker.openPicker(arrayOf("*/*"), toaster) }
 }
 
 /**

@@ -466,6 +466,10 @@ private fun KlippAppContent(
                 .onFailure { toaster.show(Str.t(R.string.app_lut_read_failed, it.message ?: "")) }
         }
     }
+    fun pickLut(target: ((String) -> Unit)?) {
+        lutTarget = target
+        if (!lutPicker.openPicker(arrayOf("*/*"), toaster)) lutTarget = null
+    }
     val captionPicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller?.importCaptionsFrom(uri)
     }
@@ -476,13 +480,14 @@ private fun KlippAppContent(
     if (BuildConfig.TEST_HOOKS) LaunchedEffect(playback) { McpBridge.playbackRef = playback }
     // (a file, or the automatic captions, which can take minutes: Write opened meanwhile keeps the track it is on)
     LaunchedEffect(controller) { controller?.onCaptionsImported = { id -> if (!state.captionWriteShown) state.captionTrack = id; state.captionImports++ } }
-    LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*")) } }
+    LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.openPicker(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*"), toaster) } }
     // (a caption track saved as .srt: the place the user picks goes to the controller, which keeps the file waiting on
     // disk – also when the app was made again while the picker was open, B10)
     val srtSaver = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
         controller?.srtPicked(uri)
     }
-    LaunchedEffect(controller) { controller?.captionSaver = { name -> srtSaver.launch(name) } }
+    // (no picker to open: as one closed without a place – the controller waits for its answer before it saves again)
+    LaunchedEffect(controller) { controller?.captionSaver = { name -> if (!srtSaver.openPicker(name, toaster)) controller?.srtPicked(null) } }
     // nothing selected: properties close; a clip is selected: the caption is deselected (one selection at a time)
     LaunchedEffect(state.selected) { if (state.selected == null) state.inspecting = false else state.selectedCaption = null }
     // no caption selected: its editor closes – unless Write is on a gap or a new line (see CaptionWriteUi.kt)
@@ -1656,9 +1661,9 @@ private fun KlippAppContent(
                                     1 -> if (controller != null) {
                                         // simple mode: the look, four adjustments and log footage – on the same nodes
                                         if (state.simple) SimpleColorPage(state, gs, colorClips(), timelineLook = !lookOf(grade).isNeutral,
-                                            onImportLut = { cb -> lutTarget = cb; lutPicker.launch(arrayOf("*/*")) })
+                                            onImportLut = { cb -> pickLut(cb) })
                                         else CompositionLocalProvider(LocalColorDock provides colorDock) { ColorPage(state, gs, colorClips(), lookOf(grade),
-                                            onImportLut = { cb -> lutTarget = cb; lutPicker.launch(arrayOf("*/*")) },
+                                            onImportLut = { cb -> pickLut(cb) },
                                             rawControls = { clip ->
                                                 val raw = controller.crawSettings(clip.item)
                                                 if (raw != null) CrawDevelopButton(raw, controller.busy) { settings ->
@@ -1670,7 +1675,7 @@ private fun KlippAppContent(
                                                 else McrawRawButton(gs, colorClips(), clip)
                                             },
                                         ) {
-                                            ColorPanel(grade, { lutTarget = null; lutPicker.launch(arrayOf("*/*")) }, scroll = false)
+                                            ColorPanel(grade, { pickLut(null) }, scroll = false)
                                         } }
                                     } else ColorPanel(grade, null)
                                     else -> { controller?.revision; AudioPanel(mix, state, audioTools, dockTabs = true) }
@@ -1936,7 +1941,7 @@ private fun KlippAppContent(
                     SheetHeader(stringResource(R.string.simple_filter)) { close() }
                     Box(Modifier.fillMaxWidth().weight(1f)) {
                         SimpleColorPage(state, gs, colorClips(), timelineLook = !lookOf(grade).isNeutral,
-                            onImportLut = { cb -> lutTarget = cb; lutPicker.launch(arrayOf("*/*")) })
+                            onImportLut = { cb -> pickLut(cb) })
                     }
                 }
                 else -> {}
@@ -2070,7 +2075,7 @@ private fun KlippAppContent(
                     videoPicker = false
                     pick(uris)
                 },
-                onFilesApp = { videoPicker = false; picker.launch(videoRequest()) },
+                onFilesApp = { if (picker.openPicker(videoRequest(), toaster)) videoPicker = false },
                 onClose = { videoPicker = false },
             )
         }
