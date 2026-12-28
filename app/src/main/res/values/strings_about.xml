@@ -6,6 +6,10 @@
     <string name="about_copyright">© the Klipp contributors.\n\nKlipp is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3, as published by the Free Software Foundation. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the license for details.\n\nWhether you paid for Klipp or not, these rights are yours: you may copy, change and share it under the GPL, and get its source code.</string>
     <string name="about_licenses">Licenses and source code</string>
     <string name="about_licenses_hint">The GPL, this version\'s source code, software and data from others</string>
+    <string name="about_privacy">Privacy policy</string>
+    <string name="about_privacy_hint">Opens in your browser</string>
+    <string name="about_privacy_url">https://klipp.gendutvideo.com/privacy.html</string>
+    <string name="about_privacy_no_browser">No browser found – the policy is at %1$s</string>
     <string name="about_source">Source code</string>
     <string name="about_source_hint">Klipp\'s complete source code for exactly this version, and every release with its source package.</string>
     <string name="about_source_hint_local">This build was made from a working copy with changes that are in no published commit – the link shows the commit it started from.</string>

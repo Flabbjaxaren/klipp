@@ -143,6 +143,14 @@ private fun ColumnScope.AboutTop(nav: AboutNav) {
     Text(stringResource(R.string.about_copyright), color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).testTag("about:gpl"))
     LinkRow(stringResource(R.string.about_licenses), stringResource(R.string.about_licenses_hint), "about:licenses") { nav.stack.add(AboutStep.Licenses) }
+    val ctx = LocalContext.current
+    val links = LocalUriHandler.current
+    val privacyUrl = stringResource(R.string.about_privacy_url)
+    val noBrowser = stringResource(R.string.about_privacy_no_browser, privacyUrl)
+    LinkRow(stringResource(R.string.about_privacy), stringResource(R.string.about_privacy_hint), "about:privacy") {
+        runCatching { links.openUri(privacyUrl) }
+            .onFailure { android.widget.Toast.makeText(ctx, noBrowser, android.widget.Toast.LENGTH_LONG).show() }
+    }
     LinkRow("🐞 " + stringResource(R.string.about_feedback_bug), stringResource(R.string.about_feedback_bug_hint), "about:bug") { nav.stack.add(AboutStep.Feedback(Feedback.Kind.BUG)) }
     LinkRow("💡 " + stringResource(R.string.about_feedback_idea), stringResource(R.string.about_feedback_idea_hint), "about:idea") { nav.stack.add(AboutStep.Feedback(Feedback.Kind.IDEA)) }
 }
