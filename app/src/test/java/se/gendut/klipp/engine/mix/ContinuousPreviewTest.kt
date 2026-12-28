@@ -166,10 +166,14 @@ class ContinuousPreviewTest {
         val e = MixPreview.prepared("c1#lock", 1, MixPlan(TrackFormat(1000, 2), 3000, listOf(TrackPlan(5, listOf(PlannedVoice(11, 0, 3000, { failingOnce(fails) })), null, { 1f }))), null)
         val held = java.util.Collections.synchronizedList(ArrayList<Boolean>())
         val got = java.util.concurrent.CountDownLatch(3)
-        e.onFailure = { _, _ -> held += Thread.holdsLock(e); got.countDown() }
+        val failureSaid = java.util.concurrent.CountDownLatch(1)
+        e.onFailure = { _, err -> held += Thread.holdsLock(e); got.countDown(); if (err != null) failureSaid.countDown() }
         try {
             val f = e.attach(Any())          // a fresh feeder: said
             failFeeder(f)                    // its failure: said from its thread
+            // (f.failed is set before the listener is told: a feeder replaced in between rightly says nothing, so the
+            // failure is let be said before the next attach)
+            assertTrue("the failure is said", failureSaid.await(3, java.util.concurrent.TimeUnit.SECONDS))
             e.attach(Any())                  // the failed one replaced: said
             assertTrue(got.await(3, java.util.concurrent.TimeUnit.SECONDS))
             assertEquals("never under the order's lock", listOf(false, false, false), held.toList())
