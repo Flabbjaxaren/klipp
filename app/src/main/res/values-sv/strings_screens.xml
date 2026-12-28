@@ -268,7 +268,10 @@
     <string name="projectsscreen_proxy_bits_8_hint">H.264 · lättast att spela</string>
     <string name="projectsscreen_proxy_note">4K, hög bildfrekvens och HDR kodas om i bakgrunden till en lättare fil med telefonens hårdvarukodare. Uppspelning och skrubbning använder proxyn, exporten alltid originalet. Ändrade inställningar: proxyfilerna görs om i bakgrunden (de gamla används tills dess).</string>
     <string name="medialibrary_deselect">Avmarkera</string>
-    <string name="medialibrary_selected_count">%1$d markerade</string>
+    <plurals name="medialibrary_selected_count">
+        <item quantity="one">%1$d markerad</item>
+        <item quantity="other">%1$d markerade</item>
+    </plurals>
     <string name="medialibrary_move">Flytta</string>
     <plurals name="medialibrary_add_selected">
         <item quantity="one">Lägg till %1$d markerat klipp på tidslinjen</item>
@@ -393,7 +396,10 @@
     <string name="settings_delete_renders_all">Ta bort renderingar (alla projekt)</string>
     <string name="projectsscreen_select">Välj projekt</string>
     <string name="projectsscreen_select_several">Välj flera</string>
-    <string name="projectsscreen_selected">%1$d valda</string>
+    <plurals name="projectsscreen_selected">
+        <item quantity="one">%1$d valt</item>
+        <item quantity="other">%1$d valda</item>
+    </plurals>
     <string name="projectsscreen_all">Alla</string>
     <plurals name="projectsscreen_delete_many_title">
         <item quantity="one">Radera %1$d projekt?</item>

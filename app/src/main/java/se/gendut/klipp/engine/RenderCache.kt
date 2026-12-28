@@ -55,7 +55,7 @@ object RenderCache {
     var failure by mutableStateOf<String?>(null)
 
     /** A failure's reason as the monitor says it: the message without a codec's whole configuration dump, short. */
-    fun reasonOf(e: Throwable): String = Reasons.short(e.message ?: e.javaClass.simpleName)
+    fun reasonOf(e: Throwable): String = Reasons.short(ExportAttempts.failureText(e).ifEmpty { e.javaClass.simpleName })
 
     var waitingForProxy by mutableStateOf(false)
         private set
@@ -1344,7 +1344,7 @@ object RenderCache {
                             r = Result.failure(IllegalStateException("frames missing in the chunk"))
                         }
                     }
-                    if (r.isSuccess || r.exceptionOrNull() is kotlinx.coroutines.CancellationException || TimeMap.isInvalidAttempt(r.exceptionOrNull())) break
+                    if (r.isSuccess || r.exceptionOrNull() is kotlinx.coroutines.CancellationException || TimeMap.isInvalidAttempt(r.exceptionOrNull()) || outOfSpace(r.exceptionOrNull())) break
                     kotlinx.coroutines.delay(1000)
                     attempt++
                 }

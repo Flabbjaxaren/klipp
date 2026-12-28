@@ -326,6 +326,27 @@ class K75ControllerPackageTest {
         assertFalse(fx.controller.backupStatus("film").first!!.complete)
     }
 
+    /**
+     * A closed project whose side file and its backup are damaged: read as one without media, it was backed up without a
+     * film and called complete. And looking at its status kept another rescue copy of the damaged file each time.
+     */
+    @Test fun aProjectWithADamagedSideFileIsNotBackedUpAsComplete() {
+        desk.openFilm()
+        fx.write("two", "Andra", desk.links(1L to desk.uri("beach.mp4")))
+        fx.side("two").writeText("{\"media\":[{\"item\":1")
+        desk.file("backup").mkdirs()
+        fx.run { setBackupFolder(desk.tree("backup")) }
+        val before = fx.dir.list()!!.toSet()
+        repeat(3) { fx.controller.backupStatus("two"); Thread.sleep(2) }
+        assertEquals("only looked at", before, fx.dir.list()!!.toSet())
+        fx.messages.clear()
+        fx.run { backupProject("two", "Andra") }
+        assertEquals(listOf(Str.t(R.string.projectcontroller_backup_failed, Str.t(R.string.projectcontroller_side_broken))), said())
+        assertEquals(emptyList<String>(), backups())
+        assertEquals(Backups.Status.NEVER, fx.controller.backupStatus("two").second)
+        idle()
+    }
+
     @Test fun aFailedBackupLeavesTheEarlierOnes() {
         desk.openFilm()
         desk.put("backup/earlier.klipp", "earlier".toByteArray())

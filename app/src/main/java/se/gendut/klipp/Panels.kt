@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -204,10 +205,12 @@ fun SpringChip(
             .clip(RoundedCornerShape(radius))
             .background(bg)
             .border(1.dp, if (selected) bg else K.OutlineVar, RoundedCornerShape(radius))
-            .clickable(interactionSource = src, indication = null) {
+            .clickable(interactionSource = src, indication = null, role = androidx.compose.ui.semantics.Role.Button) {
                 haptics.tick()
                 onClick()
             }
+            // (what is chosen is said, not only colored; nothing for the others: many of the chips are plain actions)
+            .semantics { if (selected) this.selected = true }
             .padding(horizontal = if (tight) 4.dp else 14.dp),
         contentAlignment = Alignment.Center
     ) {

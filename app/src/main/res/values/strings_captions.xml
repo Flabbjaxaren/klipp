@@ -83,6 +83,7 @@
 
     <!-- SafeZoneUi.kt -->
     <string name="safezone_button">Safe zones</string>
+    <string name="dock_handle">Sheet handle</string>
     <string name="dock_raise">Raise the sheet</string>
     <string name="dock_lower">Lower the sheet</string>
     <string name="safezone_off">No overlay</string>

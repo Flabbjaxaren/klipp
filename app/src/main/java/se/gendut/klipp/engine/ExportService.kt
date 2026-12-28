@@ -32,10 +32,13 @@ import se.gendut.klipp.Str
 class ExportService : Service() {
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private var running = false
+    /** The latest start delivered here: the service stops for it only, never for one on its way (see [done]). */
+    private var lastStart = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         val id = intent?.getLongExtra(EXTRA_ID, -1L) ?: -1L
         // (one job per service: a second start while one runs is not a new job)
         if (running) return START_NOT_STICKY
@@ -53,15 +56,20 @@ class ExportService : Service() {
             return START_NOT_STICKY
         }
         current = this
-        running = ExportJobs.run(applicationContext, id, scope) { done() }
-        if (!running) done()
+        // (set before the run: a job that ends at once has called done() by the time run returns)
+        running = true
+        if (!ExportJobs.run(applicationContext, id, scope) { done() }) done()
         return START_NOT_STICKY
     }
 
+    /**
+     * Stopped for the latest start delivered: with a newer one on its way (an export cancelled before it began, or just
+     * ended, and the next asked for) the service stays for it. An unconditional stop took the next export with it.
+     */
     private fun done() {
         running = false
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-        stopSelf()
+        stopSelf(lastStart)
     }
 
     /**
@@ -76,8 +84,9 @@ class ExportService : Service() {
 
     override fun onDestroy() {
         if (current === this) current = null
-        // stopped from outside while the job runs: the job goes with it (a no-op after the job's own end)
-        ExportJobs.cancel(ExportJobs.Reason.SERVICE_STOPPED)
+        // stopped from outside while the job runs: the job goes with it (after the job's own end there is none of this
+        // service's – one waiting then is the next export's, for a new service)
+        if (running) ExportJobs.cancel(ExportJobs.Reason.SERVICE_STOPPED)
         scope.cancel()
         super.onDestroy()
     }

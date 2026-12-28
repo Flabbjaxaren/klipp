@@ -268,7 +268,10 @@
     <string name="projectsscreen_proxy_bits_8_hint">H.264 · easiest to play</string>
     <string name="projectsscreen_proxy_note">4K, high frame rates and HDR are transcoded in the background to a lighter file with the phone\'s hardware encoder. Playback and scrubbing use the proxy, export always uses the original. Changed settings: the proxy files are redone in the background (the old ones are used until then).</string>
     <string name="medialibrary_deselect">Deselect</string>
-    <string name="medialibrary_selected_count">%1$d selected</string>
+    <plurals name="medialibrary_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
     <string name="medialibrary_move">Move</string>
     <plurals name="medialibrary_add_selected">
         <item quantity="one">Add %1$d selected clip to the timeline</item>
@@ -393,7 +396,10 @@
     <string name="settings_delete_renders_all">Delete renders (all projects)</string>
     <string name="projectsscreen_select">Select projects</string>
     <string name="projectsscreen_select_several">Select several</string>
-    <string name="projectsscreen_selected">%1$d selected</string>
+    <plurals name="projectsscreen_selected">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
     <string name="projectsscreen_all">All</string>
     <plurals name="projectsscreen_delete_many_title">
         <item quantity="one">Delete %1$d project?</item>

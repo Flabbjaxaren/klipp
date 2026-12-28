@@ -39,13 +39,13 @@ object SpeedFit {
 
     /** A typed speed ("73", "73,5", "73.5 %") → percent; null = not a speed. */
     fun parsePercent(text: String): Double? =
-        text.trim().removeSuffix("%").trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+        plainDigits(text).trim().removeSuffix("%").trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
 
     /** A speed as shown: whole when it is whole, otherwise with up to two decimals ("73.5"; the locale's decimal sign). */
     fun text(percent: Double, locale: Locale = Locale.getDefault()): String {
         val r = Math.round(percent * 100.0) / 100.0
         if (r == Math.rint(r)) return r.toLong().toString()
-        return String.format(locale, "%.2f", r).trimEnd('0')
+        return String.format(locale, "%.2f", r).trimEnd { Character.digit(it, 10) == 0 }
     }
 
     /** Whether [percent] is one of [steps] (the dock's own steps, percent) – then no custom value is shown. */
@@ -69,12 +69,17 @@ class SpeedAsk(val length: Float, speed: Float) {
     var byLength by mutableStateOf(false)
         private set
 
-    fun typeSpeed(text: String) { pct = text; byLength = false; len = "" }
+    /** The speed field as it was before a length was typed: an erased length gives it back. */
+    private var typedPct = pct
+
+    fun typeSpeed(text: String) { pct = text; typedPct = text; byLength = false; len = "" }
 
     fun typeLength(text: String) {
         len = text; byLength = text.isNotBlank()
+        // (erased: the speed of its last digit – "4" = four frames – stayed, and was what OK set or refused)
+        if (!byLength) pct = typedPct
         // (the speed that length gives, shown in the speed's own field)
-        if (byLength) wanted?.let { w -> SpeedFit.percentFor(len0, sp0, w) }?.let { pct = SpeedFit.text(it) }
+        else wanted?.let { w -> SpeedFit.percentFor(len0, sp0, w) }?.let { pct = SpeedFit.text(it) }
     }
 
     /** The typed length (seconds), when the length is what was typed. */

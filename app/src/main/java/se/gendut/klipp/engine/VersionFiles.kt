@@ -23,10 +23,13 @@ internal object VersionFiles {
     /**
      * Keeps [pf] and [mf] as version [now] in [dir] when the newest is at least [every] ms old; at most [kept] versions
      * are left. True when a version was made. Throws on a failure – nothing of it is left behind then.
+     *
+     * Versions stamped after [now] (made while the phone's clock was ahead) don't count as the newest, and are the first
+     * to go: they stopped every new version until the clock had caught up with them.
      */
     fun keep(dir: File, pf: File, mf: File, now: Long, every: Long, kept: Int): Boolean {
         if (!pf.exists() || !mf.exists()) return false
-        if (now - (stamps(dir).maxOrNull() ?: 0L) < every) return false
+        if (now - (stamps(dir).filter { it <= now }.maxOrNull() ?: 0L) < every) return false
         dir.mkdirs()
         clean(dir)
         val side = File(dir, "$now$SIDE"); val proj = File(dir, "$now$PROJECT")
@@ -43,7 +46,7 @@ internal object VersionFiles {
             if (!proj.exists()) side.delete()
             throw e
         }
-        for (old in stamps(dir).sortedDescending().drop(kept)) { File(dir, "$old$PROJECT").delete(); File(dir, "$old$SIDE").delete() }
+        for (old in stamps(dir).sortedWith(compareBy<Long> { it > now }.thenByDescending { it }).drop(kept)) { File(dir, "$old$PROJECT").delete(); File(dir, "$old$SIDE").delete() }
         return true
     }
 

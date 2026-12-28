@@ -83,6 +83,7 @@
 
     <!-- SafeZoneUi.kt -->
     <string name="safezone_button">Säkra zoner</string>
+    <string name="dock_handle">Arkets handtag</string>
     <string name="dock_raise">Höj arket</string>
     <string name="dock_lower">Sänk arket</string>
     <string name="safezone_off">Ingen overlay</string>

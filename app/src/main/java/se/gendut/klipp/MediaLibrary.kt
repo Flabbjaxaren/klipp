@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -164,8 +166,16 @@ fun MediaSheet(
         val at = lib.media.filter { it.bin == folder }.indexOfFirst { it.id == new.first() }
         if (at >= 0) gridState.animateScrollToItem(lib.bins.count { it.parent == folder } + at)
     }
-    // back: the name card, then the selection, before the sheet itself (the app's handler, see Back.kt)
-    androidx.activity.compose.BackHandler(enabled = visible && (ask != null || selecting)) { if (ask != null) ask = null else clearPick() }
+    // back: the name card, then the selection, then up out of a folder (as the arrow beside its path), before the sheet
+    // itself (the app's handler, see Back.kt)
+    val inFolderView = folder != null && (tab == 0 || onOpenText == null)
+    androidx.activity.compose.BackHandler(enabled = visible && (ask != null || selecting || inFolderView)) {
+        when {
+            ask != null -> ask = null
+            selecting -> clearPick()
+            else -> folder = lib.bins.firstOrNull { it.id == folder }?.parent
+        }
+    }
 
     // (the dimming and the sheet: one way, also from where a finger lets go of the sheet)
     val pull = remember { PanelPull() }
@@ -220,9 +230,7 @@ fun MediaSheet(
                 }
                 if (selecting) {
                     // selection mode: actions in the header
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RoundIcon(Ic.Close, stringResource(R.string.medialibrary_deselect)) { clearPick() }
-                        Text(stringResource(R.string.medialibrary_selected_count, picked.size + pickedBins.size), color = K.OnSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    val actions: @Composable () -> Unit = {
                         Box {
                             SpringChip(stringResource(R.string.medialibrary_move), false, { moveMenu = selection() }, Modifier.testTag("mediaMove"))
                             androidx.compose.material3.DropdownMenu(moveMenu != null, { moveMenu = null }, containerColor = K.SurfaceHighest) {
@@ -255,6 +263,20 @@ fun MediaSheet(
                             }
                         }, Modifier.testTag("mediaRename"))
                         SpringChip(stringResource(R.string.medialibrary_delete), false, { confirmDelete = selection() }, Modifier.testTag("mediaDelete"))
+                    }
+                    val title: @Composable (Modifier) -> Unit = { m ->
+                        RoundIcon(Ic.Close, stringResource(R.string.medialibrary_deselect)) { clearPick() }
+                        Text(pluralStringResource(R.plurals.medialibrary_selected_count, picked.size + pickedBins.size, picked.size + pickedBins.size), color = K.OnSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = m)
+                    }
+                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
+                        val gap = Arrangement.spacedBy(6.dp)
+                        // (a narrow phone or large text: the actions on a line of their own – Delete was squeezed at the edge)
+                        if (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale < 324.dp) Column(verticalArrangement = gap) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) { title(Modifier.weight(1f)) }
+                            androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = gap, verticalArrangement = gap) { actions() }
+                        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
+                            title(Modifier.weight(1f)); actions()
+                        }
                     }
                     // the selected clips onto the timeline, in the order they were selected (a Set keeps it)
                     if (picked.isNotEmpty() && pickedBins.isEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
@@ -498,6 +520,7 @@ private fun FolderCard(b: BinSnap, count: Int, picked: Boolean, onClick: () -> U
         Modifier.clip(RoundedCornerShape(18.dp)).background(K.SurfaceHigh)
             .then(if (picked) Modifier.border(3.dp, K.Primary, RoundedCornerShape(18.dp)) else Modifier)
             .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onLongClick = onLongClick, onClick = onClick)
+            .semantics { if (picked) selected = true }
             .testTag("bin:${b.name}")
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
@@ -525,6 +548,7 @@ private fun MediaCard(m: MediaInfo, uri: Uri?, used: Int, picked: Boolean, proRe
             ) {
                 onClick()
             }
+            .semantics { if (picked) selected = true }
             .testTag("media:${m.name}")
     ) {
         Box {
@@ -735,7 +759,7 @@ private fun MediaTable(
             val on = b.id in pickedBins
             Row(
                 Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).background(if (on) K.Primary.copy(alpha = 0.18f) else Color.Transparent)
-                    .combinedClickable(onClick = { onBin(b) }, onLongClick = { onBinLong(b) }).testTag("binRow:${b.name}"),
+                    .combinedClickable(onClick = { onBin(b) }, onLongClick = { onBinLong(b) }).semantics { if (on) selected = true }.testTag("binRow:${b.name}"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(Modifier.width(nameW).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -758,7 +782,7 @@ private fun MediaTable(
             val used = lib.usage(m.id)
             Row(
                 Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).background(if (on) K.Primary.copy(alpha = 0.18f) else Color.Transparent)
-                    .combinedClickable(onClick = { onMedia(m) }, onLongClick = { onMediaLong(m) }).testTag("mediaRow:${m.name}"),
+                    .combinedClickable(onClick = { onMedia(m) }, onLongClick = { onMediaLong(m) }).semantics { if (on) selected = true }.testTag("mediaRow:${m.name}"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(Modifier.width(nameW).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {

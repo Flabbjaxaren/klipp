@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -717,13 +718,14 @@ private fun CaptionWordsPart(backend: PropsBackend, track: Long, st: CaptionStyl
         sequence == null || sequence.words.isNotEmpty() || sequence.captions.any { it.track == track && sequence.captionWords.at(it) != null }
     }
     val on = st.wordColor != null
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Switch) { set(mapOf("wordColor" to if (on) "" else "#ffd400ff")) }
+    // (one switch for a screen reader, as [SwitchRow])
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).toggleable(on, role = androidx.compose.ui.semantics.Role.Switch) { set(mapOf("wordColor" to if (it) "#ffd400ff" else "")) }
         .padding(horizontal = 12.dp).testTag("cap:markWord"), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.captionstyle_mark_word), color = K.OnSurface, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(stringResource(R.string.captionstyle_mark_word_hint), color = K.OnSurfaceVar, fontSize = 11.sp, lineHeight = 14.sp)
         }
-        androidx.compose.material3.Switch(on, { set(mapOf("wordColor" to if (it) "#ffd400ff" else "")) }, modifier = Modifier.height(32.dp),
+        androidx.compose.material3.Switch(on, null, modifier = Modifier.height(32.dp),
             colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
     }
     if (on && !hasWords) Text(stringResource(R.string.captionstyle_no_word_times), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp,

@@ -32,8 +32,14 @@ internal object DiskPairIo : PairIo {
     }
     override fun copy(from: java.io.File, to: java.io.File) {
         val tmp = java.io.File(to.path + ".tmp")
-        from.copyTo(tmp, overwrite = true)
-        java.nio.file.Files.move(tmp.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        try {
+            // (synced as [writeText] is: the last whole pair must be on storage before the project file is written over)
+            java.io.FileOutputStream(tmp).use { o -> from.inputStream().use { it.copyTo(o) }; o.fd.sync() }
+            java.nio.file.Files.move(tmp.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            // (a copy a full storage stopped halfway stayed, and kept the last of the room)
+            tmp.delete()
+        }
     }
     override fun writeText(f: java.io.File, text: String) {
         val tmp = java.io.File(f.path + ".tmp")
@@ -364,9 +370,45 @@ internal object SideFile {
         if (f.exists() && whole(f)) ProjectPair.copyAtomic(f, bakOf(f))
     }
 
-    /** Both damaged: copies under names no project reads ([f]`.rescued-`[now], and its backup's), for recovery by hand. */
-    fun rescue(f: java.io.File, now: Long): List<java.io.File> = listOf(f, bakOf(f)).filter { it.isFile }.map { src ->
-        java.io.File(src.path + ".rescued-" + now).also { runCatching { src.copyTo(it, overwrite = true) } }
+    /**
+     * Both damaged: copies under names no project reads ([f]`.rescued-`[now], and its backup's), for recovery by hand. A
+     * copy already kept with the same content is used – every reading made another – and half a copy is never left. A name
+     * already taken (by another damaged file, kept at the same time) is never written over: the next free number is used.
+     */
+    fun rescue(f: java.io.File, now: Long): List<java.io.File> = listOf(f, bakOf(f)).filter { it.isFile }.mapNotNull { src ->
+        runCatching { keptAs(src) ?: rescueCopy(src, now) }.getOrNull()
+    }
+
+    /** The rescue copy of [src] with the same content, if there is one (whole copies only: not a cut-short one's `.tmp`). */
+    private fun keptAs(src: java.io.File): java.io.File? {
+        val prefix = src.name + ".rescued-"
+        return src.absoluteFile.parentFile?.listFiles { k -> k.name.startsWith(prefix) && k.name.removePrefix(prefix).toLongOrNull() != null }
+            ?.firstOrNull { k -> runCatching { sameContent(src, k) }.getOrDefault(false) }
+    }
+
+    /** [src] copied to the first free rescue name from [now] on. The name is taken by creating it, so no two get the same. */
+    private fun rescueCopy(src: java.io.File, now: Long): java.io.File {
+        var n = now
+        while (true) {
+            val to = java.io.File(src.path + ".rescued-" + n++)
+            if (!to.createNewFile()) continue
+            try { DiskPairIo.copy(src, to) } catch (e: Throwable) { to.delete(); throw e }
+            return to
+        }
+    }
+
+    /** Compared as streams, never whole in memory (Files.mismatch needs Android 14). */
+    private fun sameContent(a: java.io.File, b: java.io.File): Boolean {
+        if (!b.isFile || a.length() != b.length()) return false
+        a.inputStream().buffered().use { x ->
+            b.inputStream().buffered().use { y ->
+                while (true) {
+                    val c = x.read()
+                    if (c != y.read()) return false
+                    if (c < 0) return true
+                }
+            }
+        }
     }
 }
 

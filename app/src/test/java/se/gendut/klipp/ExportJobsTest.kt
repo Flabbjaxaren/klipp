@@ -288,6 +288,82 @@ class ExportJobsTest {
         assertEquals(ExportJobs.Reason.SERVICE_STOPPED, ExportJobs.status?.reason)
     }
 
+    /** Cancelled before its service began, and the next asked for: the first start's end must not stop the service for the second. */
+    @Test fun aCancelledStartDoesNotStopTheServiceForTheNextExport() {
+        ExportJobs.startService = realStart
+        assertTrue(ExportJobs.start(c, "Första") { _, _ -> awaitCancellation() })
+        val first = Shadows.shadowOf(c).nextStartedService
+        ExportJobs.cancel(ExportJobs.Reason.USER)
+        assertTrue(ExportJobs.start(c, "Andra") { _, _ -> awaitCancellation() })
+        val second = Shadows.shadowOf(c).nextStartedService
+        val controller = Robolectric.buildService(ExportService::class.java, first).create()
+        try {
+            controller.get().onStartCommand(first, 0, 1)
+            assertEquals("stopped for the first start only", 1, Shadows.shadowOf(controller.get()).stopSelfId)
+            controller.get().onStartCommand(second, 0, 2)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Andra", ExportJobs.status?.name)
+            assertEquals(Phase.RUNNING, ExportJobs.status?.phase)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    /** The ended export's service destroyed late: the next export, waiting for its own service, is not cancelled. */
+    @Test fun anEndedServiceDestroyedLateLeavesTheNextExportWaiting() {
+        ExportJobs.startService = realStart
+        assertTrue(ExportJobs.start(c, "Klar") { _, _ -> Result.success(file) })
+        val intent = Shadows.shadowOf(c).nextStartedService
+        val controller = Robolectric.buildService(ExportService::class.java, intent).create()
+        controller.get().onStartCommand(intent, 0, 1)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Phase.SAVED, ExportJobs.status?.phase)
+        ExportJobs.ack(ExportJobs.status!!.id)
+        assertTrue(ExportJobs.start(c, "Nästa") { _, _ -> awaitCancellation() })
+        controller.destroy()
+        assertEquals("Nästa", ExportJobs.status?.name)
+        assertEquals(Phase.STARTING, ExportJobs.status?.phase)
+    }
+
+    /** A job that ends at once leaves its service free: a start delivered to the same service runs. */
+    @Test fun aServiceWhoseJobEndedAtOnceRunsTheNextStart() {
+        ExportJobs.startService = realStart
+        assertTrue(ExportJobs.start(c, "Direkt") { _, _ -> Result.success(file) })
+        val first = Shadows.shadowOf(c).nextStartedService
+        val controller = Robolectric.buildService(ExportService::class.java, first).create()
+        try {
+            controller.get().onStartCommand(first, 0, 1)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            ExportJobs.ack(ExportJobs.status!!.id)
+            assertTrue(ExportJobs.start(c, "Nästa") { _, _ -> awaitCancellation() })
+            controller.get().onStartCommand(Shadows.shadowOf(c).nextStartedService, 0, 2)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Nästa", ExportJobs.status?.name)
+            assertEquals(Phase.RUNNING, ExportJobs.status?.phase)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    /** A full phone while the film is encoded is said in words, not as Media3's "Muxer error" – also in the unseen notice. */
+    @Test fun aFullDiskIsSaidInWords() {
+        val e = androidx.media3.transformer.ExportException.createForUnexpected(java.io.IOException("write failed: ENOSPC (No space left on device)"))
+        val id = startAndRun("Full", { _, _ -> Result.failure(e) })
+        assertEquals(Phase.FAILED, ExportJobs.status?.phase)
+        assertEquals(Str.t(R.string.projectcontroller_out_of_space), ExportJobs.status?.message)
+        ExportJobs.ack(id)
+        ExportJobs.watching = false
+        startAndRun("Full", { _, _ -> Result.failure(se.gendut.klipp.engine.mix.ContinuousExport.NoRoom(500L shl 20, 100L shl 20)) })
+        assertEquals(Str.t(R.string.projectcontroller_out_of_space), ExportGuard.notice?.failure)
+    }
+
+    /** The finished film kept in Klipp because the disk was full: that is what is said, not only that it is full. */
+    @Test fun aFilmKeptInKlippIsStillSaid() {
+        val kept = java.io.IOException(Str.t(R.string.export_video_kept), java.io.IOException("write failed: ENOSPC (No space left on device)"))
+        startAndRun("Kvar", { _, _ -> Result.failure(kept) })
+        assertEquals(Str.t(R.string.export_video_kept), ExportJobs.status?.message)
+    }
+
     @Test fun theCopyStopsAtACancel() {
         val data = ByteArray(1_000_000) { it.toByte() }
         val out = java.io.ByteArrayOutputStream()

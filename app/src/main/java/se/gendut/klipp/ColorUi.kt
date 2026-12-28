@@ -52,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -163,6 +164,7 @@ fun ToolTabs(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Unit, modifi
                             onLongClick = longHelp(t.label, HelpTexts.of(t.tag))) {
                             if (!on) haptics.tick(); onSelect(i)
                         }
+                        .semantics { this.selected = on }
                         .testTag(t.tag),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -263,6 +265,8 @@ fun ToggleChip(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifi
     Row(
         modifier.height(44.dp).clip(RoundedCornerShape(r)).background(bg)
             .combinedClickable(interactionSource = src, indication = null, role = Role.Checkbox, onLongClick = longHelp(label, HelpTexts.of(helpTag))) { haptics.tick(); onClick() }
+            // (on or off is said too, not only drawn)
+            .semantics { toggleableState = androidx.compose.ui.state.ToggleableState(on) }
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -702,7 +702,7 @@ class ProjectController(
                     } catch (e: Exception) {
                         preparationFailures++
                         if (e is ImportRefused) { if (firstRefusal == null) firstRefusal = e.message }
-                        else if (firstFailure == null) firstFailure = "$name: ${e.message.orEmpty()}"
+                        else if (firstFailure == null) firstFailure = "$name: ${reasonOf(e)}"
                     }
                 }
             }
@@ -2532,6 +2532,17 @@ class ProjectController(
         }
     }
 
+    /**
+     * The side file [f] to make something of: a copy, a package, a backup, the same with another name. Throws when it and
+     * its backup are damaged. Read as an empty one, a backup without a single film was called complete, and a new name
+     * replaced the damaged file – the next opening then said nothing about the lost links.
+     */
+    private fun wholeSide(f: File): JSONObject {
+        val (o, how) = SideFile.read(f)
+        if (how == SideFile.Read.BROKEN) throw java.io.IOException(Str.t(R.string.projectcontroller_side_broken))
+        return o
+    }
+
     private fun defaultName() = Str.t(R.string.projectcontroller_default_project_name, java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
 
     /**
@@ -2761,7 +2772,8 @@ class ProjectController(
         // (a delete a death cut short: being finished by the next sweep – M9, ProjectStore – not listed meanwhile)
         !File(projectDir, f.name.removeSuffix(".fcproj") + ".deleting").exists() }.orEmpty().map { f ->
         val id = f.name.removeSuffix(".fcproj")
-        val meta = runCatching { JSONObject(java.io.File(projectDir, "$id.media.json").readText()).optJSONObject("meta") }.getOrNull()
+        // (from its backup when it is damaged, as an opening reads it: the project was listed by its id, with no length)
+        val meta = runCatching { SideFile.read(java.io.File(projectDir, "$id.media.json")).first.optJSONObject("meta") }.getOrNull()
         val name = meta?.optString("name").orEmpty().ifBlank {
             when {
                 id == "aktuellt" -> Str.t(R.string.projectcontroller_my_project)
@@ -2952,7 +2964,7 @@ class ProjectController(
                 if (id == currentId) { currentName = name; save(); return@exclusive }
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
                     if (!java.io.File(projectDir, "$id.fcproj").exists()) throw java.io.FileNotFoundException(Str.t(R.string.projectcontroller_project_missing))
-                    val o = readSide(f).first
+                    val o = wholeSide(f)
                     o.put("meta", (o.optJSONObject("meta") ?: JSONObject()).put("name", name))
                     writeAtomic(f, o.toString(), bak = true)
                 }
@@ -2976,7 +2988,7 @@ class ProjectController(
             return@withLock null
         }
         withContext(Dispatchers.IO) {
-            ProjectPair.forCopy(File(projectDir, "$id.fcproj"), readSide(File(projectDir, "$id.media.json")).first).also {
+            ProjectPair.forCopy(File(projectDir, "$id.fcproj"), wholeSide(File(projectDir, "$id.media.json"))).also {
                 // (copied as it is, as such a project also opens: refusing would leave no way to copy it at all)
                 if (it.how == ProjectPair.Settled.UNMATCHED) se.gendut.klipp.CrashReport.note("copy of $id: its project file isn't its side file's, copied as it is")
             }
@@ -3126,7 +3138,7 @@ class ProjectController(
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
                     nid = store.reserve()
                     val dir = versionDir(id)
-                    File(dir, "$stamp.fcproj").readBytes() to readSide(File(dir, "$stamp.media.json")).first
+                    File(dir, "$stamp.fcproj").readBytes() to wholeSide(File(dir, "$stamp.media.json"))
                 }
             }, { (project, o) ->
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -3143,7 +3155,7 @@ class ProjectController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            onMessage(Str.t(R.string.projectcontroller_version_failed, e.message.orEmpty()))
+            onMessage(Str.t(R.string.projectcontroller_version_failed, reasonOf(e)))
         } finally {
             if (nid.isNotEmpty()) store.release(nid)
         }
@@ -3382,7 +3394,8 @@ class ProjectController(
     /** The project's content as [Backups] fingerprints it, with the imported LUTs and fonts it uses. */
     private fun fingerprintOf(id: String): String {
         val project = File(projectDir, "$id.fcproj").let { f -> if (f.exists()) runCatching { f.readBytes() }.getOrNull() ?: ByteArray(0) else ByteArray(0) }
-        val side = runCatching { readSide(File(projectDir, "$id.media.json")).first }.getOrNull()
+        // (only looked at: [readSide] keeps rescue copies of a damaged one – more each time the projects page asked)
+        val side = runCatching { SideFile.read(File(projectDir, "$id.media.json")).first }.getOrNull()
         return Backups.fingerprint(project, side, Backups.resources(project, side, File(context.filesDir, "luts"), File(context.filesDir, "fonts")))
     }
 

@@ -400,6 +400,8 @@ internal fun DockSheet(
                 LaunchedEffect(Unit) { handled = true }
                 val handleH by androidx.compose.animation.core.animateDpAsState(if (!handled) 0.dp else if (pinFrac != null) DOCK_PINNED_HANDLE else 28.dp, panelMove(), label = "handle")
                 if (panel != null) androidx.compose.runtime.SideEffect { panel.handlePx = with(density) { (if (compact) 10.dp else handleH).toPx() } }
+                // (a screen reader read the test tag out)
+                val handleName = stringResource(R.string.dock_handle)
                 if (tall && !compact) Box(
                     Modifier.fillMaxWidth().height(handleH)
                         .clickable(enabled = pinFrac == null, onClickLabel = stringResource(if (rest > (DOCK_LOW + DOCK_HIGH) / 2f) R.string.dock_lower else R.string.dock_raise)) {
@@ -411,7 +413,7 @@ internal fun DockSheet(
                             // (moved as a drag is: laid out tall, only shifted)
                             byHandle[0] = true
                         }
-                        .semantics { contentDescription = "dockHandle" }.testTag("dockHandle"),
+                        .semantics { contentDescription = handleName }.testTag("dockHandle"),
                     contentAlignment = Alignment.Center,
                 ) { Box(Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(K.OutlineVar)) }
                 // (a short one: only the look of it – pulled, the whole sheet goes down)

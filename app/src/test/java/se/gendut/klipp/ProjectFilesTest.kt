@@ -122,6 +122,53 @@ class ProjectFilesTest {
         assertTrue(kept.none { it.name.endsWith(".media.json") || it.name.endsWith(".media.json.bak") })
     }
 
+    /** The same damaged file read again makes no more copies of it; one damaged in another way is kept too. */
+    @Test fun aDamagedFileIsKeptForRescueOnce() {
+        val f = File(tmp.root, "p3.media.json")
+        f.writeText("{broken main"); se.gendut.klipp.engine.SideFile.bakOf(f).writeText("{broken bak")
+        val first = se.gendut.klipp.engine.SideFile.rescue(f, 42)
+        assertEquals(first.map { it.name }, se.gendut.klipp.engine.SideFile.rescue(f, 43).map { it.name })
+        assertEquals(2, tmp.root.list()!!.count { ".rescued-" in it })
+        f.writeText("{broken anew")
+        assertEquals(listOf("{broken anew", "{broken bak"), se.gendut.klipp.engine.SideFile.rescue(f, 44).map { it.readText() })
+        assertEquals(3, tmp.root.list()!!.count { ".rescued-" in it })
+    }
+
+    /** Another damaged file kept at the same time – of the same length too – is never written over. */
+    @Test fun aRescueCopyIsNeverWrittenOver() {
+        val f = File(tmp.root, "p3.media.json")
+        f.writeText("{broken one"); se.gendut.klipp.engine.SideFile.bakOf(f).writeText("{broken bak")
+        val first = se.gendut.klipp.engine.SideFile.rescue(f, 42)
+        f.writeText("{broken two")
+        val second = se.gendut.klipp.engine.SideFile.rescue(f, 42)
+        assertEquals(listOf("{broken one", "{broken bak"), first.map { it.readText() })
+        assertEquals(listOf("{broken two", "{broken bak"), second.map { it.readText() })
+        // (a name whose links still count, see MediaRefs.isSideFile)
+        assertEquals("p3.media.json.rescued-43", second.first().name)
+        // both are found again, and no further copy is made
+        assertEquals(second.map { it.name }, se.gendut.klipp.engine.SideFile.rescue(f, 42).map { it.name })
+        f.writeText("{broken one")
+        assertEquals(first.map { it.name }, se.gendut.klipp.engine.SideFile.rescue(f, 42).map { it.name })
+        assertEquals(3, tmp.root.list()!!.count { ".rescued-" in it })
+    }
+
+    /** What an interrupted copy left isn't taken for a kept one: its name isn't one whose links count. */
+    @Test fun anInterruptedRescueCopyIsNotTakenForAKeptOne() {
+        val f = File(tmp.root, "p3.media.json").apply { writeText("{broken") }
+        File(f.path + ".rescued-41.tmp").writeText("{broken")
+        assertEquals(listOf("p3.media.json.rescued-42"), se.gendut.klipp.engine.SideFile.rescue(f, 42).map { it.name })
+    }
+
+    /** A copy that fails leaves no temporary file: on a full storage it kept the last of the room. */
+    @Test fun aFailedCopyLeavesNoTemporaryFile() {
+        val from = File(tmp.root, "p4.fcproj").apply { writeText("timeline") }
+        // (a folder with something in it can't be replaced: the copy fails at its last step)
+        val to = File(tmp.root, "p4.fcproj.prev").apply { mkdirs(); File(this, "x").writeText("x") }
+        assertThrows(java.io.IOException::class.java) { DiskPairIo.copy(from, to) }
+        assertFalse(File(to.path + ".tmp").exists())
+        assertEquals("timeline", from.readText())
+    }
+
     /** F11: changes every half second still get saved – within the longest wait after the first one. */
     @Test fun anAutosaveWaitsAtMostTheLongestWait() {
         val pacing = se.gendut.klipp.engine.SavePacing

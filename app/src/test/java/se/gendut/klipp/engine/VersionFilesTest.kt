@@ -55,6 +55,16 @@ class VersionFilesTest {
         assertFalse(File(dir, "6.media.json").exists()); assertFalse(File(dir, "7.fcproj.part").exists())
     }
 
+    /** Versions made while the phone's clock was ahead stopped all new ones until it had caught up; they also go first. */
+    @Test fun aClockSetBackDoesntStopNewVersions() {
+        for (i in 7..9) assertTrue(VersionFiles.keep(dir, pf, mf, i * 1_000_000L, 600_000, 3))
+        assertTrue("the clock put right", VersionFiles.keep(dir, pf, mf, 2_000_000, 600_000, 3))
+        assertEquals(setOf(2_000_000L, 8_000_000L, 9_000_000L), VersionFiles.stamps(dir).toSet())
+        assertFalse("still not again within the interval", VersionFiles.keep(dir, pf, mf, 2_100_000, 600_000, 3))
+        assertTrue(VersionFiles.keep(dir, pf, mf, 3_000_000, 600_000, 3))
+        assertEquals(setOf(2_000_000L, 3_000_000L, 9_000_000L), VersionFiles.stamps(dir).toSet())
+    }
+
     /** Older versions go only once the new one is published – a failed keep prunes nothing. */
     @Test fun pruningAfterPublishing() {
         for (i in 1..3) VersionFiles.keep(dir, pf, mf, i * 1_000_000L, 600_000, 3)

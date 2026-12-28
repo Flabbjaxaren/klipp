@@ -67,6 +67,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -329,13 +330,14 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
     Box(Modifier.fillMaxSize().background(K.Bg).pointerInput(Unit) {}.testTag("projects")) {
         Column(Modifier.fillMaxSize().safeArea()) {
             Row(
-                Modifier.fillMaxWidth().height(64.dp).padding(start = 20.dp, end = 8.dp),
+                // (taller with large text: the name was cut)
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 20.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val q = query
                 if (selecting) {
                     HeaderButton(Ic.Close, stringResource(R.string.projectsscreen_cancel), Color.Transparent, Modifier.testTag("selectClose")) { endSelect() }
-                    Text(stringResource(R.string.projectsscreen_selected, picked.size), color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text(pluralStringResource(R.plurals.projectsscreen_selected, picked.size, picked.size), color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f))
                     PillButton(stringResource(R.string.projectsscreen_all), { picked = shown.map { it.id }.toSet() }, filled = false)
                     PillButton(stringResource(R.string.projectsscreen_delete), { if (picked.isNotEmpty()) deletingMany = true }, filled = true, enabled = picked.isNotEmpty(),
                         modifier = Modifier.testTag("deleteSelected"))
@@ -646,13 +648,15 @@ private fun rememberThumb(p: ProjectCard): ImageBitmap? {
 /** A project's picture: its thumbnail, or a film strip until it has one. Tap = open, long press = more. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectPicture(p: ProjectCard, corner: Int, modifier: Modifier, onOpen: () -> Unit, onMenu: () -> Unit, badges: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+private fun ProjectPicture(p: ProjectCard, corner: Int, modifier: Modifier, onOpen: () -> Unit, onMenu: () -> Unit, picked: Boolean? = null,
+                           badges: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
     val img = rememberThumb(p)
-    val label = stringResource(R.string.projectsscreen_open_named, p.name)
+    // (while several are chosen a tap chooses, it doesn't open: the name and whether it is chosen, for a screen reader)
+    val label = if (picked != null) p.name else stringResource(R.string.projectsscreen_open_named, p.name)
     Box(
         modifier.clip(RoundedCornerShape(corner.dp)).background(K.SurfaceHigh)
-            .combinedClickable(role = Role.Button, onClick = onOpen, onLongClick = onMenu)
-            .semantics { contentDescription = label }
+            .combinedClickable(role = if (picked != null) Role.Checkbox else Role.Button, onClick = onOpen, onLongClick = onMenu)
+            .semantics { contentDescription = label; if (picked != null) selected = picked }
             .testTag("project:${p.id}"),
     ) {
         if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -796,7 +800,7 @@ fun PackageFailedDialog(backend: ProjectsBackend) {
 private fun ProjectTile(p: ProjectCard, onOpen: () -> Unit, onMenu: () -> Unit, picked: Boolean? = null) {
     Column(Modifier.padding(bottom = 10.dp)) {
         val pic = Modifier.fillMaxWidth().aspectRatio(1.83f).then(if (picked == true) Modifier.border(3.dp, K.Primary, RoundedCornerShape(16.dp)) else Modifier)
-        ProjectPicture(p, 16, pic, onOpen, onMenu) {
+        ProjectPicture(p, 16, pic, onOpen, onMenu, picked) {
             // selected for deleting
             if (picked == true) Box(
                 Modifier.align(Alignment.Center).size(32.dp).clip(CircleShape).background(K.Primary),
@@ -807,12 +811,14 @@ private fun ProjectTile(p: ProjectCard, onOpen: () -> Unit, onMenu: () -> Unit, 
                 modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Scrim).padding(horizontal = 7.dp, vertical = 2.dp),
             )
         }
-        Row(Modifier.height(44.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+        // (two lines of large text are taller than the button beside them: the date was cut)
+        Row(Modifier.heightIn(min = 44.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).testTag("projectName:${p.id}")) {
                 Text(p.name, color = K.OnSurface, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(dateLabel(p.modified), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Box(
+            // (no menu while several are chosen: there the dots only chose the project, under a name that said "More")
+            if (picked == null) Box(
                 Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onMenu).testTag("projectMenu:${p.id}"),
                 contentAlignment = Alignment.Center,
             ) { Icon(Ic.MoreVert, stringResource(R.string.projectsscreen_more_for, p.name), tint = K.OnSurface, modifier = Modifier.size(20.dp)) }
@@ -1031,6 +1037,11 @@ fun ProjectSettingsDialog(
     // (the project's exact rate: only a rate picked here changes it – B01)
     var f by remember { mutableStateOf<Double?>(settingsFps(fps)) }
     var sr by remember { mutableStateOf(sampleRate) }
+    // the size typed: the project's own as it is, else as in New project – said when it can't be used (an empty width was
+    // saved as the old one, 9 as 16 and 99999 as 8192, without a word)
+    fun side(t: String, own: Int): Int? = t.toIntOrNull()?.takeIf { it == own || it in 16..8192 }
+    val typedW = side(w, width)
+    val typedH = side(h, height)
     AlertDialog(
         modifier = Modifier.aboveKeyboard(), properties = TypingDialog,
         onDismissRequest = onDismiss,
@@ -1044,6 +1055,8 @@ fun ProjectSettingsDialog(
                     TextInput(stringResource(R.string.projectsscreen_width), w, Modifier.weight(1f), stacked = true, number = true) { w = it.filter(Char::isDigit).take(5); preset = null }
                     TextInput(stringResource(R.string.projectsscreen_height), h, Modifier.weight(1f), stacked = true, number = true) { h = it.filter(Char::isDigit).take(5); preset = null }
                 }
+                if (typedW == null || typedH == null) Text(stringResource(R.string.projectsscreen_size_error), color = K.Error, fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp).testTag("sizeError"))
                 // the clips in the frame: a project setting, also for clips added later
                 Text(stringResource(R.string.projectsscreen_clips_title), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
                 androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1064,10 +1077,10 @@ fun ProjectSettingsDialog(
         } },
         confirmButton = {
             FlatTextButton(onClick = {
-                val ww = (w.toIntOrNull() ?: width).coerceIn(16, 8192) / 2 * 2
-                val hh = (h.toIntOrNull() ?: height).coerceIn(16, 8192) / 2 * 2
+                val ww = (typedW ?: width).coerceIn(16, 8192) / 2 * 2
+                val hh = (typedH ?: height).coerceIn(16, 8192) / 2 * 2
                 onApply(n.ifBlank { name }, ww, hh, f ?: fps, sr, fillSet)
-            }, modifier = Modifier.testTag("applySettings")) { Text(stringResource(R.string.projectsscreen_save)) }
+            }, enabled = typedW != null && typedH != null, modifier = Modifier.testTag("applySettings")) { Text(stringResource(R.string.projectsscreen_save)) }
         },
         dismissButton = { FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.projectsscreen_cancel)) } },
         containerColor = K.SurfaceHigh,

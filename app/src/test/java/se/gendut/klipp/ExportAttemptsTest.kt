@@ -10,6 +10,8 @@ import se.gendut.klipp.engine.ExportAttempts
 import se.gendut.klipp.engine.ExportSettings
 
 /** A15-F31: what the export tries again after a failure – and what it tells about it. */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class) // (Media3's ExportException reads the phone's clock)
+@org.robolectric.annotation.Config(sdk = [35])
 class ExportAttemptsTest {
     /**
      * The plan's settings for a 10-bit SDR file: HEVC Main10, with H.264 and HLG asked for (HLG refused: not every clip
@@ -50,6 +52,19 @@ class ExportAttemptsTest {
         assertEquals(1, tried.size)
         assertEquals("changed", o.result.exceptionOrNull()?.message)
         assertFalse(ExportAttempts.videoFailed(o.result.exceptionOrNull()))
+    }
+
+    /** A full disk isn't the encoder's or the tone mapping's fault: not encoded up to four times, never 8-bit in its place. */
+    @Test fun aFullDiskIsNotEncodedAgain() {
+        val full = androidx.media3.transformer.ExportException.createForUnexpected(
+            IllegalStateException("Failed to write sample", java.io.IOException("write failed: ENOSPC (No space left on device)")))
+        val (o, tried) = attempts(anyHdr = true) { Result.failure(full) }
+        assertEquals(1, tried.size)
+        assertFalse(o.eightBit || o.usedAlternateTone || o.tenBitRefused)
+        assertEquals(full, o.result.exceptionOrNull())
+        // 10 bits chosen by hand: not said to be what the phone couldn't do
+        val chosen = runBlocking { ExportAttempts.run(plan, tenBit = true, anyHdr = false, eightBitAllowed = false) { Result.failure<String>(full) } }
+        assertFalse(chosen.tenBitRefused)
     }
 
     @Test fun aLowBitRateIsNotSaidToBeZero() {

@@ -708,7 +708,7 @@ internal fun groupLift(vs: List<Double>, dv: Double, limits: ClosedFloatingPoint
 
 /** A typed value ("12,5", "−3", "40 %"): the number, or null. A decimal comma counts as a point; [unit] may follow. */
 internal fun parseKfNumber(text: String, unit: String = ""): Double? {
-    var t = text.trim().replace('\u2212', '-').replace(',', '.').replace(" ", "")
+    var t = plainDigits(text).trim().replace(" ", "")
     val u = unit.trim()
     if (u.isNotEmpty() && t.endsWith(u)) t = t.dropLast(u.length)
     if (t.isEmpty() || t == "-" || t == ".") return null

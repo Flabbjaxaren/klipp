@@ -339,6 +339,44 @@ class K75ControllerProjectsTest {
         assertTrue(fx.dir.listFiles()!!.any { it.name.startsWith("three.media.json") && ".rescued-" in it.name && it.readText() == "not json" })
     }
 
+    /** Listed as it opens: a damaged side file's backup has the name, the length and the clips. */
+    @Test fun aDamagedSideFilesProjectIsListedFromItsBackup() {
+        desk.openFilm()
+        fx.write("two", "Andra")
+        fx.side("two").copyTo(File(fx.side("two").path + ".bak"))
+        fx.side("two").writeText("{")
+        assertEquals("Andra", fx.controller.listProjects().single { it.id == "two" }.name)
+    }
+
+    /** With no whole side file nothing is made of the project, and nothing is written over the damaged one. */
+    @Test fun aProjectWithoutAWholeSideFileIsNeitherCopiedNorRenamed() {
+        desk.openFilm()
+        fx.write("two", "Andra")
+        fx.side("two").writeText("{\"media\":[{\"item\":1")
+        File(fx.side("two").path + ".bak").writeText("{\"me")
+        val before = files()
+        fx.messages.clear()
+        fx.run { duplicateProject("two") }
+        fx.run { renameProject("two", "Nytt") }
+        val why = Str.t(R.string.projectcontroller_side_broken)
+        assertEquals(listOf(Str.t(R.string.projectcontroller_duplicate_failed, why), Str.t(R.string.projectcontroller_rename_failed_reason, why)), fx.messages.toList())
+        assertEquals(before, files())
+        assertEquals("{\"media\":[{\"item\":1", fx.side("two").readText())
+        assertEquals(setOf("film", "two"), ids())
+    }
+
+    @Test fun aVersionWithADamagedSideFileMakesNoProject() {
+        desk.openFilm()
+        fx.call { save() }
+        val stamp = fx.controller.versions("film").single().stamp
+        File(fx.dir, "versions/film/$stamp.media.json").writeText("{")
+        val before = files()
+        fx.messages.clear()
+        fx.run { restoreVersion("film", stamp) }
+        assertEquals(listOf(Str.t(R.string.projectcontroller_version_failed, Str.t(R.string.projectcontroller_side_broken))), fx.messages.toList())
+        assertEquals(before, files())
+    }
+
     @Test fun aSaveCutOffBetweenItsFilesOpensAsBeforeIt() {
         desk.openFilm()
         fx.call { save() }

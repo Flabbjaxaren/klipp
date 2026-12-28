@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -532,7 +534,8 @@ fun SimpleSoundFx(p: ClipProps, backend: PropsBackend) {
 @Composable
 fun SwitchLine(title: String, hint: String?, on: Boolean, tag: String, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled, onClickLabel = title) { onChange(!on) }.padding(horizontal = 18.dp, vertical = 10.dp).testTag(tag),
+        // (one switch for a screen reader, as [SwitchRow])
+        Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(horizontal = 18.dp, vertical = 10.dp).testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -540,7 +543,7 @@ fun SwitchLine(title: String, hint: String?, on: Boolean, tag: String, enabled: 
             if (hint != null) Text(hint, color = K.OnSurfaceVar, fontSize = 12.sp)
         }
         Spacer(Modifier.size(12.dp))
-        androidx.compose.material3.Switch(on, onChange, enabled = enabled,
+        androidx.compose.material3.Switch(on, null, Modifier.minimumInteractiveComponentSize(), enabled = enabled,
             colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -2251,7 +2252,9 @@ internal fun LabelPicker(current: ClipLabel?, onPick: (ClipLabel?) -> Unit) {
     val none = stringResource(R.string.app_label_none)
     Box(
         Modifier.inViewWhen(current == null).size(44.dp).clip(CircleShape)
-            .clickable(onClickLabel = none) { onPick(null) }.testTag("label:none"),
+            // (a dot has no text: its name and whether it is the chosen one are said)
+            .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(null) }
+            .semantics { contentDescription = none; selected = current == null }.testTag("label:none"),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -2263,7 +2266,8 @@ internal fun LabelPicker(current: ClipLabel?, onPick: (ClipLabel?) -> Unit) {
         val name = stringResource(l.title)
         Box(
             Modifier.inViewWhen(l == current).size(44.dp).clip(CircleShape)
-                .clickable(onClickLabel = name) { onPick(l) }.testTag("label:${l.name}"),
+                .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(l) }
+                .semantics { contentDescription = name; selected = l == current }.testTag("label:${l.name}"),
             contentAlignment = Alignment.Center,
         ) {
             Box(

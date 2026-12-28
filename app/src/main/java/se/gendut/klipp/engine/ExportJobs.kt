@@ -217,7 +217,7 @@ object ExportJobs {
         val end = when {
             result?.isSuccess == true || published -> Status(p.id, p.name, Phase.SAVED, 100, message = Exporter.lastResult, uri = result?.getOrNull() ?: ExportGuard.file(c), soundMime = p.soundMime,
                 place = ExportPlace.labelOf(c, result?.getOrNull() ?: ExportGuard.file(c)))
-            result != null && error !is CancellationException -> Status(p.id, p.name, Phase.FAILED, message = error?.message ?: "")
+            result != null && error !is CancellationException -> Status(p.id, p.name, Phase.FAILED, message = ExportAttempts.failureText(error))
             else -> Status(p.id, p.name, Phase.CANCELLED, reason = reason ?: Reason.SERVICE_STOPPED)
         }
         if (end.phase == Phase.FAILED) {

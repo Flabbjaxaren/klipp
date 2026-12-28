@@ -43,10 +43,23 @@ internal object ExportAttempts {
     /**
      * [r] failed in making the file (not cancelled, not in saving it): another attempt may help. Not an invalid attempt of
      * the test builds' prototype (TimeMap): the export stops with its error – another attempt would be made in the
-     * baseline and saved as if the prototype had made it.
+     * baseline and saved as if the prototype had made it. Nor a full disk: every attempt writes a file as large, and
+     * the 8-bit one could be saved if room came meanwhile, though nothing was wrong with 10 bits.
      */
     fun retryable(r: Result<*>): Boolean = r.exceptionOrNull().let {
-        it != null && it !is kotlinx.coroutines.CancellationException && it !is SaveFailed && it !is SourceChangedException && !TimeMap.isInvalidAttempt(it)
+        it != null && it !is kotlinx.coroutines.CancellationException && it !is SaveFailed && it !is SourceChangedException && !TimeMap.isInvalidAttempt(it) && !outOfSpace(it)
+    }
+
+    /**
+     * What the user is told of the failure [e]: its own message, but a full disk in words where the message is the
+     * system's or Media3's ("Muxer error", the ENOSPC only in its cause). A message of Klipp's own with a full disk as its
+     * cause stays (e.g. that the finished file was kept in Klipp).
+     */
+    fun failureText(e: Throwable?): String {
+        val own = e?.message.orEmpty()
+        val full = e is se.gendut.klipp.engine.mix.ContinuousExport.NoRoom || outOfSpace(java.io.IOException(own)) ||
+            (e is androidx.media3.transformer.ExportException && outOfSpace(e))
+        return if (full) se.gendut.klipp.Str.t(se.gendut.klipp.R.string.projectcontroller_out_of_space) else own
     }
 
     /** [e] came from encoding or drawing the video – where 10 bits can be the reason (not the sound, the reading or the card). */
