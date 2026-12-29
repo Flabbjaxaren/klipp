@@ -1,0 +1,31 @@
+# Only the rules named here are checked. Findings from before a rule was added are in baseline.xml.
+
+complexity:
+  active: true
+  LongMethod:
+    active: true
+    threshold: 100
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 30
+  LargeClass:
+    active: true
+    threshold: 600
+
+empty-blocks:
+  active: true
+  EmptyCatchBlock:
+    active: true
+
+style:
+  active: true
+  UnusedPrivateMember:
+    active: true
+  UnusedPrivateProperty:
+    active: true
+
+console-reports:
+  active: true
+  exclude:
+    - 'ProjectStatisticsReport'
+    - 'ComplexityReport'

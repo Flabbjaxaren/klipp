@@ -222,6 +222,10 @@ replace an installed Klipp.
 - Coverage of the Kotlin tests (Kover): `./gradlew koverHtmlReportDebug koverLogDebug` runs the tests, prints the total
   and writes the report to `app/build/reports/kover/htmlDebug/index.html`. Use it to find untested areas; the percentage
   is not a target. The Rust and phone tests are not counted.
+- Size and complexity (detekt): `./gradlew detekt` fails on a new Kotlin function over 100 lines or with more than 30
+  branches, a class over 600 lines, an empty catch or unused private code. Split it, rather than add it to the list of
+  older ones in `tools/detekt/baseline.xml`. `./gradlew detektBaseline` rewrites that list: use it when one of those
+  was split, renamed or got other parameters.
 - GPU (on a connected phone): the film and the grade nodes rendered by the phone's GPU, as playback runs them, against
   the CPU path: `./gradlew connectedGpuTestAndroidTest`. They run in their own app (`se.gendut.klipp.gputest`), so
   the installed Klipp and its projects are never touched.
