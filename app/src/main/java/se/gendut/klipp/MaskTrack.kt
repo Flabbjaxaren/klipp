@@ -100,7 +100,7 @@ object MaskTrackService {
                     shape = if (base.shape == LayerMask.RECT) 2 else 1, cx = at?.srcX ?: base.cx, cy = at?.srcY ?: base.cy,
                     rx = (base.w / 2 / zoomed).coerceIn(0.01f, 0.5f), ry = (base.h / 2 / zoomed).coerceIn(0.01f, 0.5f),
                 )
-                val track = WindowTracker.track(ctx, uri, ref, lo, hi, win, { p -> scope.launch { if (ours()) progress = p } },
+                val track = WindowTracker.track(ctx, uri, ref, lo, hi, win, { p -> scope.launch { if (job === self && target != null) progress = p } },
                     onSample = { smp ->
                         samples += smp
                         if (smp.t >= ref) fwd.set(smp.t) else bwd.set(smp.t)

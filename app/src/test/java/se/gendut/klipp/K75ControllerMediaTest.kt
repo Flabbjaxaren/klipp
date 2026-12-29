@@ -1,6 +1,10 @@
 package se.gendut.klipp
 
+import android.content.Context
 import android.net.Uri
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -14,8 +18,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import se.gendut.klipp.engine.FolderIndex
-import java.io.File
+import se.gendut.klipp.engine.Stills
 
 /** Media in and out of the project: import, folders, marks, the source onto tracks, and missing files found again. */
 @RunWith(RobolectricTestRunner::class)
@@ -154,6 +162,7 @@ class K75ControllerMediaTest {
         assertFalse(fx.controller.busy)
     }
 
+    @Config(sdk = [35], shadows = [ProjectCoverageEngineShadow::class, HeldStillsShadow::class])
     @Test fun anImportBelongsToTheProjectItWasPickedIn() {
         desk.openFilm()
         fx.write("two", "Andra")
@@ -164,9 +173,20 @@ class K75ControllerMediaTest {
         assertEquals(emptyList<Long>(), made)
         assertEquals(listOf(Str.t(R.string.projectcontroller_import_elsewhere)), said())
         made = null
-        fx.run {
-            import(listOf(desk.own("a.mp4"))) { made = it }
-            openProject("two")
+        val gate = CountDownLatch(1)
+        HeldStillsShadow.passed = false
+        HeldStillsShadow.testThread = Thread.currentThread()
+        HeldStillsShadow.gate = gate
+        try {
+            fx.run {
+                import(listOf(desk.own("a.mp4"))) { made = it }
+                openProject("two").invokeOnCompletion { gate.countDown() }
+            }
+            assertTrue("file check held until the project switch", HeldStillsShadow.passed)
+        } finally {
+            gate.countDown()
+            HeldStillsShadow.gate = null
+            HeldStillsShadow.testThread = null
         }
         assertEquals(emptyList<Long>(), made)
         assertTrue(Str.t(R.string.projectcontroller_import_elsewhere) in said())
@@ -485,3 +505,27 @@ class K75ControllerMediaTest {
 }
 
 private typealias ProjectControllerEdit = se.gendut.klipp.engine.ProjectController.() -> Unit
+
+@Implements(value = Stills::class, isInAndroidSdk = false)
+class HeldStillsShadow {
+    @Implementation
+    fun isImage(context: Context, uri: Uri?, name: String?): Boolean {
+        val held = gate
+        if (held != null && name == "a.mp4") {
+            val opened = held.await(10, TimeUnit.SECONDS)
+            passed = opened && Thread.currentThread() !== testThread
+        }
+        return Shadow.directlyOn<Boolean, Stills>(
+            Stills, Stills::class.java, "isImage",
+            ClassParameter.from(Context::class.java, context),
+            ClassParameter.from(Uri::class.java, uri),
+            ClassParameter.from(String::class.java, name),
+        )
+    }
+
+    companion object {
+        @Volatile var gate: CountDownLatch? = null
+        @Volatile var testThread: Thread? = null
+        @Volatile var passed = false
+    }
+}

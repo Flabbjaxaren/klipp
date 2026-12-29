@@ -1,5 +1,6 @@
 package se.gendut.klipp
 
+import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,6 +19,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import se.gendut.klipp.engine.ClipGrade
@@ -154,6 +156,7 @@ class ColorPanelLayoutTest {
         // a slider let go: nothing moves under the finger – not the sliders (the "computing" mark has its own room), not
         // the parts after the one that came into use (its dot lies in the pill's margin)
         tap("filmsec:negative")
+        val couplers = gs.of(1).nodes[0].film!!.couplers
         val slider = rule.onNodeWithTag("prop:filmDir").getUnclippedBoundsInRoot()
         val next = rule.onNodeWithTag("filmsec:halation", useUnmergedTree = true).getUnclippedBoundsInRoot()
         rule.onNodeWithTag("film:baking").assertDoesNotExist()
@@ -161,15 +164,25 @@ class ColorPanelLayoutTest {
         rule.waitForIdle(); rule.mainClock.advanceTimeBy(600)
         has("film:baking")
         assertEquals("the slider stays where it was", slider.top, rule.onNodeWithTag("prop:filmDir").getUnclippedBoundsInRoot().top)
-        // (the change lands after its table is baked: put in the node here)
-        gs.set(1, gs.of(1).let { g -> g.copy(nodes = g.nodes.map { it.copy(film = it.film?.copy(couplers = 0.5f)) }) })
-        rule.waitForIdle(); rule.mainClock.advanceTimeBy(600)
+        // A virtual animation clock cannot finish the table being calculated on a worker.
+        fun awaitFilm(ready: (se.gendut.klipp.engine.Film) -> Boolean) {
+            rule.waitUntil(30_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                gs.of(1).nodes[0].film?.let(ready) == true && gs.live == null
+            }
+            rule.waitForIdle()
+        }
+        awaitFilm { it.couplers != couplers }
+        val adjusted = gs.of(1).nodes[0].film!!
         has("filmsec:negative:changed")
         assertEquals("the next part stays where it was", next.left, rule.onNodeWithTag("filmsec:halation", useUnmergedTree = true).getUnclippedBoundsInRoot().left)
         tap("filmsec:stock")
         // the paper is chosen from a list on its row
         tapIn("film:print"); has("film:print:menu"); shot("7b_film_papper")
-        rule.onNodeWithTag("film:print:kodak_portra_endura").performClick(); rule.waitForIdle()
+        val paper = se.gendut.klipp.engine.Spektra.printsFor(adjusted.film).first { it.id != adjusted.print }.id
+        rule.onNodeWithTag("film:print:$paper").performScrollTo().performClick()
+        awaitFilm { it.print == paper }
+        assertEquals(adjusted.couplers, gs.of(1).nodes[0].film!!.couplers, 0f)
         for (k in listOf("camera", "negative", "halation", "grain", "print", "scanner")) { tap("filmsec:$k"); shot("7c_film_$k") }
         // the film switched off (here: the node loses its film, as when another clip is chosen): the switch's knob springs
         // back past its end – frame by frame, nothing may go under zero (a negative padding stopped the app)

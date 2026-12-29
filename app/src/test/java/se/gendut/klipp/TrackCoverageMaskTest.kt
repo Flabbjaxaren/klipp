@@ -88,6 +88,8 @@ class TrackCoverageMaskTest {
         assertTrue(MaskTrackService.done)
         assertEquals(1L, MaskTrackService.lastClip)
         assertNull(MaskTrackService.progress)
+        pass(1000)
+        assertNull(MaskTrackService.progress)
         assertEquals("the playhead is back where it was", 1f, shown.last(), 0f)
         assertAllClosed()
     }
@@ -171,6 +173,7 @@ class TrackCoverageMaskTest {
             assertFalse(mask().animated)
             assertEquals(0, steps)
             pass(1000)
+            assertNull(MaskTrackService.progress)
             assertNull(gs.live)
             assertAllClosed()
         }
