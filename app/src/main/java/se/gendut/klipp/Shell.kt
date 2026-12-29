@@ -737,7 +737,10 @@ internal fun EditPage(
             val behindHeld = remember { IntArray(1) }
             val behind = if (motion.on && placing == null) Modifier.writeSettled(motion, behindHeld) { true } else Modifier
             // (the transcript ends above the dock: none of its words or buttons lie under the floating bar)
-            if (inTranscript) transcript!!(Modifier.fillMaxSize().padding(bottom = bar))
+            if (inTranscript) {
+                RemovalsAtOnce(state)
+                transcript!!(Modifier.fillMaxSize().padding(bottom = bar))
+            }
             // simple mode: the film as one strip of clips (SimpleStrip.kt) – the same clips, edits and undo steps
             else if (state.simple && placing == null) SimpleStrip(state, behind.fillMaxSize().padding(bottom = bar))
             else Timeline(state, tool, behind.fillMaxSize().padding(bottom = placing?.bottom ?: 0.dp), placing?.placement)
