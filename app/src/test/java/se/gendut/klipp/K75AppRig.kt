@@ -106,7 +106,11 @@ class K75AppGlobals : ExternalResource() {
     override fun after() = try { putBack() } finally { strApp = strings }
 }
 
-/** Klipp's whole screen in a test: with [film]'s real controller, or the prototype without one. */
+/**
+ * Klipp's whole screen in a test: with [film]'s real controller, or the prototype without one. With a controller there is a
+ * real player, so [rule] comes from junit4.v2: the older rule runs effects unconfined, on whatever thread woke them, where
+ * the phone always brings them back to the main thread (see AppEffectThreadTest).
+ */
 class K75AppRig(val rule: ComposeContentTestRule, private val activity: () -> ComponentActivity, private val film: ProjectCoverageFixture? = null) {
     val ui = AppUi()
     /** Every message the app showed, in order. */
