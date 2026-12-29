@@ -726,6 +726,17 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
         fun delete() = GLES20.glDeleteProgram(id)
     }
 
+    /**
+     * The node's key this frame ([NodeKeyLink]: its window/qualifier); none = the film applies everywhere. The sampler
+     * gets its own unit also without a key ([input] stands in, unread): a program keeps its uniforms, so uKey would stay
+     * on the unit of the last frame with a key, which the next table then takes – a sampler3D there makes the draw fail.
+     */
+    private fun bindKey(p: Prog, link: NodeKeyLink?, input: Int) {
+        val k = link?.key()
+        p.i1("uUseKey", if (k != null) 1 else 0)
+        p.tex("uKey", GLES20.GL_TEXTURE_2D, k ?: input)
+    }
+
     /** A float image to render into. */
     private class Tex(val w: Int, val h: Int) {
         val id: Int = GlUtil.createTexture(w, h, true)
@@ -819,9 +830,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 prog.i1("uWideFilm", if (wide) curve else 0)
                 prog.i1("uPass", if (film.effectsOnly) 1 else 0)
                 prog.f1("uMix", (now?.mix ?: fixedMix).coerceIn(0f, 1f))
-                val k = link?.key()
-                prog.i1("uUseKey", if (k != null) 1 else 0)
-                if (k != null) prog.tex("uKey", GLES20.GL_TEXTURE_2D, k)
+                bindKey(prog, link, inputTexId)
                 prog.f1("uLutN", lutN.toFloat())
                 GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
                 GLES20.glEnableVertexAttribArray(0)
@@ -844,12 +853,6 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                   private val refShort: Int = 0, private val fixedMix: Float = 1f,
                   private val link: se.gendut.klipp.engine.NodeKeyLink? = null,
                   private val wide: Boolean = false, private val curve: Int = 1) : BaseGlShaderProgram(useHdr, 1) {
-        /** The node's key texture this frame (its window/qualifier); none = the film applies everywhere. */
-        private fun bindKey(p: Prog) {
-            val k = link?.key()
-            p.i1("uUseKey", if (k != null) 1 else 0)
-            if (k != null) p.tex("uKey", GLES20.GL_TEXTURE_2D, k)
-        }
         /** The node's mix now (playback: the node's live values, so the slider works while it is dragged). */
         private fun mixNow(): Float = ((live?.let { LiveGrades.get(it) }?.mix) ?: fixedMix).coerceIn(0f, 1f)
         private val expose = Prog(EXPOSE)
@@ -1257,7 +1260,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 p.i1("uWideFilm", if (wide) curve else 0)
                 p.i1("uPass", if (film.effectsOnly) 1 else 0)
                 p.f1("uMix", mixNow())
-                bindKey(p)
+                bindKey(p, link, inputTexId)
                 p.f1("uLutN", Spektra.composite(null, 0f, film).size.toFloat())
                 draw()
                 GlUtil.checkGlError()
@@ -1432,7 +1435,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 final.i1("uWideFilm", if (wide) curve else 0)
                 final.tex("uA", GLES20.GL_TEXTURE_2D, inputTexId)
                 final.f1("uMix", mixNow())
-                bindKey(final)
+                bindKey(final, link, inputTexId)
                 final.i1("uKeep", if (s.f.effectsOnly) 1 else 0)
                 // every sampler gets its own unit even when unused: an unbound sampler3D would share unit 0 with a
                 // sampler2D, and then the draw fails (the film fell back to color only)

@@ -141,4 +141,51 @@ class FilmGpuTest {
         assertTrue("the film does color where it applies: ${diff(everywhere, image)}", diff(everywhere, image).first > 0.02f)
         link.release(); p.release()
     }
+
+    /**
+     * The node's window switched on and off while it plays, in one and the same program: the frames without a key are the
+     * first one again. The key's sampler kept the unit of the last keyed frame, which the film's 3D table then took: the
+     * draw failed and the film was color only from there on.
+     */
+    @Test fun aKeySwitchedOnAndOffKeepsTheFilm() {
+        val input = upload(image)
+        for (f in listOf(Film(grain = false), Film(grain = false, effectsOnly = true))) {
+            val what = if (f.effectsOnly) "effects only" else "whole film"
+            val link = se.gendut.klipp.engine.NodeKeyLink()
+            val p = FilmGl.Program(f, null, false, link = link).also { it.configure(w, h) }
+            val first = draw(p, input)
+            assertTrue("$what, first frame: fell back to color only", !p.usingColorOnly)
+            repeat(2) { round ->
+                keyLeftHalf(link)
+                val keyed = draw(p, input)
+                assertTrue("$what, key on $round: fell back to color only", !p.usingColorOnly)
+                assertTrue("$what, key on $round: the film where the key is", maxDiff(keyed, first, 0 until w / 2) < 0.006f)
+                assertTrue("$what, key on $round: the picture untouched outside it", maxDiff(keyed, image, w / 2 until w) < 0.01f)
+                link.clear()
+                val after = draw(p, input)
+                assertTrue("$what, key off $round: fell back to color only", !p.usingColorOnly)
+                assertTrue("$what, key off $round: the first frame again", maxDiff(after, first, 0 until w) < 0.006f)
+            }
+            link.release(); p.release()
+        }
+    }
+
+    /** This frame's key: the film on the left half of the picture only. */
+    private fun keyLeftHalf(link: se.gendut.klipp.engine.NodeKeyLink) {
+        android.opengl.GLES20.glBindFramebuffer(android.opengl.GLES20.GL_FRAMEBUFFER, link.target(w, h))
+        android.opengl.GLES20.glClearColor(0f, 0f, 0f, 1f)
+        android.opengl.GLES20.glClear(android.opengl.GLES20.GL_COLOR_BUFFER_BIT)
+        android.opengl.GLES20.glEnable(android.opengl.GLES20.GL_SCISSOR_TEST)
+        android.opengl.GLES20.glScissor(0, 0, w / 2, h)
+        android.opengl.GLES20.glClearColor(1f, 1f, 1f, 1f)
+        android.opengl.GLES20.glClear(android.opengl.GLES20.GL_COLOR_BUFFER_BIT)
+        android.opengl.GLES20.glDisable(android.opengl.GLES20.GL_SCISSOR_TEST)
+    }
+
+    /** The largest difference within the [columns]. */
+    private fun maxDiff(a: FloatArray, b: FloatArray, columns: IntRange): Float {
+        var m = 0f
+        for (y in 0 until h) for (x in columns) for (c in 0..2) { val i = (y * w + x) * 3 + c; m = maxOf(m, abs(a[i] - b[i])) }
+        return m
+    }
 }
