@@ -991,15 +991,20 @@ private fun KlippAppContent(
         var rendering: kotlinx.coroutines.Job? = null
         // (the render belongs to this effect, not to one round of recomputing: closing the project ends it)
         val renderScope = this
+        val track = se.gendut.klipp.engine.RenderCache.RequestTrack()
         androidx.compose.runtime.snapshotFlow {
             // (not the render's own revision: a finished chunk would then cancel rendering of the next)
-            listOf(controller.revision, gs.revision, se.gendut.klipp.engine.TransitionLooks.blur.toMap(), se.gendut.klipp.engine.RenderCache.renderAll, se.gendut.klipp.engine.RenderCache.renderRange, se.gendut.klipp.engine.RenderCache.slowRevision,
+            listOf(controller.revision, gs.revision, se.gendut.klipp.engine.TransitionLooks.blur.toMap(), se.gendut.klipp.engine.RenderCache.renderAll, se.gendut.klipp.engine.RenderCache.renderRange, se.gendut.klipp.engine.RenderCache.request, se.gendut.klipp.engine.RenderCache.slowRevision,
                 se.gendut.klipp.engine.RenderCache.cleared, se.gendut.klipp.engine.RenderCache.halted, se.gendut.klipp.engine.RenderCache.auto,
                 se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.RenderCache.hold,
                 // a proxy finished (or was made again in another format): the chunks from it have other keys and are rendered again
                 se.gendut.klipp.engine.Proxies.revision,
                 // a source's shape known: what is covered (StackCover) is no stack to render
                 se.gendut.klipp.engine.CoverSizes.revision,
+                // a source's size known: it is in the chunks' keys (rendered under the old key, playback would not find the file)
+                se.gendut.klipp.engine.SourceSizes.revision,
+                // a request goes on without a part that failed, or tries the parts passed over again
+                se.gendut.klipp.engine.RenderCache.relisted,
                 // the look over stacked layers without the screen effect: the stacked parts are needed rendered (A15-F32)
                 se.gendut.klipp.engine.LookOrder.rendersStack(playback?.look))
         }.debounce(1200).collectLatest {
@@ -1007,10 +1012,11 @@ private fun KlippAppContent(
             val grades = HashMap(gs.grades)
             // (the transitions' blur as the chunks are keyed: rendered with that, not with what it is by then)
             val side = se.gendut.klipp.engine.ProjectSide.frozen()
-            val chunks = runCatching {
+            val planned = runCatching {
                 se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, controller::uriOf, blur = side.blurOf)
                     ?.let { p -> se.gendut.klipp.engine.RenderCache.chunks(p, { id -> grades[id] }, controller::uriOf, snap.fps, se.gendut.klipp.engine.VideoPipeline.renderShortFor(p.width, p.height)) }
-            }.getOrNull().orEmpty()
+            }
+            val chunks = planned.getOrNull().orEmpty()
             se.gendut.klipp.engine.RenderCache.states = chunks.map { se.gendut.klipp.engine.RenderCache.ChunkState(it.a, it.b, se.gendut.klipp.engine.RenderCache.isReady(it), it.heavy || se.gendut.klipp.engine.RenderCache.isSlow(it)) }
             // every transition between two clips: playback shows it only pre-rendered (a cut until then, see
             // RenderCache.playPlan) – they come first, the one nearest the playhead first; so do the spans where more video
@@ -1023,7 +1029,26 @@ private fun KlippAppContent(
                 (if (se.gendut.klipp.engine.LookOrder.rendersStack(playback?.look)) se.gendut.klipp.engine.RenderCache.stackWindows(snap, controller::uriOf, cover) else emptyList())
             val all = se.gendut.klipp.engine.RenderCache.renderAll
             val range = se.gendut.klipp.engine.RenderCache.renderRange
+            val request = se.gendut.klipp.engine.RenderCache.request
+            track.begin(if (all) request else null)
             fun asked(c: se.gendut.klipp.engine.RenderCache.Chunk) = all && (range == null || (c.a < range.endInclusive - 1e-6 && c.b > range.start + 1e-6))
+            // (what was asked for is made, or said to have failed – with the details in the log; a newer request is left alone)
+            fun rendered() { if (se.gendut.klipp.engine.RenderCache.endRequest(request)) toaster.show(Str.t(if (range != null) R.string.app_selection_rendered else R.string.app_timeline_rendered)) }
+            fun giveUp(why: Int, details: String) {
+                if (!se.gendut.klipp.engine.RenderCache.endRequest(request)) return
+                se.gendut.klipp.CrashReport.note("pre-render: request ended – $details")
+                val text = Str.t(why)
+                se.gendut.klipp.engine.RenderCache.failure = text
+                toaster.show(Str.t(R.string.app_render_failed, text))
+            }
+            val wantedParts = chunks.filter { asked(it) }
+            if (all && wantedParts.isEmpty()) {
+                val e = planned.exceptionOrNull()
+                if (e != null) {
+                    android.util.Log.w("Klipp", "pre-render: no plan", e)
+                    giveUp(R.string.app_render_no_plan, "the plan failed: ${se.gendut.klipp.engine.causesOf(e)}")
+                } else giveUp(R.string.app_render_nothing, "nothing to render in ${range ?: "the timeline"}: ${if (planned.getOrNull() == null) "no plan" else "${chunks.size} parts"}")
+            }
             val auto = se.gendut.klipp.engine.RenderCache.auto
             val head = state.playhead.toDouble()
             fun inTransition(c: se.gendut.klipp.engine.RenderCache.Chunk) = windows.any { w -> c.a < w.endInclusive - 1e-6 && c.b > w.start + 1e-6 }
@@ -1031,15 +1056,19 @@ private fun KlippAppContent(
             // (stopping with the render chip stops only the optional rendering – the transitions are needed for playback)
             val optional = !se.gendut.klipp.engine.RenderCache.halted
             val todo = chunks.filter { c ->
-                !se.gendut.klipp.engine.RenderCache.hold &&
+                !se.gendut.klipp.engine.RenderCache.hold && !track.leaves(c.hash, asked(c)) &&
                     !se.gendut.klipp.engine.RenderCache.isReady(c) && (inTransition(c) || (optional && (asked(c) || (auto && c.heavy) || se.gendut.klipp.engine.RenderCache.isSlow(c))))
             }.sortedWith(compareBy({ !inTransition(it) && !se.gendut.klipp.engine.RenderCache.isSlow(it) }, { distance(it) }))
             se.gendut.klipp.engine.RenderCache.wanted = todo.map { it.hash }.toSet()
-            se.gendut.klipp.engine.RenderCache.generation++
+            val gen = ++se.gendut.klipp.engine.RenderCache.generation
             // the render under way: its chunk finishes (or stops, if no longer wanted), then the new list takes over
             rendering?.join()
             if (todo.isEmpty()) {
-                if (all) { se.gendut.klipp.engine.RenderCache.renderAll = false; se.gendut.klipp.engine.RenderCache.renderRange = null }
+                if (all) {
+                    val undone = wantedParts.count { !se.gendut.klipp.engine.RenderCache.isReady(it) }
+                    // (with an empty list parts are left only when rendering is held, see todo)
+                    if (undone == 0) rendered() else giveUp(R.string.app_render_held, "$undone parts left, rendering is held")
+                }
                 // finished chunks not yet joined (e.g. after a change in the middle of a rendered stretch)
                 val before = se.gendut.klipp.engine.RenderCache.usedFiles(chunks)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { se.gendut.klipp.engine.RenderCache.joinRuns(chunks) }
@@ -1053,6 +1082,7 @@ private fun KlippAppContent(
             rendering = renderScope.launch {
                 se.gendut.klipp.engine.RenderCache.failure = null
                 val r = se.gendut.klipp.engine.RenderCache.render(context, snap, controller::uriOf, grades, todo, canWork = { !state.playing && !se.gendut.klipp.engine.BackgroundWork.held }, side = side) {
+                    if (se.gendut.klipp.engine.RenderCache.isCurrent(request)) track.made(se.gendut.klipp.engine.RenderCache.lastPart)
                     se.gendut.klipp.engine.RenderCache.states = chunks.map { se.gendut.klipp.engine.RenderCache.ChunkState(it.a, it.b, se.gendut.klipp.engine.RenderCache.isReady(it), it.heavy || se.gendut.klipp.engine.RenderCache.isSlow(it)) }
                     // into playback only once it's stopped (a rebuild during playback stutters)
                     scope.launch { androidx.compose.runtime.snapshotFlow { state.playing }.first { !it }; se.gendut.klipp.engine.RenderCache.bump() }
@@ -1061,8 +1091,14 @@ private fun KlippAppContent(
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     se.gendut.klipp.CrashReport.note("pre-render failed: ${se.gendut.klipp.engine.causesOf(e)}")
                     android.util.Log.w("Klipp", "pre-render failed", e)
-                    se.gendut.klipp.engine.RenderCache.renderAll = false
-                    se.gendut.klipp.engine.RenderCache.renderRange = null
+                    // (only this render's own request: one made while needed parts were rendered is still to be done. A needed
+                    // part that failed doesn't take the parts asked for with it – a full disk stops them all. With a newer list
+                    // waiting, that one tries again and answers for the request)
+                    if (all && se.gendut.klipp.engine.RenderCache.isCurrent(request) && se.gendut.klipp.engine.RenderCache.generation == gen) {
+                        val own = todo.filter { asked(it) }.mapTo(HashSet()) { it.hash }
+                        if (!se.gendut.klipp.engine.outOfSpace(e) && track.goesOnWithout(se.gendut.klipp.engine.RenderCache.lastPart, own)) se.gendut.klipp.engine.RenderCache.relist()
+                        else se.gendut.klipp.engine.RenderCache.endRequest(request)
+                    }
                     se.gendut.klipp.engine.RenderCache.failure = se.gendut.klipp.engine.RenderCache.reasonOf(e)
                     // (without the codec's whole configuration: that is in the log)
                     toaster.show(Str.t(R.string.app_render_failed, se.gendut.klipp.engine.RenderCache.reasonOf(e)))
@@ -1073,10 +1109,15 @@ private fun KlippAppContent(
                     scope.launch { androidx.compose.runtime.snapshotFlow { state.playing }.first { !it }; se.gendut.klipp.engine.RenderCache.bump() }
                 }
                 // (a render that left the rest to a newer timeline has not finished it)
-                if (r.isSuccess && all && todo.all { se.gendut.klipp.engine.RenderCache.isReady(it) }) {
-                    se.gendut.klipp.engine.RenderCache.renderAll = false
-                    se.gendut.klipp.engine.RenderCache.renderRange = null
-                    toaster.show(Str.t(if (range != null) R.string.app_selection_rendered else R.string.app_timeline_rendered))
+                if (r.isSuccess && all && se.gendut.klipp.engine.RenderCache.isCurrent(request) && se.gendut.klipp.engine.RenderCache.generation == gen) {
+                    val undone = wantedParts.filterNot { se.gendut.klipp.engine.RenderCache.isReady(it) }.mapTo(HashSet()) { it.hash }
+                    if (undone.isEmpty()) rendered()
+                    else {
+                        // parts were passed over (or trimmed away) and no newer list took over: once more, then said – not left
+                        // waiting for good
+                        if (track.goesOnUnfinished(undone)) se.gendut.klipp.engine.RenderCache.relist()
+                        else giveUp(R.string.app_render_incomplete, "${undone.size} of ${wantedParts.size} parts left, ${r.getOrDefault(0)} made in the last try")
+                    }
                 }
             }
             rendering.join()
@@ -1174,6 +1215,7 @@ private fun KlippAppContent(
             se.gendut.klipp.engine.ProjectChannelLayouts.load(o.optJSONObject("channelLayouts"))
             controller.applyChannelLayouts()
             se.gendut.klipp.engine.RenderCache.renderAll = false
+            se.gendut.klipp.engine.RenderCache.renderRange = null
             se.gendut.klipp.engine.RenderCache.halted = false
             se.gendut.klipp.engine.TransitionLooks.load(o.optJSONObject("transitionBlur"))
             se.gendut.klipp.engine.ProjectMatte.load(o.optJSONObject("matte"))
@@ -2039,7 +2081,7 @@ private fun KlippAppContent(
                     extra = {
                         MatteSection(matte, state.playhead) { matte = it }
                         PresetRow(stringResource(R.string.app_render_timeline), stringResource(R.string.app_render_timeline_hint), false) {
-                            showSettings = false; se.gendut.klipp.engine.RenderCache.halted = false; se.gendut.klipp.engine.RenderCache.renderAll = true
+                            showSettings = false; se.gendut.klipp.engine.RenderCache.halted = false; se.gendut.klipp.engine.RenderCache.renderRange = null; se.gendut.klipp.engine.RenderCache.renderAll = true
                         }
                         // (rendering automatically and deleting renders apply to every project: they are in the app's settings)
                         PresetRow(stringResource(R.string.app_app_settings), stringResource(R.string.app_render_defaults_hint), false) { showSettings = false; showAppSettings = true }

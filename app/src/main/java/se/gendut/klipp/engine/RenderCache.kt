@@ -86,8 +86,18 @@ object RenderCache {
         context.getSharedPreferences("klipp", Context.MODE_PRIVATE).edit().putBoolean("renderAuto", on).apply()
     }
 
-    /** "Render timeline": all chunks that are not ready get rendered (once; reset when done). */
-    var renderAll by mutableStateOf(false)
+    /** Which request [renderAll] stands for: rises each time it is asked for, also for the same stretch again. */
+    var request by mutableIntStateOf(0)
+        private set
+    private var requested by mutableStateOf(false)
+
+    /**
+     * "Render timeline": all chunks that are not ready get rendered (once; reset when done). Setting it is a new
+     * [request] – [renderRange] is set before it.
+     */
+    var renderAll: Boolean
+        get() = requested
+        set(v) { if (v) request++; requested = v }
 
     /**
      * Chunks the live preview did not keep up with (PlaybackMargin: late or dropped frames while playing), by key: rendered
@@ -101,6 +111,69 @@ object RenderCache {
 
     /** With [renderAll]: only the chunks within this stretch (s) – the selected clips' (the render chip's "Render selection"). */
     var renderRange by mutableStateOf<ClosedFloatingPointRange<Double>?>(null)
+
+    /** Whether request [n] is still the one asked for: not over, not stopped, and no other made since. */
+    internal fun isCurrent(n: Int): Boolean = renderAll && request == n
+
+    /**
+     * Request [n] is over – unless another one was made meanwhile, be it for the same stretch: a render that ends late
+     * must not take away what was asked for after it began. Whether it was still the one asked for.
+     */
+    internal fun endRequest(n: Int): Boolean {
+        if (!isCurrent(n)) return false
+        renderAll = false
+        renderRange = null
+        return true
+    }
+
+    /** Rises when a request goes on with a new list although nothing in the timeline changed (see [RequestTrack]). */
+    var relisted by mutableIntStateOf(0)
+        private set
+    internal fun relist() { relisted++ }
+
+    /** The part the latest render was on (its key; null: it hadn't come to one) – after a failure, the one that failed. */
+    @Volatile internal var lastPart: String? = null
+        private set
+
+    /**
+     * Whether a request goes on after a render that didn't finish it (main thread). The needed parts (transitions, stacks)
+     * come first: one of them failing ended the request before its own parts were begun, at every press. And a part passed
+     * over (its proxy just changed, its picture couldn't be built) left the request waiting for good. Every way on is
+     * bounded: a failed part is passed over once, a part left undone is tried once more, and one that was made and is gone
+     * again (the cache is full) isn't made a second time.
+     */
+    internal class RequestTrack {
+        private val passed = HashSet<String>()
+        private val left = HashSet<String>()
+        private val made = HashSet<String>()
+        private var on: Int? = null
+
+        /** A new list is made for [request] (null: none): with none, or another one, what is known of the last is forgotten. */
+        fun begin(request: Int?) {
+            if (request != null && request == on) return
+            passed.clear(); left.clear(); made.clear(); on = request
+        }
+
+        /** The part [hash] was rendered during this request. */
+        fun made(hash: String?) { if (hash != null) made += hash }
+
+        /** The part [hash] failed during this request, and isn't one of those asked for: left until the request is over. */
+        fun leaves(hash: String, asked: Boolean): Boolean = !asked && hash in passed
+
+        /** The part [failed] failed: whether the parts [asked] for are still to be tried without it. */
+        fun goesOnWithout(failed: String?, asked: Set<String>): Boolean =
+            failed != null && asked.isNotEmpty() && failed !in asked && passed.add(failed)
+
+        /**
+         * A render ended well but the parts [undone] of those asked for aren't there: whether to try them once more. Not
+         * when one of them was left before, or was made already – however many others were made meanwhile.
+         */
+        fun goesOnUnfinished(undone: Set<String>): Boolean {
+            if (undone.any { it in left || it in made }) return false
+            left += undone
+            return true
+        }
+    }
 
     /** The chunks' state for the timeline's render bar: (from, to, ready, needs rendering). */
     var states by mutableStateOf<List<ChunkState>>(emptyList())
@@ -389,14 +462,42 @@ object RenderCache {
         // it put a keyframe at the cut – the picture there stood one display refresh too long on the vivo, every time,
         // though the frames went out evenly)
         val inside = plan.layers.flatMap { l -> l.segs.flatMap { sg -> sg.windows + listOfNotNull(sg.fx) } }.map { it.t0 to it.t1 }.distinct()
-        val e = edges.filter { it >= plan.origin - 1e-9 && it <= plan.total + 1e-9 }
+        val slot = { x: Double -> if (fps <= 0.0 || x <= plan.origin + 1e-9) x else minOf(plan.total, Math.ceil(x * fps - 1e-6) / fps) }
+        val grid = edges.filter { it >= plan.origin - 1e-9 && it <= plan.total + 1e-9 }
             .filter { x -> inside.none { (t0, t1) -> x > t0 + 1e-6 && x < t1 - 1e-6 } }
-            .map { x -> if (fps <= 0.0 || x <= plan.origin + 1e-9) x else minOf(plan.total, Math.ceil(x * fps - 1e-6) / fps) }
-            .distinct().sorted().toMutableList()
-        // too-short chunks: the edge is removed (the chunk merges with the one before)
-        var i = 1
-        while (i < e.size) {
-            if (e[i] - e[i - 1] < MIN_CHUNK && e.size > 2) { if (i == e.size - 1) e.removeAt(i - 1) else e.removeAt(i) } else i++
+            .map(slot).distinct().sorted()
+        // a too-short stretch merges with the one after it (the last one with the one before) – but with the one before
+        // when it is the end of that one's own clip: V2 ending three frames before a cut on V1 left a stretch that was
+        // merged over the cut, and a grade on the clip after the cut made the frames before it again.
+        // A transition (dissolves and fades too) going on past the stretch's end keeps it with the one after: its pictures
+        // stay in one chunk. One that is over by then is whole in the chunk before (V2 fading out up to three frames before
+        // the cut), and one that begins at the stretch's end begins the next chunk. The stretches are asked about in time order, so the transitions and each layer's segments are gone through once
+        val moves = plan.layers.flatMap { l -> l.segs.flatMap { sg -> sg.windows.map { it.t0 to it.t1 } + listOfNotNull(sg.fx?.let { it.t0 to it.t1 }, sg.ramp?.let { it.t0 to it.t1 }) } }
+            .map { (t0, t1) -> slot(t0) to slot(t1) }.sortedBy { it.first }
+        var nextMove = 0
+        var movesEnd = Double.NEGATIVE_INFINITY
+        val segAt = IntArray(plan.layers.size)
+        /** Whether the lowest clip seen at [a] began before it and ends at [b], with no transition on any layer going on across [b]. */
+        fun endsItsClip(a: Double, b: Double): Boolean {
+            while (nextMove < moves.size && moves[nextMove].first < b - 1e-6) movesEnd = maxOf(movesEnd, moves[nextMove++].second)
+            if (movesEnd > b + 1e-6) return false
+            for (li in plan.layers.indices.reversed()) {
+                val segs = plan.layers[li].segs
+                while (segAt[li] < segs.size && segs[segAt[li]].end <= a + 1e-6) segAt[li]++
+                val c = segs.getOrNull(segAt[li])?.takeIf { it.start <= a + 1e-6 }?.clip ?: continue
+                return slot(c.start) < a - 1e-6 && kotlin.math.abs(slot(c.end) - b) < 1e-6
+            }
+            return false
+        }
+        val e = ArrayList<Double>(grid.size)
+        for ((k, b) in grid.withIndex()) {
+            // (the first edge always stays: there is nothing before it to merge with)
+            when {
+                e.isEmpty() || b - e.last() >= MIN_CHUNK -> e += b
+                k == grid.size - 1 -> { if (e.size > 1) e.removeAt(e.size - 1); e += b }
+                e.size > 1 && endsItsClip(e.last(), b) -> e[e.size - 1] = b
+                // else the edge is left out: the stretch goes on into the next one
+            }
         }
         // a long stretch is rendered in pieces of at most MAX_CHUNK: playback stops the chunk being rendered and it starts
         // over from its beginning afterwards, so a long clip (27 s on the vivo: half a minute undisturbed) was never ready
@@ -1250,6 +1351,7 @@ object RenderCache {
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, grades: Map<Long, ClipGrade>, todo: List<Chunk>,
         canWork: () -> Boolean, onChunk: () -> Unit, side: ProjectSide,
     ): Result<Int> {
+        lastPart = null
         val d = dir ?: return Result.failure(IllegalStateException("no directory"))
         val list = todo.filter { !isReady(it) }
         if (list.isEmpty()) return Result.success(0)
@@ -1272,6 +1374,7 @@ object RenderCache {
                 // the timeline changed: what is left is rendered with the new one
                 if (generation != gen) return Result.success(n)
                 if (isReady(c)) { done += c.b - c.a; continue }
+                lastPart = c.hash
                 // MotionCam clips still being developed (quick develops' full ones, a Develop from the RAW settings): the
                 // render waits and renders the developed files – a chunk rendered from the old develop was rendered again
                 // after the switch
@@ -1415,6 +1518,7 @@ object RenderCache {
         madeOf.clear()
         states = states.map { it.copy(ready = false) }
         renderAll = false
+        renderRange = null
         cleared++
         revision++
     }

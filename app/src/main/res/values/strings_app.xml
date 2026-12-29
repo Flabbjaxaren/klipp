@@ -71,6 +71,10 @@
     <string name="app_mic_permission">Klipp needs the microphone for voice-over</string>
     <string name="app_playback_rebuild_failed">Couldn\'t rebuild playback (%1$s)</string>
     <string name="app_render_failed">Rendering failed: %1$s</string>
+    <string name="app_render_no_plan">the timeline couldn\'t be read</string>
+    <string name="app_render_nothing">there is nothing to render here</string>
+    <string name="app_render_held">rendering is on hold</string>
+    <string name="app_render_incomplete">some parts couldn\'t be made or kept</string>
     <string name="app_timeline_rendered">The timeline is rendered</string>
     <string name="app_selection_rendered">The selection is rendered</string>
     <string name="app_lut_fallback">The color pass didn\'t work on this GPU – using standard effects (trilinear LUT)</string>
