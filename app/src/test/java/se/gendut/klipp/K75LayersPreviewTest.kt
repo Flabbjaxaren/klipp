@@ -417,9 +417,7 @@ class K75LayersPreviewTest {
 
     /** The clip's item gets another file: the clip, its times and its grade are what they were. */
     private fun relink(file: android.net.Uri) {
-        @Suppress("UNCHECKED_CAST")
-        val uris = p.controller.javaClass.getDeclaredField("uris").apply { isAccessible = true }.get(p.controller) as MutableMap<Long, android.net.Uri>
-        uris[1L] = file
+        p.controller.projectSession.uris[1L] = file
         p.call { refresh(force = true) }
         assertEquals(file, p.controller.uriOf(1L))
     }

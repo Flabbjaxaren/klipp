@@ -136,7 +136,7 @@ internal class TrackCoverageStage(private val fps: Double = 30.0, private val wi
 
     /** The file media item [item] plays; null = none. */
     fun link(item: Long, file: Uri?) {
-        val uris = ReflectionHelpers.getField<MutableMap<Long, Uri>>(controller, "uris")
+        val uris = controller.projectSession.uris
         if (file == null) uris.remove(item) else uris[item] = file
     }
 

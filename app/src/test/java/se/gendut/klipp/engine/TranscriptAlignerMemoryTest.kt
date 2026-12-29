@@ -67,14 +67,13 @@ class TranscriptAlignerMemoryTest {
             ActivityManager.MemoryInfo().apply { availMem = if (low) 0L else 16L shl 30; threshold = 1L shl 20; lowMemory = low })
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun open(file: File, seconds: Double): ProjectController {
         val q = SequenceSnap(1920, 1080, seconds, listOf(TrackSnap(100, "V1", false, false, emptyList())),
             listOf(TrackSnap(11L, "A1", false, false, listOf(ClipSnap(1, 1, "tal", 0.0, seconds, 0.0, 1.0, null)))))
         Native.project = Snapshot(0.0, 25.0, false, false, listOf(MediaInfo(1, file.name, null, seconds, false, true, 0, 0, 0.0, null, null)), q)
         val c = ProjectController(ctx, EditorState(), CoroutineScope(Dispatchers.Main + Job().apply { cancel() })) {}
         controller = c
-        (ProjectController::class.java.getDeclaredField("uris").apply { isAccessible = true }.get(c) as MutableMap<Long, Uri>)[1L] = Uri.fromFile(file)
+        c.projectSession.uris[1L] = Uri.fromFile(file)
         runBlocking { c.refresh() }
         return c
     }

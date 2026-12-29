@@ -84,9 +84,7 @@ class SpeechCoverageRunTest {
         SequenceSnap(1920, 1080, tracks.flatMap { it }.maxOfOrNull { it.end } ?: 0.0, listOf(TrackSnap(100, "V1", false, false, emptyList())),
             tracks.mapIndexed { i, c -> TrackSnap(11L + i, "A${i + 1}", false, false, c) }, captions = captions, captionTracks = captionTracks)
 
-    @Suppress("UNCHECKED_CAST")
-    private fun filesOf(c: ProjectController) =
-        ProjectController::class.java.getDeclaredField("uris").apply { isAccessible = true }.get(c) as MutableMap<Long, Uri>
+    private fun filesOf(c: ProjectController): MutableMap<Long, Uri> = c.projectSession.uris
 
     /** The open project: item 1 plays [file]. (Its own background work – saves, proxies – is off.) */
     private fun open(file: File, seconds: Double, q: SequenceSnap? = sequence(listOf(clip(1, 1, seconds)))): ProjectController {
