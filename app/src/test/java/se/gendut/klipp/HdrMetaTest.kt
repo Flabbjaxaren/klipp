@@ -14,7 +14,7 @@ class HdrMetaTest {
         val moov = be32(8 + 24) + "mdcv".toByteArray().toList() + mdcv + be32(12) + "clli".toByteArray().toList() + clli
         val h = HdrMeta.boxes((be32(0, 0).take(6) + moov).toByteArray())!!
         assertEquals(1000.0, h.maxNits!!, 0.001); assertEquals(0.005, h.minNits!!, 1e-6)
-        assertEquals(1000, h.maxCll); assertEquals(400, h.maxFall); assertEquals("BT.2020", h.gamut)
+        assertEquals(1000, h.maxCll); assertEquals(400, h.maxFall); assertEquals("Display P3 (DCI-P3 D65)", h.gamut)
     }
 
     @Test fun fromSei() {
@@ -27,6 +27,7 @@ class HdrMetaTest {
         val annexB = listOf<Byte>(0, 0, 0, 1) + nal + listOf<Byte>(0, 0, 0, 1, 0x26, 1, 0xAF.toByte())
         val h = HdrMeta.sei(annexB.toByteArray())!!
         assertEquals(1000.0, h.maxNits!!, 0.001); assertEquals(1000, h.maxCll); assertEquals(400, h.maxFall)
+        assertEquals("Display P3 (DCI-P3 D65)", h.gamut)
         val lengths = be32(nal.size.toLong()) + nal
         assertEquals(400, HdrMeta.sei(lengths.toByteArray())!!.maxFall)
     }

@@ -267,6 +267,8 @@ class K75RealMonitorTest {
     }
 
     @Test fun theProxyChipOpensAndClosesTheDiagnostics() {
+        // Start with an idle queue. An earlier test can leave a proxy probe in the same sandbox.
+        Proxies.clear(fix.context)
         fix.openFilm()
         val key = "k75real-proxy"
         try {

@@ -89,7 +89,7 @@ class EdgeStillsTest {
 /** The move on the monitor, without the screen's shader (Android 12 and earlier): beside the moved picture lies the clip below. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [30], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [ProjectCoverageEngineShadow::class, K75LayersStills::class])
+@Config(sdk = [30], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [ProjectCoverageEngineShadow::class, K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class])
 class EdgeStillsPictureTest {
     @get:Rule(order = 0) val p = ProjectCoverageFixture()
     @get:Rule(order = 1) val rule = createComposeRule()

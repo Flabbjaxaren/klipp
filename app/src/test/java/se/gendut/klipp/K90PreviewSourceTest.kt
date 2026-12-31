@@ -38,7 +38,7 @@ import java.io.File
 /** The source monitor with a sound file and at the file's end, the marks' pull to the playhead, and the thumbnails' files. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", shadows = [K75LayersFrameGrabber::class, K75LayersStills::class])
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", shadows = [K75LayersFrameGrabber::class, K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class])
 class K90PreviewSourceTest {
     @get:Rule(order = 1) val players = K75RealPlayers()
     @get:Rule(order = 2) val rule = createComposeRule()

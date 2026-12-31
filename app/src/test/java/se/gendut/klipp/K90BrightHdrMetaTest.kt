@@ -189,18 +189,17 @@ class K90BrightHdrMetaTest {
         assertNull("too short to hold one", HdrMeta.boxes(ByteArray(6)))
     }
 
-    /**
-     * The three sets of primaries are told apart, with room for rounding. Which of the two wide ones gets which name isn't
-     * checked here: [HdrMeta] has them the other way round than ST 2086's values (0.265/0.690 is P3's green, 0.170/0.797
-     * BT.2020's), and this test should neither fail for that nor hold it in place.
-     */
     @Test fun theScreensColoursAreNamedOnlyWhenTheyMatch() {
         fun gamut(p: IntArray) = HdrMeta.boxes(box("moov", box("mdcv", mdcv(p))))!!.gamut
         val a = intArrayOf(13250, 34500, 7500, 3000, 34000, 16000, 15635, 16450)
         val b = intArrayOf(8500, 39850, 6550, 2300, 35400, 14600, 15635, 16450)
         val sdr = intArrayOf(15000, 30000, 7500, 3000, 32000, 16500, 15635, 16450)
         assertEquals("BT.709", gamut(sdr))
-        assertEquals("three names", 3, listOf(a, b, sdr).mapNotNull { gamut(it) }.toSet().size)
+        assertEquals("Display P3 (DCI-P3 D65)", gamut(a))
+        assertEquals("BT.2020", gamut(b))
+        assertEquals("Display P3 (DCI-P3 D65)", gamut(a.copyOf().also { it[6] += 50; it[7] -= 50 }))
+        assertEquals("P3", gamut(a.copyOf().also { it[6] = 15700; it[7] = 17550 }))
+        assertEquals("P3", gamut(a.copyOf().also { it[7] += 51 }))
         for (p in listOf(a, b, sdr)) {
             assertEquals("rounded by the camera", gamut(p), gamut(p.copyOf().also { it[0] += 50; it[5] -= 50 }))
             assertNull("one value too far off", gamut(p.copyOf().also { it[5] -= 51 }))
@@ -218,6 +217,8 @@ class K90BrightHdrMetaTest {
         assertEquals(1000 to 400, h.maxCll to h.maxFall)
         assertEquals("the first picture track", 2, K90BrightReader.selected)
         assertEquals(1, K90BrightReader.released)
+        val bt2020 = intArrayOf(8500, 39850, 6550, 2300, 35400, 14600, 15635, 16450)
+        assertEquals("BT.2020", HdrMeta.sei(start + sei(message(137, mdcv(bt2020))))!!.gamut)
         // the boxes go first when both are there
         assertEquals(300, read(box("moov", box("clli", clli(300, 100))))!!.maxCll)
         assertEquals(1, K90BrightReader.opened)

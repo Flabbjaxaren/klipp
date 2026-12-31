@@ -8,6 +8,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.media3.transformer.CompositionPlayer
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -19,12 +22,29 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import se.gendut.klipp.engine.*
+
+/**
+ * The monitor tests deliver the first frame and PixelCopy themselves. Keep Media3 from reading
+ * k75Files' text placeholders, including on a later refresh. Stopping after prepare races the loader.
+ */
+@Implements(value = CompositionPlayer::class, isInAndroidSdk = false)
+class K90dPrepareShadow {
+    @Implementation
+    protected fun handlePrepare(): ListenableFuture<*> {
+        calls++
+        return Futures.immediateVoidFuture()
+    }
+
+    companion object { var calls = 0 }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi",
-    shadows = [ProjectCoverageEngineShadow::class, K75SurfaceViewShadow::class, K90cPixelCopy::class])
+    shadows = [ProjectCoverageEngineShadow::class, K75SurfaceViewShadow::class, K90cPixelCopy::class, K90dPrepareShadow::class])
 class K90dPictureChangeTest {
     @get:Rule(order = 0) val fix = ProjectCoverageFixture()
     @get:Rule(order = 1) val players = K75RealPlayers()
@@ -35,10 +55,9 @@ class K90dPictureChangeTest {
     @Test fun pausedMaskChangeWithNoSourceData() = maskChange(PixelCopy.ERROR_SOURCE_NO_DATA)
 
     private fun prepareMonitor(playback: ProgramPlayback) {
+        val before = K90dPrepareShadow.calls
         check(playback.update(fix.controller.snapshot, fix.controller::uriOf, 1.0) == null)
-        // k75Files supplies text placeholders. Stop automatic decoding before it reports a container
-        // error. These tests drive the frame notification and PixelCopy independently of Media3 IO.
-        playback.player.stop()
+        assertTrue("the test must intercept preparation", K90dPrepareShadow.calls > before)
     }
 
     private fun showFirstFrame(playback: ProgramPlayback) {

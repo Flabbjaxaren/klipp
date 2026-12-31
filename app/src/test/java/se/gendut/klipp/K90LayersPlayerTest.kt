@@ -90,7 +90,7 @@ class K90LayersSurface { @Implementation fun getTimestamp(): Long = stamp; compa
 /** An upper layer's player beside the main one: where it is sought, when it runs, and what happens when it fails. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [K75LayersStills::class, ProjectCoverageEngineShadow::class, K90LayersPlayerBuilder::class, K90LayersSurface::class])
+@Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class, ProjectCoverageEngineShadow::class, K90LayersPlayerBuilder::class, K90LayersSurface::class])
 class K90LayersPlayerTest {
     @get:Rule(order = 0) val p = ProjectCoverageFixture()
     @get:Rule(order = 1) val rule = createComposeRule()
@@ -590,7 +590,7 @@ class K90LayersPlayerTest {
     }
 
     @Test
-    @Config(shadows = [K75LayersStills::class, ProjectCoverageEngineShadow::class, K90LayersPlayerBuilder::class,
+    @Config(shadows = [K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class, ProjectCoverageEngineShadow::class, K90LayersPlayerBuilder::class,
         K90LayersSurface::class, K75ExportingTransformerShadow::class])
     fun aFailedStillDoesNotBlockTheMonitorForever() {
         drawn()
@@ -611,7 +611,7 @@ class K90LayersPlayerTest {
     }
 
     @Test
-    @Config(shadows = [K75LayersStills::class, ProjectCoverageEngineShadow::class, K90LayersPlayerBuilder::class,
+    @Config(shadows = [K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class, ProjectCoverageEngineShadow::class, K90LayersPlayerBuilder::class,
         K90LayersSurface::class, K75ExportingTransformerShadow::class])
     fun aPictureInsertedBeforeTheCurrentFilmPreservesItsSurfaceAtBothIndices() {
         two(4.4f)

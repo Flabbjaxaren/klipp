@@ -15,7 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,7 +49,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [K75LayersStills::class, ProjectCoverageEngineShadow::class, K75LayersFrameGrabber::class])
+@Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class, ProjectCoverageEngineShadow::class, K75LayersFrameGrabber::class])
 class K75LayersFilmFrameTest {
     @get:Rule(order = 0) val p = ProjectCoverageFixture()
     @get:Rule(order = 1) val rule = createComposeRule()

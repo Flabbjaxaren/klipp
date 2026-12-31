@@ -73,9 +73,9 @@ class K90PhotoProvider : ContentProvider() {
 }
 
 /**
- * The phone's picture decoder for pictures held in memory ([pictures]: the address, the decoded picture, the type the file
- * says): it tells the header first and gives the picture at the size asked for then, as the phone's. Any other address
- * can't be decoded. (Robolectric's own opens no file.)
+ * Decode the registered pictures and the preview tests' local files. Shadow only the platform decoder:
+ * replacing Stills itself changes its bytecode between sandboxes and loses coverage of the real class.
+ * The file fixtures have no EXIF rotation.
  */
 @Implements(ImageDecoder::class)
 class K90PhotoDecoderShadow {
@@ -90,21 +90,35 @@ class K90PhotoDecoderShadow {
 
     companion object {
         val pictures = ConcurrentHashMap<Uri, Picture>()
-        /** Every picture handed out, in order. */
+        /** Pictures handed out from the in-memory registry, in order. */
         val given = ArrayList<Bitmap>()
 
         @JvmStatic @Implementation fun decodeBitmap(src: ImageDecoder.Source, listener: ImageDecoder.OnHeaderDecodedListener): Bitmap {
-            val p = pictures[ReflectionHelpers.getField<Uri>(src, "mUri")] ?: throw IOException("unimplemented")
-            val decoder = Shadow.newInstanceOf(ImageDecoder::class.java)
-            val info = Shadow.newInstanceOf(ImageDecoder.ImageInfo::class.java)
-            Shadow.extract<K90PhotoImageInfoShadow>(info).picture = p
-            listener.onHeaderDecoded(decoder, info, src)
-            val asked = Shadow.extract<K90PhotoDecoderShadow>(decoder)
-            check(asked.allocator == ImageDecoder.ALLOCATOR_SOFTWARE) { "a hardware bitmap: it can't be compressed" }
-            val t = asked.target ?: Size(p.bitmap.width, p.bitmap.height)
-            val out = Bitmap.createScaledBitmap(p.bitmap, t.width, t.height, true).copy(Bitmap.Config.ARGB_8888, true)
-            out.setHasAlpha(p.bitmap.hasAlpha())
-            return out.also { given += it }
+            val uri = ReflectionHelpers.getField<Uri>(src, "mUri")
+            val held = pictures[uri]
+            val p = held ?: fromFile(uri)
+            try {
+                val decoder = Shadow.newInstanceOf(ImageDecoder::class.java)
+                val info = Shadow.newInstanceOf(ImageDecoder.ImageInfo::class.java)
+                Shadow.extract<K90PhotoImageInfoShadow>(info).picture = p
+                listener.onHeaderDecoded(decoder, info, src)
+                val asked = Shadow.extract<K90PhotoDecoderShadow>(decoder)
+                check(asked.allocator == ImageDecoder.ALLOCATOR_SOFTWARE) { "a hardware bitmap: it can't be compressed" }
+                val t = asked.target ?: Size(p.bitmap.width, p.bitmap.height)
+                val out = Bitmap.createScaledBitmap(p.bitmap, t.width, t.height, true).copy(Bitmap.Config.ARGB_8888, true)
+                out.setHasAlpha(p.bitmap.hasAlpha())
+                if (held != null) given += out
+                return out
+            } finally {
+                if (held == null) p.bitmap.recycle()
+            }
+        }
+
+        private fun fromFile(uri: Uri): Picture {
+            val path = uri.path?.takeIf { uri.scheme == "file" } ?: throw IOException("not a file")
+            val options = BitmapFactory.Options()
+            val bitmap = BitmapFactory.decodeFile(path, options) ?: throw IOException("cannot decode picture")
+            return Picture(bitmap, options.outMimeType ?: "application/octet-stream")
         }
     }
 }

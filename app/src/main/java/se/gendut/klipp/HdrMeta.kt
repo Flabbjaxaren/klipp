@@ -15,11 +15,13 @@ object HdrMeta {
     /** [primaries]: G, B, R and white point x/y in 0.00002 units; luminance in nits. */
     class Static(val primaries: IntArray?, val maxNits: Double?, val minNits: Double?, val maxCll: Int?, val maxFall: Int?) {
         val gamut: String? get() = primaries?.let { p ->
-            fun near(vararg q: Int) = q.indices.all { kotlin.math.abs(p[it] - q[it]) <= 50 }
+            fun near(from: Int, vararg q: Int) = p.size >= from + q.size &&
+                q.indices.all { kotlin.math.abs(p[from + it] - q[it]) <= 50 }
             when {
-                near(13250, 34500, 7500, 3000, 34000, 16000) -> "BT.2020"
-                near(15000, 30000, 7500, 3000, 32000, 16500) -> "BT.709"
-                near(8500, 39850, 6550, 2300, 35400, 14600) -> "Display P3 (DCI-P3 D65)"
+                near(0, 8500, 39850, 6550, 2300, 35400, 14600) -> "BT.2020"
+                near(0, 15000, 30000, 7500, 3000, 32000, 16500) -> "BT.709"
+                near(0, 13250, 34500, 7500, 3000, 34000, 16000) ->
+                    if (near(6, 15635, 16450)) "Display P3 (DCI-P3 D65)" else "P3"
                 else -> null
             }
         }

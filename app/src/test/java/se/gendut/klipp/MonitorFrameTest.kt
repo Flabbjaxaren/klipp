@@ -25,7 +25,7 @@ import se.gendut.klipp.engine.CutTrace
 /** A finger moves the playhead several times within one frame: the monitor works once per frame, and misses none. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [30], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [ProjectCoverageEngineShadow::class, K75LayersStills::class])
+@Config(sdk = [30], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [ProjectCoverageEngineShadow::class, K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class])
 class MonitorFrameTest {
     // (the fixture puts projectFps back)
     @get:Rule(order = 0) val p = ProjectCoverageFixture()

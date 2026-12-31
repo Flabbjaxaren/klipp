@@ -43,7 +43,7 @@ import se.gendut.klipp.engine.ProjectMatte
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [K75LayersStills::class, ProjectCoverageEngineShadow::class])
+@Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-mdpi", shadows = [K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class, ProjectCoverageEngineShadow::class])
 class K75LayersUpperTest {
     @get:Rule(order = 0) val p = ProjectCoverageFixture()
     @get:Rule(order = 1) val rule = createComposeRule()
@@ -429,7 +429,7 @@ class K75LayersUpperTest {
     }
 
     @Test
-    @Config(shadows = [K75LayersStills::class, ProjectCoverageEngineShadow::class, K90EngineExtractorShadow::class])
+    @Config(shadows = [K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class, ProjectCoverageEngineShadow::class, K90EngineExtractorShadow::class])
     fun aLateHdrProbeWithdrawsTheExtraPlayerWithoutAnotherEdit() {
         val before = LiveCuts.oneRenderer
         val b = stage.film(2)

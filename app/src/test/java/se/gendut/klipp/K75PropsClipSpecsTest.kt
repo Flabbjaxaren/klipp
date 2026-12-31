@@ -183,7 +183,7 @@ class K75PropsClipSpecsTest {
         assertEquals(s(R.string.clipspecs_range_limited), v[s(R.string.clipspecs_range)])
         assertEquals("PQ", v[s(R.string.clipspecs_hdr)])
         assertEquals("from the file's own boxes", s(R.string.clipspecs_nits, "%.4f – %.0f".format(0.005, 1000.0)), v[s(R.string.clipspecs_mastering)])
-        assertEquals("BT.2020", v[s(R.string.clipspecs_mastering_primaries)])
+        assertEquals("Display P3 (DCI-P3 D65)", v[s(R.string.clipspecs_mastering_primaries)])
         assertEquals(listOf(s(R.string.clipspecs_nits, "1000"), s(R.string.clipspecs_nits, "400")), listOf(v["MaxCLL"], v["MaxFALL"]))
         val a = r.rows(R.string.clipspecs_sec_audio)
         assertEquals(listOf("AAC", s(R.string.clipspecs_stereo), "%.1f kHz".format(48.0), "256 kb/s"),

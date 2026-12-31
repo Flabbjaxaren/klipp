@@ -2,7 +2,6 @@ package se.gendut.klipp
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -24,7 +23,6 @@ import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import se.gendut.klipp.engine.Stills
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -57,25 +55,6 @@ class K75LayersFrameGrabber {
     companion object {
         const val FILM = "k75film:"
         fun colorOf(file: Int, frame: Int) = Color.rgb(file * 60, frame, 0)
-    }
-}
-
-/**
- * [Stills.thumbnail] for the real PNG and JPEG files [K75LayersStage.picture] writes: Robolectric's ImageDecoder can't open
- * a file, its BitmapFactory can. The rest of [Stills] and everything above it ([Frames], its worker and its cache) is the
- * app's own. As there, the picture is at most `size` on its long side, and a damaged file gives null. EXIF turns aren't
- * read (the stage writes none). Used through @Config(shadows = [K75LayersStills::class]), with native graphics.
- */
-@Implements(value = Stills::class, isInAndroidSdk = false)
-class K75LayersStills {
-    @Implementation fun thumbnail(context: Context, uri: Uri, size: Int): Bitmap? {
-        val path = uri.path
-        check(uri.scheme == "file" && path != null && !path.endsWith(".tif") && !path.endsWith(".tiff")) { "K75LayersStills can't read $uri" }
-        val b = BitmapFactory.decodeFile(path) ?: return null
-        val long = maxOf(b.width, b.height)
-        if (long <= size) return b
-        val k = size.toDouble() / long
-        return Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true)
     }
 }
 

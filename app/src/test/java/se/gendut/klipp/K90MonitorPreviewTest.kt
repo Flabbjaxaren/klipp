@@ -33,7 +33,7 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-mdpi",
-    shadows = [ProjectCoverageEngineShadow::class, K75LayersStills::class, K75LayersFrameGrabber::class, K90MonitorChainShadow::class])
+    shadows = [ProjectCoverageEngineShadow::class, K90PhotoDecoderShadow::class, K90PhotoImageInfoShadow::class, K75LayersFrameGrabber::class, K90MonitorChainShadow::class])
 class K90MonitorPreviewTest {
     @get:Rule(order = 0) val p = ProjectCoverageFixture()
     @get:Rule(order = 1) val rule = createComposeRule()
