@@ -41,6 +41,7 @@ object K75MediaRawTake {
     @Volatile var times = listOf<Long>()
     @Volatile var container = JSONObject()
     @Volatile var firstFrame = JSONObject()
+    @Volatile var frameAt: ((Int) -> String)? = null
     @Volatile var frame = JSONObject()
     @Volatile var info: String? = null
     @Volatile var unreadable = setOf<Int>()
@@ -63,6 +64,7 @@ object K75MediaRawTake {
         times = List(5) { T0 + it * 40_000_000L }
         container = JSONObject().put("blackLevel", JSONArray(listOf(64, 64, 64, 64))).put("whiteLevel", 1023).put("sensorArrangment", "rggb").put("sensorOrientation", 90)
         firstFrame = JSONObject().put("width", W).put("height", H).put("orientation", 2)
+        frameAt = null
         frame = JSONObject()
         info = null; unreadable = emptySet(); emptyRows = 0; sound = ShortArray(0); soundStart = T0; rate = 0
         open.set(0); opened.set(0)
@@ -85,7 +87,7 @@ class K75MediaMcrawShadow {
             if (index in take.unreadable) return null
             val s = out.duplicate().apply { clear() }.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             while (s.hasRemaining()) s.put(take.value.toShort())
-            return take.frame.toString()
+            return take.frameAt?.invoke(index) ?: take.frame.toString()
         }
         @JvmStatic @Implementation fun nativeEmptyBottomRows(h: Long, limit: Int): Int = take.emptyRows
         @JvmStatic @Implementation fun nativeLoadAudio(h: Long): Long { take.onSoundRead(); return take.sound.size.toLong() }
@@ -130,6 +132,8 @@ class K75MediaMcrawConvertTest {
     private fun nothingOpen() {
         assertEquals("open RAW handles", 0, take.open.get())
         assertEquals("RAW handles closed once each", take.closed.distinct(), take.closed.toList())
+        assertEquals("open EGL surfaces", 0, K75MediaPlatform.openSurfaces.get())
+        assertEquals("open EGL contexts", 0, K75MediaPlatform.openContexts.get())
         assertEquals("open EGL displays", 0, K75MediaPlatform.openDisplays.get())
         assertTrue("codecs left", K75MediaPlatform.codecs.all { it.released })
         assertTrue("muxers left", K75MediaPlatform.muxers.all { it.released })
@@ -429,5 +433,158 @@ class K75MediaMcrawConvertTest {
         nothingOpen()
         assertEquals("files of develops given up on", emptyList<String>(), dir.list()!!.toList())
         assertNotNull("the way is open again", develop().uri)
+    }
+
+    @Test fun aGlSetUpThatFailsIsLetGoAndTheNextDevelopWorks() {
+        K75MediaPlatform.addHevc(hevc)
+        listOf(
+            K75MediaPlatform.Fault.CHOOSE_FALSE to "no 10-bit EGL config",
+            K75MediaPlatform.Fault.CHOOSE_EMPTY to "no 10-bit EGL config",
+            K75MediaPlatform.Fault.MAKE_CURRENT to "eglMakeCurrent failed",
+            K75MediaPlatform.Fault.LINK to "link:",
+        ).forEach { (fault, words) ->
+            K75MediaPlatform.fault = fault
+            failed(develop(), words, unreadable = false)
+
+            K75MediaPlatform.fault = K75MediaPlatform.Fault.NONE
+            val next = develop()
+            assertNotNull("after $fault: ${next.log}", next.uri)
+            nothingOpen()
+            assertTrue(out.delete())
+        }
+    }
+
+    @Test fun soundWithoutARateOrChannelsIsLeftOut() {
+        for ((rate, channels) in listOf(0 to 2, 48_000 to 0)) {
+            assertNull(McrawConvert.soundFor(se.gendut.klipp.engine.McrawLib, ctx, src, rate, channels, take.T0))
+        }
+        nothingOpen()
+    }
+
+    private fun <T> withMuxerFault(at: (String) -> Boolean, block: () -> T): T {
+        K75MediaPlatform.addHevc(hevc)
+        sound(4800, take.T0)
+        K75MediaPlatform.muxerFault = { if (at(it)) throw IllegalStateException("muxer broke") }
+        return try { block() } finally { K75MediaPlatform.muxerFault = {} }
+    }
+
+    @Test fun refusedSoundTrackIsReported() = withMuxerFault({ it.startsWith("add:audio/") }) {
+        val r = develop()
+        assertNotNull(r.log, r.uri)
+        assertNotNull(r.log, r.soundLost)
+        assertTrue(r.summary, r.summary.contains("WITHOUT the source's sound"))
+        assertTrue(r.log, r.log.contains("its track couldn't be added"))
+        assertEquals(-1, K75MediaMovie.of(out).track("audio"))
+        nothingOpen()
+    }
+
+    @Test fun failingStopFailsAndCleansUp() = withMuxerFault({ it == "stop" }) {
+        val r = develop()
+        assertNull(r.log, r.uri)
+        assertTrue(r.log, (r.log + r.summary).contains("muxer broke"))
+        assertFalse(out.exists())
+        nothingOpen()
+    }
+
+    @Test fun failingVideoEndIsLogged() = withMuxerFault({ it == "eos" }) {
+        val r = develop()
+        assertNotNull(r.log, r.uri)
+        assertTrue(r.log, r.log.contains("the video's end couldn't be written"))
+        assertNull(r.soundLost)
+        nothingOpen()
+    }
+
+    @Test fun failingSoundWriteFailsAndCleansUp() = withMuxerFault({ it == "write:1" }) {
+        val r = develop()
+        assertNull(r.log, r.uri)
+        assertTrue(r.log, (r.log + r.summary).contains("muxer broke"))
+        assertFalse(out.exists())
+        nothingOpen()
+    }
+
+    private fun refused(words: String, loses: Int = -1, endAt: Int = -1, partialAt: Int = -1, noEnd: Boolean = false) {
+        K75MediaPlatform.addHevc(hevc)
+        val b = K75MediaPlatform.behaviour(hevc)
+        b.loses = loses; b.endAt = endAt; b.partialAt = partialAt; b.noEnd = noEnd
+        out.writeText("old")
+        val r = develop()
+        assertNull(r.log, r.uri)
+        assertTrue(r.log, r.summary.contains(words))
+        assertEquals("old", out.readText())
+        assertEquals(listOf(out.name), dir.list()!!.toList())
+        nothingOpen()
+    }
+
+    @Test fun lostMiddle() = refused("4 of 5 frames", loses = 1)
+    @Test fun lostLast() = refused("4 of 5 frames", loses = 4)
+    @Test fun lostWithoutEnd() = refused("4 of 5 frames", loses = 1, noEnd = true)
+    @Test fun earlyEnd() = refused("stream early", endAt = 1)
+    @Test fun endBeforeSignal() = refused("stream early", endAt = 4)
+    @Test fun partial() = refused("partial frame", partialAt = 2)
+    @Test fun partialWithoutEnd() = refused("partial frame", partialAt = 2, noEnd = true)
+
+    @Test fun emptyEosWithoutBuffer() {
+        K75MediaPlatform.addHevc(hevc)
+        K75MediaPlatform.behaviour(hevc).nullEos = true
+        val r = develop()
+        assertNotNull(r.log, r.uri)
+        assertEquals(5, K75MediaMovie.of(out).times("video").size)
+        nothingOpen()
+    }
+
+    @Test fun pictureWithoutBufferStops() {
+        K75MediaPlatform.addHevc(hevc)
+        K75MediaPlatform.behaviour(hevc).noOutput = true
+        out.writeText("old")
+        val r = develop()
+        assertNull(r.log, r.uri)
+        assertTrue(r.summary, r.summary.contains("no buffer for a picture"))
+        assertEquals("old", out.readText())
+        nothingOpen()
+    }
+
+    @Test fun tinyAacInputLosesSound() {
+        K75MediaPlatform.addHevc(hevc)
+        sound(4800, take.T0)
+        K75MediaPlatform.behaviour(aac).inputCapacity = 3
+        val r = develop()
+        assertNotNull(r.log, r.uri)
+        assertEquals(SoundLoss(SoundLoss.FAILED, "AAC input holds no sample frame"), r.soundLost)
+        assertTrue(K75MediaMovie.of(out).times("audio").isEmpty())
+        nothingOpen()
+    }
+
+    @Test fun dynamicBlackPerPicture() {
+        K75MediaPlatform.addHevc(hevc)
+        fun levels(i: Int) = List(4) { 40f + 8 * i + it }
+        fun json(a: List<Float>) = JSONArray(a.map { it.toDouble() })
+
+        fun run() = K75MediaPlatform.draws.size.let { before ->
+            val r = develop(ei = 0)
+            assertNotNull(r.log, r.uri)
+            nothingOpen()
+            K75MediaPlatform.draws.drop(before).also { assertEquals(5, it.size) }
+        }
+
+        take.frameAt = null
+        take.container.put("blackLevel", json(levels(2)))
+        val reference = McrawConvert.autoEi(ctx, src)
+        assertNotNull(reference)
+
+        take.container.put("blackLevel", json(levels(4)))
+        val control = McrawConvert.autoEi(ctx, src)
+        assertTrue("control: EI must depend on black", control != null && control != reference)
+
+        take.frameAt = { i ->
+            JSONObject(take.frame.toString()).put("dynamicBlackLevel", json(levels(i))).toString()
+        }
+        for (empty in listOf(false, true)) {
+            if (empty) take.container.put("blackLevel", JSONArray())
+            else take.container.remove("blackLevel")
+            val d = run()
+            assertEquals(List(5) { levels(it) }, d.map { it.getValue("black") })
+            assertEquals(reference, McrawConvert.autoEi(ctx, src))
+            nothingOpen()
+        }
     }
 }

@@ -1,6 +1,8 @@
 package se.gendut.klipp
 
 import android.net.Uri
+import android.content.ContextWrapper
+import se.gendut.klipp.engine.SoundFormat
 import android.system.OsConstants
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -35,6 +37,8 @@ class ExportPublishTest {
     private val c = RuntimeEnvironment.getApplication()
     private val log = mutableListOf<String>()
 
+    private val initialRevision = ExportPublish.keptRevision.intValue
+
     @Before fun setUp() {
         Str.init(c)
         ExportGuard.end(c)
@@ -42,6 +46,7 @@ class ExportPublishTest {
     }
 
     @After fun tearDown() {
+        ExportPublish.keptRevision.intValue = initialRevision
         ExportPublish.steps = null
         ExportGuard.end(c)
     }
@@ -330,5 +335,101 @@ class ExportPublishTest {
         assertTrue(result.exceptionOrNull() is kotlinx.coroutines.CancellationException)
         assertFalse(file.exists())
         assertEquals(revision, ExportPublish.keptRevision.intValue)
+    }
+
+    private fun dir() = java.nio.file.Files.createTempDirectory(c.cacheDir.toPath(), "t").toFile()
+    private fun isolated(files: File) = object : ContextWrapper(c) {
+        override fun getFilesDir() = files
+    }
+
+    @Test fun cancelDuringFallbackStages() {
+        for (stage in listOf("folder", "before", "create", "insert", "copy", "sync", "syncFail")) {
+            var stop = false
+            var copying = false
+            val files = dir()
+            val x = isolated(files)
+            val file = export()
+            val cancelled = { stop || (copying && "write" in log) }
+            val folder = FakeTarget(FakeOut(failSync = true, onSync = { if (stage == "folder") stop = true }))
+            val movies = FakeTarget(FakeOut(failSync = stage == "syncFail",
+                onSync = { if (stage.startsWith("sync")) stop = true }))
+            val result = runCatching {
+                ExportPublish.folderOrMovies(x, folder, file, cancelled) {
+                    assertFalse(stage == "folder")
+                    if (stage == "before") stop = true
+                    ExportPublish.moviesOrKeep(x, file, stage, cancelled) {
+                        if (stage == "create" || stage == "insert") stop = true
+                        if (stage == "insert") error("insert")
+                        if (stage == "copy") { log.clear(); copying = true }
+                        movies
+                    }
+                }
+            }
+            assertTrue(stage, result.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+            assertTrue(folder.discarded)
+            assertEquals(stage, stage in listOf("create", "copy", "sync", "syncFail"), movies.discarded)
+            assertFalse(movies.published)
+            assertFalse(File(files, "package-replace").exists())
+            assertFalse(file.exists())
+        }
+    }
+
+    @Test fun postPublicationThrowNeverDuplicates() {
+        for (at in listOf("published", "noted")) for (inMovies in listOf(false, true)) {
+            ExportPublish.steps = { if (it == at) error("after publication") }
+            val files = dir()
+            val x = isolated(files)
+            val file = export()
+            val target = FakeTarget(FakeOut())
+            var fallbacks = 0
+            val failure = runCatching {
+                if (inMovies) ExportPublish.moviesOrKeep(x, file, "x", { false }) { target }
+                else ExportPublish.folderOrMovies(x, target, file, { false }) { fallbacks++; target.uri }
+            }
+            assertEquals("after publication", failure.exceptionOrNull()?.message)
+            assertTrue(target.published)
+            assertFalse(target.discarded)
+            assertEquals(0, fallbacks)
+            assertFalse(File(files, "package-replace").exists())
+        }
+    }
+
+    private fun rescued(name: String, ext: String): File {
+        val files = dir()
+        val file = File.createTempFile("export_", ".$ext", c.cacheDir).apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val result = runCatching {
+            ExportPublish.moviesOrKeep(isolated(files), file, name, { false }) { error("insert") }
+        }
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertFalse(file.exists())
+        return File(files, "package-replace").listFiles()!!.single()
+    }
+
+    @Test fun rescueKeepsSoundType() {
+        for (format in SoundFormat.entries) {
+            val kept = rescued("ljud", format.ext)
+            assertEquals(format.ext, kept.extension)
+            assertTrue(byteArrayOf(1, 2, 3).contentEquals(kept.readBytes()))
+        }
+    }
+
+    @Test fun rescueNamesBlankAndLongEmoji() {
+        assertTrue(rescued("   ", "mp4").name.endsWith("_Klipp.mp4"))
+        val name = "a" + "😀".repeat(100)
+        assertTrue(rescued(name, "mp4").name.endsWith("_a" + "😀".repeat(23) + ".mp4"))
+    }
+
+    @Test fun impossibleRescueKeepsOriginalError() {
+        val notDirectory = File.createTempFile("blocked", null, c.cacheDir)
+        val file = export()
+        val error = IOException("insert")
+        val revision = ExportPublish.keptRevision.intValue
+        val result = runCatching {
+            ExportPublish.moviesOrKeep(isolated(notDirectory), file, "x", { false }) { throw error }
+        }
+        assertTrue(result.exceptionOrNull() === error)
+        assertEquals(revision, ExportPublish.keptRevision.intValue)
+        assertFalse(file.exists())
+        assertTrue(notDirectory.isFile)
     }
 }

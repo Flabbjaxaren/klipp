@@ -21,6 +21,17 @@ import se.gendut.klipp.engine.SpeechModels
 import se.gendut.klipp.engine.WordAligner
 import androidx.compose.ui.platform.testTag
 
+/** Keep an in-flight press on the job the user saw, including during model downloads. */
+@Composable
+internal fun SpeechCancelButton(modifier: Modifier = Modifier, haptics: Haptics? = null) {
+    val shown = AutoCaptions.cancelKey
+    androidx.compose.runtime.key(shown) {
+        val cancel = remember(shown) { AutoCaptions.cancelAction() }
+        PillButton(stringResource(R.string.titleui_cancel), { haptics?.tick(); cancel() },
+            modifier, icon = Ic.Close, filled = false)
+    }
+}
+
 /** The chosen language and quality (saved), and the model they give. */
 class SpeechPick(language: String, tier: Int) {
     var language by mutableStateOf(language)

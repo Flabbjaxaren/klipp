@@ -1,5 +1,12 @@
 package se.gendut.klipp
 
+import android.os.SystemClock
+import androidx.media3.effect.KlippPrecision
+import java.time.Duration
+import org.junit.Assert.assertNotNull
+import org.robolectric.shadows.ShadowSystemClock
+import se.gendut.klipp.engine.Occlusion
+import androidx.media3.exoplayer.video.VideoFrameReleaseControl
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import org.junit.After
@@ -142,5 +149,263 @@ class K75LayersSyncTest {
         assertEquals("shorter than a frame", 0.0, lastFrameAt(film(0.02))!!, 0.0)
         assertNull("an empty timeline", lastFrameAt(film(0.0)))
         assertNull("no timeline", lastFrameAt(Snapshot.EMPTY))
+    }
+
+    private fun field(o: Any, name: String) = o.javaClass.getDeclaredField(name).apply { isAccessible = true }
+    private fun age(ms: Long) = field(SyncStats, "markAt").setLong(SyncStats, System.nanoTime() - ms * 1_000_000)
+    private fun advance(ms: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+    private fun notCovered(n: Int) {
+        val text = SyncStats.summary()!!
+        assertTrue(text, text.contains("($n not covered)"))
+    }
+
+    private fun isolated(block: () -> Unit) {
+        val shown = KlippPrecision.framesShown
+        val late = KlippPrecision.framesLate
+        val skipped = Occlusion.skipped
+        val times = KlippPrecision.lateTimes.toList()
+        try {
+            KlippPrecision.lateTimes.clear()
+            SyncStats.reset()
+            SyncStats.start()
+            block()
+        } finally {
+            KlippPrecision.framesShown = shown
+            KlippPrecision.framesLate = late
+            Occlusion.skipped = skipped
+            KlippPrecision.lateTimes.clear()
+            KlippPrecision.lateTimes.addAll(times)
+            SyncStats.start()
+            field(SyncStats, "markAt").setLong(SyncStats, 0L)
+        }
+    }
+
+    @Test fun summaryIgnoresShortAndUnstartedRuns() = isolated {
+        field(SyncStats, "markAt").setLong(SyncStats, 0L)
+        assertNull(SyncStats.summary())
+        assertFalse(SyncStats.fellBehind(25.0))
+        age(100)
+        assertNull(SyncStats.summary())
+        age(1_500)
+        assertNotNull(SyncStats.summary())
+    }
+
+    @Test fun summaryReportsDeltasAndOnlyShownLayersInNameOrder() = isolated {
+        val old = SyncStats.forLayer("old")
+        old.visible(1, 10)
+        old.frame(2, 20)
+        SyncStats.start()
+        val b = SyncStats.forLayer("b")
+        b.visible(1, 100)
+        b.frame(1, 130)
+        b.frame(2, 140)
+        b.frame(3, 200)
+        val a = SyncStats.forLayer("a")
+        a.visible(1, 100)
+        a.frame(2, 120)
+        SyncStats.forLayer("hidden")
+        KlippPrecision.framesLate += 12
+        age(3_000)
+
+        val plain = SyncStats.summary()!!
+        assertTrue(plain, plain.contains("12 late (0 not covered); a 1 frames, longest wait 20 ms; b 2 frames, longest wait 60 ms"))
+        assertFalse(plain.contains("old "))
+        assertFalse(plain.contains("hidden "))
+        assertFalse(plain.contains("film skipped"))
+
+        Occlusion.skipped += 2
+        assertTrue(SyncStats.summary()!!.contains("film skipped under a layer ×2"))
+    }
+
+    @Test fun fellBehindRequiresAgeLateFramesAndLowRate() = isolated {
+        KlippPrecision.framesShown += 240
+        KlippPrecision.framesLate += 9
+        age(3_000)
+        assertFalse(SyncStats.fellBehind(110.0))
+        KlippPrecision.framesLate += 1
+        assertTrue(SyncStats.fellBehind(110.0))
+        assertFalse(SyncStats.fellBehind(45.0))
+        assertFalse(SyncStats.fellBehind(0.0))
+        assertFalse(SyncStats.fellBehind(-25.0))
+        age(100)
+        assertFalse(SyncStats.fellBehind(1_000.0))
+        age(2_000)
+        assertTrue(SyncStats.fellBehind(1_000.0))
+    }
+
+    @Test fun handoffIncludesEdgesAndIgnoresRepeatedCalls() = isolated {
+        val mark = SystemClock.uptimeMillis()
+        SyncStats.handoff(false)
+        advance(5)
+        val begin = SystemClock.uptimeMillis()
+        SyncStats.handoff(true)
+        advance(10)
+        SyncStats.handoff(true)
+        advance(10)
+        SyncStats.handoff(false)
+        advance(10)
+        SyncStats.handoff(false)
+        KlippPrecision.lateTimes.addAll(listOf(mark - 1, begin - 1, begin, begin + 5, begin + 20, begin + 21))
+        age(3_000)
+        notCovered(2)
+    }
+
+    @Test fun startClearsAnOpenHandoffAndNewOneCoversUntilClosed() = isolated {
+        SyncStats.handoff(true)
+        advance(10)
+        SyncStats.start()
+        KlippPrecision.lateTimes.add(SystemClock.uptimeMillis())
+        age(3_000)
+        notCovered(1)
+        advance(1)
+        SyncStats.handoff(true)
+        advance(100)
+        KlippPrecision.lateTimes.add(SystemClock.uptimeMillis())
+        notCovered(1)
+    }
+
+    @Test fun handoffKeepsOnlyTheLatest64Spans() = isolated {
+        val starts = mutableListOf<Long>()
+        fun span() {
+            starts.add(SystemClock.uptimeMillis())
+            SyncStats.handoff(true)
+            advance(1)
+            SyncStats.handoff(false)
+            advance(1)
+        }
+        repeat(64) { span() }
+        KlippPrecision.lateTimes.addAll(listOf(starts[0], starts[1]))
+        age(3_000)
+        notCovered(0)
+        span()
+        KlippPrecision.lateTimes.add(starts[64])
+        notCovered(1)
+    }
+
+    private fun layerClock(): Any = Class.forName("se.gendut.klipp.LayerClock")
+        .getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+
+    private fun clockCall(clock: Any, name: String, vararg args: Long): Any? =
+        clock.javaClass.getDeclaredMethod(name, *Array(args.size) { Long::class.javaPrimitiveType!! })
+            .apply { isAccessible = true }.invoke(clock, *args.toTypedArray())
+
+    private fun segment(speed: Double): Any {
+        val d = Double::class.javaPrimitiveType!!
+        return Class.forName("se.gendut.klipp.LayerClock\$SegTime")
+            .getDeclaredConstructor(d, d, d, d, Boolean::class.javaPrimitiveType!!)
+            .apply { isAccessible = true }.newInstance(5.0, 10.0, speed, 20.0, false)
+    }
+
+    @Test fun layerClockRejectsBadBasesAndReadsItemOrFileTime() {
+        val c = layerClock()
+        field(c, "srcIn").set(c, 10.0)
+        assertEquals(10.0, clockCall(c, "fileSec", 0L) as Double, 1e-9)
+        field(c, "baseUs").set(c, 11_500_000L)
+        assertEquals(11.5, clockCall(c, "fileSec", 0L) as Double, 1e-9)
+        field(c, "baseUs").set(c, 11_500_001L)
+        assertEquals(10.0, clockCall(c, "fileSec", 0L) as Double, 1e-9)
+        field(c, "posSec").set(c, 2.0)
+        field(c, "baseUs").set(c, 100_000_000L)
+        assertEquals(12.0, clockCall(c, "fileSec", 2_000_000L) as Double, 1e-9)
+        assertEquals(12.0, clockCall(c, "fileSec", 12_000_000L) as Double, 1e-9)
+        assertEquals(10_000_000L, clockCall(c, "itemUs", 12_000_000L, 2_000L))
+    }
+
+    @Test fun layerClockScalesLeadAndRejectsInvalidSpeeds() {
+        val c = layerClock()
+        field(c, "srcIn").set(c, 10.0)
+        assertNull(clockCall(c, "timelineUs", 11_000_000L))
+        for (speed in listOf(0.0, -1.0, Double.NaN)) {
+            field(c, "seg").set(c, segment(speed))
+            assertNull(clockCall(c, "timelineUs", 11_000_000L))
+        }
+        field(c, "seg").set(c, segment(2.0))
+        assertEquals(5_500_500L, clockCall(c, "timelineUs", 11_000_000L))
+        field(c, "seg").set(c, segment(0.25))
+        assertEquals(9_004_000L, clockCall(c, "timelineUs", 11_000_000L))
+    }
+
+    private fun control(): VideoFrameReleaseControl {
+        val type = VideoFrameReleaseControl.FrameTimingEvaluator::class.java
+        val proxy = java.lang.reflect.Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, m, _ ->
+            throw AssertionError("Oväntat anrop: ${m.name}")
+        } as VideoFrameReleaseControl.FrameTimingEvaluator
+        return VideoFrameReleaseControl(org.robolectric.RuntimeEnvironment.getApplication(), proxy, 0L)
+    }
+    private fun ramp(c: VideoFrameReleaseControl) =
+        EarlyRamp(50_000).also { it.control = c; it.start() }
+    private fun limit(us: Long, c: VideoFrameReleaseControl) =
+        assertEquals(us, field(c, "earlySchedulingThresholdUs").get(c) as Long)
+    private fun EarlyRamp.at(ms: Long, earlyMs: Long = 0) =
+        released(ms * 1_000_000, (ms - earlyMs) * 1_000_000)
+
+    @Test fun restartRestoresMax() {
+        val c = control(); val r = ramp(c)
+        limit(50_000, c)
+        r.at(1000, 10); limit(18_000, c)
+        r.start(); limit(50_000, c)
+        r.at(1040); limit(8_000, c)
+    }
+
+    @Test fun pauseAndJumpsUseFallback() {
+        val c = control(); val r = ramp(c)
+        r.at(1000)
+        r.at(3000, 5); limit(13_000, c)
+        r.at(600_000, 1); limit(9_000, c)
+        r.at(2000); limit(8_000, c)
+    }
+
+    @Test fun fastAndLateFrames() {
+        val c = control(); val r = ramp(c)
+        r.at(1000)
+        r.released(1_008_333_333, 1_008_333_333); limit(3_333, c)
+        r.released(1_008_334_333, 1_008_334_333); limit(0, c)
+        r.at(1040, -500); limit(12_666, c)
+    }
+
+    @Test fun exactLimits() {
+        listOf(-1L to 8_000L, 0L to 8_000L, 1L to 0L, 3L to 1L, 100_000L to 40_000L, 100_001L to 8_000L)
+            .forEach { (gap, slack) -> assertEquals(slack, EarlyRamp.slackUs(gap)) }
+        listOf(-1L to 8_000L, 41_999L to 49_999L, 42_000L to 50_000L, 90_000L to 50_000L)
+            .forEach { (early, next) -> assertEquals(next, EarlyRamp.next(early, 0, 50_000)) }
+    }
+
+    @Test fun missingControlRemembersNothing() {
+        val c = control(); val r = ramp(c)
+        r.at(1000)
+        r.control = null; r.at(1020); limit(8_000, c)
+        r.control = c; r.at(1050); limit(20_000, c)
+    }
+
+    @Test fun callbackIgnoresUnsetAndClampsPast() {
+        val c = control()
+        val frames = ReleasedFrames(ramp(c))
+        val past = System.nanoTime() - 1_000_000_000
+        frames.out(0, C.TIME_UNSET); limit(50_000, c)
+        frames.out(1, past); limit(8_000, c)
+        frames.out(2, C.TIME_UNSET)
+        frames.out(3, past + 30_000_000); limit(12_000, c)
+    }
+
+    @Test fun dragNeverRepeats() {
+        val l = LayerLanding()
+        l.plain(0, 5, drag = true)
+        assertFalse(l.repeats(0, 7, 100, 100, 100_000))
+        assertTrue(l.shown(0, 5, 7, drag = true))
+        l.plain(0, 5)
+        assertTrue(l.repeats(0, 7, 100, 100, 100_000))
+    }
+
+    @Test fun repeatBoundaries() {
+        val l = LayerLanding()
+        l.plain(0, 5)
+        assertTrue(l.repeats(0, 7, 99, 100, 100_000))
+        assertFalse(l.repeats(0, 7, 101, 100, 101_000))
+        assertFalse(l.repeats(0, 7, 100, 100, 99_999))
+        assertFalse(l.repeats(1, 7, 100, 100, 100_000))
+        assertFalse(l.repeats(0, 0, 100, 100, 100_000))
+        l.seek(7); l.plain(0, 5)
+        assertFalse(l.repeats(0, 7, 100, 100, 100_000))
+        assertTrue(l.repeats(0, 8, 100, 100, 100_000))
     }
 }

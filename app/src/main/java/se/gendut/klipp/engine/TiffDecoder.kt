@@ -110,7 +110,7 @@ object TiffDecoder {
     /** The first picture's directory that isn't a reduced copy (a thumbnail before the picture). */
     private fun open(src: Source): Ifd {
         val r = Reader(src)
-        val head = ByteArray(16.coerceAtMost(src.size.toInt().coerceAtLeast(0)))
+        val head = ByteArray(minOf(16L, src.size.coerceAtLeast(0L)).toInt())
         src.read(0, head, head.size)
         if (!sniff(head)) throw Unsupported("not a TIFF file")
         r.little = head[0] == 'I'.code.toByte()
@@ -130,7 +130,7 @@ object TiffDecoder {
     /** Whether the TIFF is a DNG (a camera raw): its first directory carries the DNG version tag. */
     fun isDng(src: Source): Boolean = runCatching {
         val r = Reader(src)
-        val head = ByteArray(16.coerceAtMost(src.size.toInt()))
+        val head = ByteArray(minOf(16L, src.size.coerceAtLeast(0L)).toInt())
         src.read(0, head, head.size)
         r.little = head[0] == 'I'.code.toByte()
         r.big = r.u(2, 2) == 43L

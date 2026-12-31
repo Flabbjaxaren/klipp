@@ -160,6 +160,9 @@ android {
         unitTests.all {
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             it.maxHeapSize = "3g"
+            // Long Robolectric runs can pause the entire test JVM for seconds during GC.
+            // Recycle the worker between groups of classes, keeping real-time checks intact.
+            it.forkEvery = 180L
             // The generated ProRes test media (tools/ffmpeg/make_test_media.sh; the names in tools/ffmpeg/test-media.txt):
             // the folder's files and whether they are required are inputs of the test task, so a run without them is never
             // taken for a run with them. Required (KLIPP_REQUIRE_TEST_MEDIA=1: CI, tools/release/verify.sh), a missing

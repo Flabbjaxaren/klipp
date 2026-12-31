@@ -371,9 +371,9 @@ object ImportCheck {
         "avdn" -> "DNxHD"
         "avdh" -> "DNxHR"
         "mjpa", "mjpb", "jpeg", "mjpg" -> "Motion JPEG"
-        "dvc ", "dvcp", "dvpp", "dv5p", "dv5n", "dvhp", "dvh5", "dvh6", "dvh3", "dvhq" -> "DV"
+        "dvc", "dvcp", "dvpp", "dv5p", "dv5n", "dvhp", "dvh5", "dvh6", "dvh3", "dvhq" -> "DV"
         "mx3p", "mx4p", "mx5p", "mx3n", "mx4n", "mx5n", "xdvc", "xd5c", "xd5b" -> "MPEG-2"
-        "r210", "v210", "2vuy", "raw " -> "uncompressed video"
+        "r210", "v210", "2vuy", "raw" -> "uncompressed video"
         else -> se.gendut.klipp.PickTags.codecName(fourcc) ?: fourcc.trim()
     }
 }

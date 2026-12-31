@@ -370,4 +370,60 @@ class TrackCoverageFollowTest {
         await("the choice is offered again") { rule.onAllNodesWithTag("followPerson:go").fetchSemanticsNodes().isNotEmpty() }
         hint(R.string.followperson_choose)
     }
+
+    private fun currentJob() = org.robolectric.util.ReflectionHelpers.getStaticField<kotlinx.coroutines.Job>(FollowPerson::class.java, "job")
+
+    private fun finish(old: kotlinx.coroutines.Job) {
+        Film.open.countDown()
+        until("the old job ends") { old.isCompleted }
+    }
+
+    private fun withFreeze() = on(StageClip(1), StageClip(2, item = 2, start = 2.0, hold = 1.0))
+
+    @Test fun stoppedOrLeftBeforeDispatchSaysWhyAtOnce() {
+        val s = on(StageClip(1))
+        for (leave in listOf(false, true)) {
+            look(s)
+            FollowPerson.follow(ctx, s.controller)
+            val old = currentJob()
+            if (leave) FollowPerson.leave() else FollowPerson.cancel()
+            val why = Str.t(if (leave) R.string.analysis_left_project else R.string.masktrack_canceled)
+            assertEquals(why, FollowPerson.message)
+            assertNull(FollowPerson.progress)
+            finish(old)
+            assertEquals(why, FollowPerson.message)
+            assertTrue(s.changed().isEmpty())
+        }
+    }
+
+    @Test fun closedMidwayStaysSilent() {
+        val s = on(StageClip(1))
+        midway(s)
+        val old = currentJob()
+        FollowPerson.close()
+        assertNull(FollowPerson.message)
+        finish(old)
+        assertNull(FollowPerson.message)
+        assertNull(FollowPerson.progress)
+        assertTrue(s.changed().isEmpty())
+    }
+
+    @Test fun freezeReasonSurvivesCancelThenLook() = freezeLook(cancelFirst = true)
+
+    @Test fun freezeReasonSurvivesLookWhileFollowing() = freezeLook(cancelFirst = false)
+
+    private fun freezeLook(cancelFirst: Boolean) {
+        val s = withFreeze()
+        midway(s)
+        val old = currentJob()
+        if (cancelFirst) FollowPerson.cancel()
+        FollowPerson.look(ctx, s.controller, 2, 0f)
+        val why = FollowPerson.blocked!!
+        assertEquals(why, FollowPerson.message)
+        finish(old)
+        assertEquals(why, FollowPerson.message)
+        assertEquals(why, FollowPerson.blocked)
+        assertNull(FollowPerson.progress)
+        assertTrue(s.changed().isEmpty())
+    }
 }

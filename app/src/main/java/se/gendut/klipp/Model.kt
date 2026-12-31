@@ -31,6 +31,19 @@ fun playheadSec(t: Float, fps: Double = projectFps): Double = Math.round(t * fps
 internal fun EditorState.monitorTime(): Double =
     if (playing) playhead.toDouble() else playheadFrame
 
+private fun cutSlack(t: Float): Float = maxOf(2e-6f, Math.ulp(t))
+
+/** UI rule for two clip boundaries; frames = true for video. */
+private fun meetsAtCut(leftEnd: Float, rightStart: Float, fps: Double, frames: Boolean): Boolean {
+    if (abs(rightStart - leftEnd) <= cutSlack(maxOf(abs(leftEnd), abs(rightStart)))) return true
+    val l = leftEnd.toDouble()
+    val r = rightStart.toDouble()
+    return frames && r > l && (r - l) * fps < 0.5 && Math.round(l * fps) == Math.round(r * fps)
+}
+
+internal fun meetAtCut(l: Clip, r: Clip) =
+    meetsAtCut(l.end, r.start, projectFps, l.kind == ClipKind.VIDEO && r.kind == ClipKind.VIDEO)
+
 /**
  * A clip's colors in the timeline: quiet tonal blocks, told apart by hue – the accent is kept for what is selected.
  * [bg] is the block (behind a video clip's filmstrip), [fg] its name and waveform.
@@ -520,6 +533,10 @@ interface PropsBackend {
     fun replaceCaptionTexts(edits: List<CaptionTextEdit>, done: (Boolean) -> Unit) { done(false) }
     /** The track's style (applies to all lines on the track), e.g. "font" to "Serif", "size" to 60. */
     fun setCaptionStyle(track: Long, values: Map<String, Any>) {}
+    /** Derive a partial change from the track as it is when the edit runs. */
+    fun editCaptionStyle(track: Long, change: (se.gendut.klipp.engine.CaptionStyle) -> Map<String, Any>) {
+        setCaptionStyle(track, change(captionStyle(track) ?: se.gendut.klipp.engine.CaptionStyle()))
+    }
     fun captionStyle(track: Long): se.gendut.klipp.engine.CaptionStyle? = null
     /** One caption track shown or hidden (in the picture and the export). */
     fun setCaptionTrackVisible(track: Long, visible: Boolean) {}
@@ -1039,7 +1056,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val out = ArrayList<Pair<Clip, Clip>>()
         for ((_, list) in clips.filter { it.id !in excluded }.groupBy { it.track }) {
             val sorted = list.sortedBy { it.start }
-            for (i in 0 until sorted.size - 1) if (abs(sorted[i].end - sorted[i + 1].start) < 0.02f) out += sorted[i] to sorted[i + 1]
+            for (i in 0 until sorted.size - 1) if (meetAtCut(sorted[i], sorted[i + 1])) out += sorted[i] to sorted[i + 1]
         }
         out.toList()
     }
@@ -1202,14 +1219,30 @@ class EditorState(initial: List<Clip> = initialClips()) {
 
     /** The lasso caught [ids]: one clip (with partners) becomes a normal selection, more become a multi-selection. */
     fun lassoSelect(ids: Set<Long>, add: Boolean = false) {
-        val all = withPartners(ids) + (if (add) multi + listOfNotNull(selected).let { withPartners(it) } else emptySet())
-        val groups = all.mapNotNull { id -> clips.firstOrNull { it.id == id } }.map { it.link?.let { l -> "l$l" } ?: "c${it.id}" }.toSet()
+        applyLasso(lassoClips(ids, add))
+    }
+
+    private fun lassoClips(ids: Set<Long>, add: Boolean): Set<Long> {
+        // A clip may disappear during the gesture. Ignore it both as a group seed and as a partner.
+        fun selectable(id: Long) = id in clipsById && id !in removing
+        val all = withPartners(ids.filter(::selectable)).toMutableSet()
+        if (add) {
+            all.addAll(multi)
+            selected?.takeIf(::selectable)?.let { all.addAll(withPartners(listOf(it))) }
+        }
+        return all.filterTo(linkedSetOf(), ::selectable)
+    }
+
+    private fun applyLasso(all: Set<Long>) {
+        val groups = all.map { id -> clipsById.getValue(id).link?.let { "l$it" } ?: "c$id" }.toSet()
+        selectedGap = null
+        if (all.isEmpty()) multiTransitions = emptySet()
         selectedTransition = null
         selectedCut = null
         // with selected captions even a single clip is part of the group (moves with them)
         if (groups.size <= 1 && (linkedSelection || all.size <= 1) && multiCaptions.isEmpty()) {
             multi = emptySet()
-            selected = all.firstOrNull { id -> clips.firstOrNull { it.id == id }?.kind?.track == TrackKind.VIDEO } ?: all.firstOrNull()
+            selected = all.firstOrNull { id -> clipsById.getValue(id).kind.track == TrackKind.VIDEO } ?: all.firstOrNull()
         } else {
             multi = all
             selected = null
@@ -1232,20 +1265,14 @@ class EditorState(initial: List<Clip> = initialClips()) {
      * is selected as a group.
      */
     fun lassoSelectAll(clipIds: Set<Long>, captionIds: Set<Long>, add: Boolean, transitionIds: Set<Long> = emptySet()) {
-        multiTransitions = (if (add) multiTransitions else emptySet()) + (if (clipIds.isNotEmpty() || add) transitionIds else emptySet())
+        val all = lassoClips(clipIds, add)
         val caps = if (add) multiCaptions + listOfNotNull(selectedCaption) + captionIds else captionIds
-        if (caps.size == 1 && clipIds.isEmpty() && !(add && (multi.isNotEmpty() || selected != null))) {
-            multiCaptions = emptySet(); multi = emptySet(); selected = null; selectedTransition = null
-            selectedCaption = caps.first()
-            followCaptionTrack(caps.first())
-            return
-        }
-        multiCaptions = caps
-        selectedCaption = null
-        if (clipIds.isEmpty() && !add) { multi = emptySet(); selected = null; selectedTransition = null }
-        else lassoSelect(clipIds, add)
-        // a group with captions: a single selected clip belongs to the group
-        if (caps.isNotEmpty()) selected?.let { s -> multi = withPartners(listOf(s)); selected = null }
+        multiTransitions = if (all.isEmpty()) emptySet() else (if (add) multiTransitions else emptySet()) + transitionIds
+        val single = all.isEmpty() && caps.size == 1
+        multiCaptions = if (single) emptySet() else caps
+        selectedCaption = if (single) caps.first() else null
+        applyLasso(all)
+        if (single) followCaptionTrack(caps.first())
     }
 
     /** Tap on a caption while a group is selected: add or remove it. */

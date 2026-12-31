@@ -403,4 +403,127 @@ class ProjectResourcesTest {
         assertEquals("Brand", gradeToJson(g, m).getString("lut"))
         assertEquals(null, lookOf(g).lut)
     }
+
+    @Test fun failedSecondResourceRollsBackOnlyTheFilesMadeByThisImport() {
+        val lut = unpacked(ProjectResources.LUT, "Looks/Night", cube(0.1f).toByteArray(), "cube")
+        val font = unpacked(ProjectResources.FONT, "Acme", "font".toByteArray(), "otf")
+        for (lutFirst in listOf(true, false)) {
+            val root = tmp.newFolder()
+            val luts = File(root, "luts").apply { mkdir() }
+            val fonts = File(root, "fonts")
+            val blocker = if (lutFirst) fonts else File(luts, "Looks")
+            blocker.writeText("do not replace")
+            val kept = File(luts, "Earlier.cube").apply { writeText(cube(0.5f)) }
+            val initial = filesIn(root).associateWith { it.readText() }
+            val installed = if (lutFirst) File(luts, "Looks/Night.cube") else File(fonts, "Acme.otf")
+            val order = if (lutFirst) listOf(lut, font) else listOf(font, lut)
+            val checked = mutableListOf<String>()
+            val error = org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+                ProjectResources.install(order, luts, fonts) { kind, _ ->
+                    if (checked.isNotEmpty()) assertArrayEquals(order.first().file.readBytes(), installed.readBytes())
+                    checked += kind
+                    true
+                }
+            }
+            assertEquals(order.map { it.kind }, checked)
+            assertEquals("cannot make ${blocker.name}", error.message)
+            assertEquals(initial, filesIn(root).associateWith { it.readText() })
+            assertTrue(kept.isFile && luts.isDirectory)
+            assertFalse(installed.parentFile!!.exists())
+        }
+    }
+
+    @Test fun importedCopiesUseTheNextFreeSuffixThenReuseIt() {
+        for ((kind, ext) in listOf("lut" to "cube", "font" to "otf")) {
+            val dir = tmp.newFolder()
+            val r = unpacked(kind, "Match", "incoming".toByteArray(), ext)
+            val stem = "Match - ${r.sha256.take(8)}"
+            for (base in listOf("Match", stem)) File(dir, "$base.$ext").writeText("earlier")
+            val first = ProjectResources.install(listOf(r), dir, dir)
+            val target = File(dir, "$stem-2.$ext")
+            assertEquals(listOf(target), first.created)
+            assertEquals("$stem-2", (first.fonts + first.luts)["Match"])
+            assertArrayEquals(r.file.readBytes(), target.readBytes())
+            val second = ProjectResources.install(listOf(r), dir, dir)
+            assertTrue(second.created.isEmpty())
+            assertEquals(first.luts + first.fonts, second.luts + second.fonts)
+            assertEquals(0, second.failed)
+            for (base in listOf("Match", stem)) assertEquals("earlier", File(dir, "$base.$ext").readText())
+        }
+    }
+
+    @Test fun exhaustingCopyNamesCannotOverwriteAnyLocalResource() {
+        for ((kind, ext) in listOf("lut" to "cube", "font" to "ttf")) {
+            val dir = tmp.newFolder()
+            val r = unpacked(kind, "Match", "new".toByteArray(), ext)
+            val stem = "Match - ${r.sha256.take(8)}"
+            val names = listOf("Match", stem) + (2..99).map { "$stem-$it" }
+            val expected = names.associate { File(dir, "$it.$ext") to "existing $it" }
+            expected.forEach { (file, bytes) -> file.writeText(bytes) }
+            val result = ProjectResources.install(listOf(r), dir, dir)
+            assertEquals(1, result.failed)
+            assertTrue(result.luts.isEmpty() && result.fonts.isEmpty() && result.created.isEmpty())
+            assertEquals(expected, filesIn(dir).associateWith { it.readText() })
+        }
+    }
+
+    @Test fun invalidResourcesAndMismatchedExtensionsStayOutOfTheLibrary() {
+        val dir = tmp.newFolder()
+        val lut = unpacked("lut", "Bad", "not a cube".toByteArray(), "cube")
+        val wrongLut = unpacked("lut", "Wrong", cube(0f).toByteArray(), "txt")
+        val wrongFont = unpacked("font", "Wrong", byteArrayOf(1), "txt")
+        val unknown = unpacked("other", "Other", byteArrayOf(2), "cube")
+        val checked = mutableListOf<String>()
+        val result = ProjectResources.install(listOf(lut, wrongLut, wrongFont, unknown), dir, dir) { kind, file ->
+            checked += kind
+            ProjectResources.valid(kind, file)
+        }
+        assertEquals(listOf("lut"), checked)
+        assertFalse(ProjectResources.valid("other", unknown.file))
+        assertFalse(ProjectResources.valid("lut", File(dir, "absent.cube")))
+        assertEquals(3, result.failed)
+        assertTrue(result.created.isEmpty() && filesIn(dir).isEmpty())
+    }
+
+    @Test fun onlyNamedLutsInsideNestedArraysAreCollectedAndRewritten() {
+        val look = JSONObject().put("lut", "Night").put("label", "Night")
+        val nested = JSONArray().put("Night").put(42).put(look).put(JSONObject().put("lut", " "))
+        val sidecar = JSONObject().put("looks", JSONArray().put(nested))
+        val refs = ProjectResources.referenced("{}".toByteArray(), sidecar, { false }, { false })
+        assertEquals(setOf("Night"), refs.luts)
+        ProjectResources.renameLuts(sidecar, mapOf("Night" to "Night 2"))
+        assertEquals("Night 2", look.getString("lut"))
+        assertEquals("Night", look.getString("label"))
+        assertEquals("Night", nested.getString(0))
+        assertEquals(42, nested.getInt(1))
+    }
+
+    @Test fun fontEditsPreserveUnrelatedEscapesAndTheFullUnsignedId() {
+        val source = """{ "id":18446744073709551615, "text" : "å\n\r\t\b\f\/\\\"","fo\u006et" : "B\u00e5t" }"""
+        val original = source.toByteArray()
+        val seen = mutableMapOf<String?, String>()
+        assertTrue(source === ProjectResources.strings(source) { key, v -> seen[key] = v; null })
+        assertEquals("å\n\r\t\b\u000c/\\\"", seen["text"])
+        assertEquals("Båt", seen["font"])
+        val replacement = "Å\n\r\t\b\u000c\\\""
+        val result = ProjectResources.renameFonts(original, mapOf("Båt" to replacement)).decodeToString()
+        assertTrue(result.startsWith(source.substringBefore("B\\u00e5t")))
+        assertEquals(replacement, JSONObject(result).getString("font"))
+        assertEquals(seen["text"], JSONObject(result).getString("text"))
+        assertTrue(original === ProjectResources.renameFonts(original, mapOf("Unrelated" to "Alternative")))
+    }
+
+    @Test fun missingOrBrokenCaptionLooksDoNotInventFonts() {
+        val tag = CaptionStyle.WORD_TAG
+        val noFont = CaptionPresets.encode(mapOf("size" to 54.0))
+        val data = JSONArray(listOf("klipp:in=fade", "klipp:font= ", "text$tag;n=0",
+            "text$tag;c=???", "text$tag;c=$noFont", "text$tag;c=$keptLook")).toString().toByteArray()
+        assertEquals(setOf("Acme3"), ProjectResources.referenced(data, JSONObject(), { false }, { false }).fonts)
+        assertTrue(data === ProjectResources.renameFonts(data, mapOf("Elsewhere" to "New")))
+        val changed = ProjectResources.renameFonts(data, mapOf("Acme3" to "New"))
+        val before = JSONArray(data.decodeToString())
+        val after = JSONArray(changed.decodeToString())
+        for (i in 0..4) assertEquals(before.getString(i), after.getString(i))
+        assertEquals(setOf("New"), ProjectResources.referenced(changed, JSONObject(), { false }, { false }).fonts)
+    }
 }

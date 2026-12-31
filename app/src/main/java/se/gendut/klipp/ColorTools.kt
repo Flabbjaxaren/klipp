@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -586,7 +587,15 @@ object TrackService {
     /** Point clouds per (clip, node): the latest tracking (and the ongoing one). Memory only. */
     val clouds = androidx.compose.runtime.mutableStateMapOf<Pair<Long, Int>, se.gendut.klipp.engine.TrackCloud>()
     private val scope = kotlinx.coroutines.MainScope()
-    private var job: kotlinx.coroutines.Job? = null
+    private var job by androidx.compose.runtime.mutableStateOf<kotlinx.coroutines.Job?>(null)
+
+    internal fun ownerOf(key: Pair<Long, Int>) = if (target == key) job else null
+
+    /** A delayed tap must never cancel a replacement track, even for the same clip and node. */
+    internal fun cancelAction(): () -> Unit {
+        val shown = job
+        return { if (job === shown) shown?.cancel() }
+    }
 
     /**
      * Track the node's window from the frame at [playhead]. [follow] moves the playhead (timeline seconds)
@@ -596,6 +605,7 @@ object TrackService {
      * @param continueFrom track only forward from the playhead and keep the tracking before it (after a manual
      * correction: the window where it is now becomes the starting point)
      */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun start(ctx: Context, gs: GradeState, c: ColorClip, nodeId: Int, playhead: Float, follow: ((Float) -> Unit)? = null, continueFrom: Boolean = false) {
         val uri = c.uri ?: run { message = Str.t(R.string.colortools_clip_file_missing); return }
         val node = gs.shown(c.id)?.nodes?.firstOrNull { it.id == nodeId } ?: return
@@ -609,6 +619,7 @@ object TrackService {
         val base = node.win.at(ref)
         val key = c.id to nodeId
         target = key
+        partial = null
         partialBase = base
         progress = 0f
         message = null
@@ -621,10 +632,12 @@ object TrackService {
         fun toTimeline(src: Double) = c.timelineAt(src)
         // (the project's grades the window is in: the track lands only there, on this clip – see GradeState.stillSame)
         val session = gs.session
-        job = scope.launch {
+        // Even cancellation before the first dispatch must run the cleanup.
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
             val self = coroutineContext.job
-            fun ours() = job === self || job == null
+            fun ours() = job === self
+            var previewCloud: se.gendut.klipp.engine.TrackCloud? = null
             // progress in the image: a few times per second
             val ticker = launch {
                 var lastF: Double? = null
@@ -635,7 +648,7 @@ object TrackService {
                     if (list.isEmpty()) continue
                     val sorted = list.sortedBy { it.t }
                     partial = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { se.gendut.klipp.engine.WindowTracker.merge(sorted) }.getOrNull() }
-                    clouds[key] = se.gendut.klipp.engine.TrackCloud(sorted)
+                    clouds[key] = se.gendut.klipp.engine.TrackCloud(sorted).also { previewCloud = it }
                     // forward first (what you usually look at), then backward
                     // (forward counts as done once it has stalled a couple of times)
                     val f = fwd.get(); val b = bwd.get()
@@ -645,8 +658,9 @@ object TrackService {
                 }
             }
             try {
+                coroutineContext.ensureActive()
                 val t0 = System.nanoTime()
-                val fresh = se.gendut.klipp.engine.WindowTracker.track(ctx, uri, ref, lo, hi, base, { p -> scope.launch { if (ours()) progress = p } },
+                val fresh = se.gendut.klipp.engine.WindowTracker.track(ctx, uri, ref, lo, hi, base, { p -> scope.launch { if (ours() && self.isActive) progress = p } },
                     onSample = { smp ->
                         samples += smp
                         if (smp.t >= ref) fwd.set(smp.t) else bwd.set(smp.t)
@@ -654,33 +668,33 @@ object TrackService {
                 // continue from here: the tracking before the playhead stays, the rest is replaced (aligned where they meet)
                 val track = old?.replaceFrom(fresh) ?: fresh
                 ticker.cancel()
+                coroutineContext.ensureActive()
                 // (another project's clip with the same number, or another clip under it after an Undo: not this one's track)
-                if (!gs.stillSame(session, c)) { message = Str.t(R.string.analysis_not_kept); clouds.remove(key); return@launch }
-                clouds[key] = se.gendut.klipp.engine.TrackCloud(samples.toList())
+                if (!gs.stillSame(session, c)) { message = Str.t(R.string.analysis_not_kept); return@launch }
                 val cur = gs.shown(c.id)?.nodes?.firstOrNull { it.id == nodeId } ?: return@launch
                 val sm = cur.win.track?.smooth ?: 0.3f
                 gs.commitNode(c.id, cur.copy(win = if (old != null) cur.win.copy(track = track.withSmooth(sm))
                     else base.copy(soft = cur.win.soft, invert = cur.win.invert, shape = cur.win.shape, track = track.withSmooth(sm))))
-                gs.endLive()
+                clouds[key] = se.gendut.klipp.engine.TrackCloud(samples.toList())
                 follow?.invoke(playhead)
                 val secs = (System.nanoTime() - t0) / 1e9
                 message = Str.t(R.string.colortools_tracked, track.end - track.t0, secs) +
                     (if (track.weak > 0) " · " + Str.p(R.plurals.colortools_uncertain_frames, track.weak, track.weak) else "")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.colortools_tracking_cancelled)
-                clouds.remove(key)
                 throw e
             } catch (e: Throwable) {
-                message = Str.t(R.string.colortools_tracking_failed, e.message ?: e.javaClass.simpleName)
-                clouds.remove(key)
+                if (ours()) message = Str.t(R.string.colortools_tracking_failed, e.message ?: e.javaClass.simpleName)
             } finally {
                 ticker.cancel()
-                if (ours()) { progress = null; target = null; partial = null; partialBase = null }
+                // A replacement may already have published points for the same node.
+                if (previewCloud != null && clouds[key] === previewCloud) clouds.remove(key)
+                if (ours()) { job = null; progress = null; target = null; partial = null; partialBase = null }
             }
         }
     }
 
-    fun cancel() { job?.cancel(); job = null }
+    fun cancel() { job?.cancel() }
 
     /** The tracking stopped by [leave] (its message says why). */
     private var left: kotlinx.coroutines.Job? = null
@@ -692,7 +706,7 @@ object TrackService {
     fun leave() {
         message = null
         clouds.clear()
-        if (job?.isActive == true) { left = job; cancel() }
+        job?.let { left = it; it.cancel() }
         partial = null
         partialBase = null
     }
@@ -716,7 +730,10 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
     val keyShown = gs.showKey == (clip to n.id)
     // effect in the window: blur or pixelate (e.g. hiding a tracked face or sign)
     val fx = when { n.pixelate > 0f -> 2; n.blur > 0f -> 1; else -> 0 }
-    val busy = TrackService.target == (clip to n.id)
+    val key = clip to n.id
+    val owner = TrackService.ownerOf(key)
+    val session = gs.session
+    val busy = TrackService.target == key
     val progress = TrackService.progress
     val faces = se.gendut.klipp.engine.WindowTracker.faces
     val names = listOf(stringResource(R.string.colorpage_window_tab_shape), stringResource(R.string.colorpage_window_tab_effect), stringResource(R.string.colorpage_window_tab_tracking))
@@ -726,10 +743,11 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
             HeaderIcon(Ic.Reset, stringResource(R.string.colorpage_reset_part, stringResource(R.string.colorpage_tool_window)), "win:reset") {
                 // the whole window: shape, its effect and its tracking (one undo step)
                 val reset = n.copy(win = Window(), blur = 0f, pixelate = 0f)
-                if (reset != n) {
+                if (reset != n && gs.session == session && TrackService.ownerOf(key) === owner) {
                     haptics.heavy()
-                    if (busy) TrackService.cancel()
-                    TrackService.clouds.remove(clip to n.id); gs.correctTrack = false
+                    owner?.cancel()
+                    TrackService.clouds.remove(key)
+                    gs.correctTrack = false
                     onCommit(reset)
                 }
             }
@@ -831,7 +849,7 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
         }
         // the main control in the dock: track (again) – on the tracking part the step it is there for; cancel while it runs
         if (w.on) ToolFooter {
-            if (busy) FooterButton(stringResource(R.string.colortools_cancel), Ic.Close, "win:trackCancel") { TrackService.cancel() }
+            if (busy) FooterButton(stringResource(R.string.colortools_cancel), Ic.Close, "win:trackCancel", onClick = TrackService.cancelAction())
             else FooterButton(
                 if (w.track != null) stringResource(R.string.colortools_retrack) else stringResource(if (faces) R.string.colortools_track_face else R.string.colortools_track_object),
                 if (faces) Ic.Face else Ic.Target, "win:track", primary = part == 2 && w.track == null,
@@ -1289,6 +1307,7 @@ object StabService {
     private var job: kotlinx.coroutines.Job? = null
 
     /** [blurOnly]: only the camera's movement is analyzed, for motion blur. */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun start(ctx: Context, gs: GradeState, c: ColorClip, strength: Float, mode: Int = 0, maxZoom: Float = 1.2f, blurOnly: Boolean = false) {
         val uri = c.uri ?: run { message = Str.t(R.string.colortools_clip_file_missing); return }
         cancel()
@@ -1300,18 +1319,19 @@ object StabService {
         forBlur = blurOnly
         // (the project's grades the clip is in: the result lands only there, on this clip – see GradeState.publish)
         val session = gs.session
-        job = scope.launch {
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
             val self = coroutineContext.job
-            fun ours() = job === self || job == null
+            fun ours() = job === self
             try {
+                self.ensureActive()
                 val t0 = System.nanoTime()
                 // whole-image motion frame by frame (new points in every frame, across the whole image)
                 if (blurOnly) {
                     // motion blur: the camera path and the motion of every part of the picture, from the same frames
                     val id = se.gendut.klipp.engine.MotionFlow.newId()
                     val (path, w) = se.gendut.klipp.engine.WindowTracker.cameraPath(ctx, uri, lo, hi,
-                        flow = { rot -> se.gendut.klipp.engine.MotionFlow.Writer(se.gendut.klipp.engine.MotionFlow.file(ctx, id), rot) }) { p -> scope.launch { if (ours()) progress = p } }
+                        flow = { rot -> se.gendut.klipp.engine.MotionFlow.Writer(se.gendut.klipp.engine.MotionFlow.file(ctx, id), rot) }) { p -> scope.launch { if (ours() && self.isActive) progress = p } }
                     val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { w?.close() == true }
                     val kept = gs.publish(session, c) { g -> g.copy(mblur = se.gendut.klipp.engine.MotionBlur(path.withSmooth(0f), g.mblur?.shutter ?: 180f, if (saved) id else null)) }
                     if (!kept) {
@@ -1320,7 +1340,7 @@ object StabService {
                     }
                     return@launch
                 }
-                val path = se.gendut.klipp.engine.WindowTracker.cameraPath(ctx, uri, lo, hi) { p -> scope.launch { if (ours()) progress = p } }.first
+                val path = se.gendut.klipp.engine.WindowTracker.cameraPath(ctx, uri, lo, hi) { p -> scope.launch { if (ours() && self.isActive) progress = p } }.first
                 val st = se.gendut.klipp.engine.Stabilization(path.withSmooth(0f), strength, mode, maxZoom)
                 // the path is solved (and the zoom computed) here, not when the first frame is drawn
                 val aspect = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { aspectOf(ctx, uri) } ?: (16f / 9f)
@@ -1329,19 +1349,20 @@ object StabService {
                 if (!gs.publish(session, c) { it.copy(stab = st) }) { message = Str.t(R.string.analysis_not_kept); return@launch }
                 message = Str.t(R.string.colortools_stabilized, path.end - path.t0, (System.nanoTime() - t0) / 1e9, (z - 1f) * 100f) +
                     (if (z >= st.maxZoom - 0.001f && st.maxZoom > 1f) " " + Str.t(R.string.colortools_stab_zoom_cap) else "")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project
-                    else if (blurOnly) R.string.colortools_motion_blur_cancelled else R.string.colortools_stab_cancelled)
-                throw e
             } catch (e: Throwable) {
-                message = Str.t(if (blurOnly) R.string.colortools_motion_blur_failed else R.string.colortools_stab_failed, e.message ?: e.javaClass.simpleName)
+                val stopped = e is kotlinx.coroutines.CancellationException || !self.isActive
+                if (ours()) message = if (stopped) Str.t(if (left === self) R.string.analysis_left_project
+                        else if (blurOnly) R.string.colortools_motion_blur_cancelled else R.string.colortools_stab_cancelled)
+                    else Str.t(if (blurOnly) R.string.colortools_motion_blur_failed else R.string.colortools_stab_failed, e.message ?: e.javaClass.simpleName)
+                if (e is kotlinx.coroutines.CancellationException) throw e
             } finally {
-                if (ours()) { progress = null; target = null }
+                if (left === self) left = null
+                if (ours()) { progress = null; target = null; job = null }
             }
         }
     }
 
-    fun cancel() { job?.cancel(); job = null }
+    fun cancel() { job?.cancel() }
 
     /** The analysis stopped by [leave] (its message says why). */
     private var left: kotlinx.coroutines.Job? = null
@@ -1349,7 +1370,7 @@ object StabService {
     /** The project is being left: an analysis running for it stops, and the last one's message goes. */
     fun leave() {
         message = null
-        if (job?.isActive == true) { left = job; cancel() }
+        job?.let { left = it; it.cancel() }
     }
 
     /** Image aspect in display orientation (width/height). */

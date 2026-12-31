@@ -41,6 +41,7 @@ import se.gendut.klipp.engine.CornerPins
 import se.gendut.klipp.engine.PinTrack
 import se.gendut.klipp.engine.TitleFollow
 import se.gendut.klipp.engine.WindowTracker
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
@@ -56,16 +57,33 @@ object PinTrackService {
         private set
     var message by mutableStateOf<String?>(null)
     private val scope = kotlinx.coroutines.MainScope()
-    private var job: kotlinx.coroutines.Job? = null
+    private var job by mutableStateOf<kotlinx.coroutines.Job?>(null)
 
+    /** A restart can reuse the same title and pin. The displayed button stops only its own run. */
+    internal fun cancelAction(): () -> Unit {
+        val shown = job
+        return { if (job === shown) shown?.cancel() }
+    }
+
+    internal fun sharedTime(title: Clip, c: ColorClip): ClosedFloatingPointRange<Float>? {
+        val from = maxOf(title.start, c.start)
+        val to = minOf(title.end, c.end) - 0.001f
+        return if (to >= from) from..to else null
+    }
+
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun start(ctx: Context, gs: GradeState, title: Clip, c: ColorClip, playhead: Float) {
         val uri = c.uri ?: run { message = Str.t(R.string.colortools_clip_file_missing); return }
         // (a freeze frame under the title: one picture all along – srcAt gives the hold at both ends, and the "track"
         // was one frame long, said as tracked; F112. Its corners stay where they are put)
         if (c.hold != null) { message = Str.t(R.string.titlepin_freeze_frame); return }
         val pin = gs.pins[title.id] ?: return
+        // A cut can move while the panel is open. Validate the shared interval before replacing a running track.
+        val time = sharedTime(title, c) ?: run { message = Str.t(R.string.titleui_follow_no_clip); return }
+        val from = time.start
+        val to = time.endInclusive
         cancel()
-        val at = playhead.coerceIn(maxOf(title.start, c.start), minOf(title.end, c.end) - 0.001f)
+        val at = playhead.coerceIn(from, to)
         // the corners where they show now → the clip's own picture (before its motion and stabilization)
         val shown = TitleFollow.pinQuad(title.id, at.toDouble()) ?: pin.quad
         val corners = FloatArray(8)
@@ -74,7 +92,7 @@ object PinTrackService {
             corners[2 * i] = p[0]; corners[2 * i + 1] = p[1]
         }
         // only the part of the clip the title covers
-        val a = c.srcAt(maxOf(title.start, c.start)); val b = c.srcAt(minOf(title.end, c.end) - 0.001f)
+        val a = c.srcAt(from); val b = c.srcAt(to)
         val lo = minOf(a, b); val hi = maxOf(a, b)
         val ref = c.srcAt(at).coerceIn(lo, hi)
         // (the picture as it is fitted in the frame – the windows are square on it; the track keeps its shape)
@@ -86,19 +104,22 @@ object PinTrackService {
         message = null
         // (the project's titles and grades: the pin lands only there – see GradeState.publishPin)
         val session = gs.session
-        job = scope.launch {
+        // Even cancellation before the first dispatch must run the cleanup.
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
             val self = coroutineContext.job
-            fun ours() = job === self || job == null
+            fun ours() = job === self
             try {
+                coroutineContext.ensureActive()
                 val t0 = System.nanoTime()
                 val tracked = wins.mapIndexed { i, w ->
-                    val tr = WindowTracker.track(ctx, uri, ref, lo, hi, w, { p -> scope.launch { if (ours()) progress = (i + p) / 4f } }, face = false)
+                    val tr = WindowTracker.track(ctx, uri, ref, lo, hi, w, { p -> scope.launch { if (ours() && self.isActive) progress = (i + p) / 4f } }, face = false)
                     w.copy(track = tr)
                 }
+                coroutineContext.ensureActive()
                 val weak = tracked.sumOf { it.track?.weak ?: 0 }
                 // (another project's title with the same number, or another clip under it: not this one's track)
-                if (!gs.publishPin(session, title.id, c, CornerPin(shown, PinTrack(c.id, at.toDouble(), corners, tracked, aspect)))) {
+                if (gs.pins[title.id] !== pin || !gs.publishPin(session, title.id, c, CornerPin(shown, PinTrack(c.id, at.toDouble(), corners, tracked, aspect)))) {
                     message = Str.t(R.string.analysis_not_kept)
                     return@launch
                 }
@@ -108,14 +129,14 @@ object PinTrackService {
                 if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.colortools_tracking_cancelled)
                 throw e
             } catch (e: Throwable) {
-                message = Str.t(R.string.colortools_tracking_failed, e.message ?: e.javaClass.simpleName)
+                if (ours()) message = Str.t(R.string.colortools_tracking_failed, e.message ?: e.javaClass.simpleName)
             } finally {
-                if (ours()) { progress = null; target = null }
+                if (ours()) { job = null; progress = null; target = null }
             }
         }
     }
 
-    fun cancel() { job?.cancel(); job = null }
+    fun cancel() { job?.cancel() }
 
     /** The tracking stopped by [leave] (its message says why). */
     private var left: kotlinx.coroutines.Job? = null
@@ -123,9 +144,13 @@ object PinTrackService {
     /** The project is being left: a tracking running for it stops, and the last one's message goes. */
     fun leave() {
         message = null
-        if (job?.isActive == true) { left = job; cancel() }
+        job?.let { left = it; it.cancel() }
     }
 }
+
+// Keep the end exclusive. A sub-millisecond title has only its start to sample.
+internal fun Clip.titleTime(at: Float) = at.coerceIn(start, maxOf(start, end - 0.001f))
+private fun Clip.titleTime(at: Double) = at.coerceIn(start.toDouble(), maxOf(start.toDouble(), end.toDouble() - 1e-3))
 
 /**
  * A title's corner pin in its Properties: pin the text's box by its corners (drag them onto a surface in the picture),
@@ -140,11 +165,14 @@ fun PinSection(state: EditorState, p: ClipProps, gs: GradeState) {
     val pin = gs.pins[p.id]
     SectionLabel(stringResource(R.string.titlepin_title))
     val busy = PinTrackService.target == p.id
-    val at = state.playhead.coerceIn(title.start, title.end - 0.001f)
-    val under = state.clips.filter { it.kind == ClipKind.VIDEO && it.enabled && state.trackStates.getOrNull(it.track)?.enabled != false && at >= it.start && at < it.start + it.length }.minByOrNull { it.track }
+    val session = gs.session
+    fun current() = gs.session == session && gs.pins[p.id] === pin && PinTrackService.target != p.id &&
+        state.clips.any { it.id == p.id && it.kind == ClipKind.TITLE && it.start == title.start && it.length == title.length }
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         if (pin == null) {
             PillButton(stringResource(R.string.titlepin_pin), {
+                if (!current()) return@PillButton
+                val at = title.titleTime(state.playhead)
                 haptics.confirm()
                 // the text's box as it shows now becomes the pin; then its corners can be dragged
                 val snap = controller?.snapshot?.sequence?.video?.firstNotNullOfOrNull { tr -> tr.clips.firstOrNull { it.id == p.id && it.text != null } }
@@ -155,10 +183,16 @@ fun PinSection(state: EditorState, p: ClipProps, gs: GradeState) {
                 state.pinEdit = p.id
             }, Modifier.testTag("pin:add"), icon = Ic.Target)
         } else if (busy) {
-            PillButton(stringResource(R.string.titleui_cancel), { PinTrackService.cancel() }, Modifier.testTag("pin:cancel"), icon = Ic.Close, filled = false)
+            PillButton(stringResource(R.string.titleui_cancel), PinTrackService.cancelAction(), Modifier.testTag("pin:cancel"), icon = Ic.Close, filled = false)
         } else {
-            ToggleChip(stringResource(R.string.titlepin_edit), state.pinEdit == p.id, { haptics.tick(); state.pinEdit = if (state.pinEdit == p.id) null else p.id }, Modifier.testTag("pin:edit"))
+            ToggleChip(stringResource(R.string.titlepin_edit), state.pinEdit == p.id, {
+                if (!current()) return@ToggleChip
+                haptics.tick()
+                state.pinEdit = if (state.pinEdit == p.id) null else p.id
+            }, Modifier.testTag("pin:edit"))
             PillButton(stringResource(if (pin.track != null) R.string.titlepin_retrack else R.string.titlepin_track), {
+                if (!current()) return@PillButton
+                val under = state.topVideoAt(title.titleTime(state.playhead))
                 haptics.confirm()
                 val c = under?.let { gs.clipInfo?.invoke(it.id) }
                 if (c == null || c.uri == null) { PinTrackService.message = Str.t(R.string.titleui_follow_no_clip); return@PillButton }
@@ -166,7 +200,12 @@ fun PinSection(state: EditorState, p: ClipProps, gs: GradeState) {
                 state.pinEdit = null
                 PinTrackService.start(ctx, gs, title, c, state.playhead)
             }, Modifier.testTag("pin:track"), icon = Ic.Target)
-            PillButton(stringResource(R.string.titlepin_remove), { haptics.tick(); state.pinEdit = null; gs.setPin(p.id, null) }, Modifier.testTag("pin:remove"), icon = Ic.Delete, filled = false)
+            PillButton(stringResource(R.string.titlepin_remove), {
+                if (!current()) return@PillButton
+                haptics.tick()
+                state.pinEdit = null
+                gs.setPin(p.id, null)
+            }, Modifier.testTag("pin:remove"), icon = Ic.Delete, filled = false)
         }
     }
     if (pin != null && !busy) TrackDensityRow(follow = false)
@@ -186,14 +225,15 @@ fun PinSection(state: EditorState, p: ClipProps, gs: GradeState) {
 fun PinOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifier) {
     val id = state.pinEdit ?: return
     val pin = gs.pins[id] ?: return
-    val title = state.clips.firstOrNull { it.id == id } ?: return
+    fun editedTitle() = state.clipsById[id]?.takeIf { it.kind == ClipKind.TITLE && state.pinEdit == id }
+    val title = editedTitle() ?: return
     val haptics = rememberHaptics()
-    val t = state.playhead.toDouble().coerceIn(title.start.toDouble(), title.end.toDouble() - 1e-3)
+    val t = title.titleTime(state.playhead.toDouble())
     TitleFollow.revision
     val quad = TitleFollow.pinQuad(id, t) ?: pin.quad
     androidx.activity.compose.BackHandler { state.pinEdit = null }
     // the corners are placed on a frame of the title: the playhead goes inside it (and stands still)
-    androidx.compose.runtime.LaunchedEffect(id) {
+    androidx.compose.runtime.LaunchedEffect(id, title.start, title.length) {
         state.playing = false
         if (state.playhead < title.start || state.playhead >= title.end) state.playhead = title.start
     }
@@ -216,11 +256,13 @@ fun PinOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifier
             // and moved with the monitor) – it used to magnify somewhere else as soon as the monitor was zoomed.
             .magnifier(sourceCenter = { magnifierSource(coords, dragAt) }, zoom = (LOUPE / 2f / HANDLE_R).coerceAtLeast(1f),
                 size = androidx.compose.ui.unit.DpSize(LOUPE.dp, LOUPE.dp), cornerRadius = (LOUPE / 2).dp)
-            .pointerInput(id) {
+            .pointerInput(state, gs, id) {
             awaitEachGesture {
                 val down = awaitFirstDown()
+                val origin = editedTitle() ?: return@awaitEachGesture
+                val bounds = size
                 val start = gs.pins[id] ?: return@awaitEachGesture
-                val q0 = TitleFollow.pinQuad(id, state.playhead.toDouble().coerceIn(title.start.toDouble(), title.end.toDouble() - 1e-3)) ?: start.quad
+                val q0 = TitleFollow.pinQuad(id, origin.titleTime(state.playhead.toDouble())) ?: start.quad
                 // the nearest corner within reach
                 val w = size.width.toFloat(); val h = size.height.toFloat()
                 val i = (0 until 4).minByOrNull { k -> kotlin.math.hypot(q0[2 * k] * w - down.position.x, q0[2 * k + 1] * h - down.position.y) } ?: return@awaitEachGesture
@@ -230,12 +272,24 @@ fun PinOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifier
                 val grab = Offset(q0[2 * i] * w - down.position.x, q0[2 * i + 1] * h - down.position.y)
                 var q = q0.copyOf()
                 // (a corner is only moved once the finger has: a tap on it saved a new pin without its tracking – F109)
+                val session = gs.session
                 var moved = false
+                fun owns() = gs.session == session &&
+                    if (moved) gs.isPinDrag(id, start) else gs.pins[id] === start
                 // (taken away by the system, or the overlay gone mid-drag: the corner goes back, and the tracking with it)
                 var released = false
+                var drain = false
                 try { while (true) {
                     val ev = awaitPointerEvent()
                     val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    // A release can be the first event after a trim or resize. Keep the old
+                    // gesture away from the monitor, but never undo a replacement pin.
+                    val current = editedTitle()
+                    if (!owns() || size != bounds || current?.start != origin.start || current.length != origin.length) {
+                        c.consume()
+                        drain = c.pressed
+                        break
+                    }
                     if (!c.pressed) { released = !ev.isSystemCancel(); break }
                     if (!moved && (c.position - down.position).getDistance() <= viewConfiguration.touchSlop) { c.consume(); continue }
                     moved = true
@@ -247,7 +301,12 @@ fun PinOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifier
                 } } finally {
                     dragAt = Offset.Unspecified
                     dragIdx = -1
-                    if (moved && !released) gs.cancelPin(id, start)
+                    if (moved && !released && owns()) gs.cancelPin(id, start)
+                }
+                while (drain) {
+                    val rest = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    rest.consume()
+                    drain = rest.pressed
                 }
                 if (!moved || !released) return@awaitEachGesture
                 haptics.confirm()

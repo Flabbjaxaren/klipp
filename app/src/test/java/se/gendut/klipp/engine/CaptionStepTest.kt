@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 /** Splitting a caption and swapping two texts are one undo step, all or nothing – also when the screen closes halfway. */
@@ -67,13 +68,46 @@ class CaptionStepTest {
     private val whole = mapOf(1L to "aa bb cc dd", 2L to "ee ff")
     private val swapped = listOf(1L to "ee ff", 2L to "aa bb cc dd")
 
-    private suspend fun split(f: Fake) = captionStep(f) { splitWithTexts(f, 1, 50, "aa bb" to "cc dd") }
-    private suspend fun swap(f: Fake) = captionStep(f) { setTexts(f, swapped) }
+    private suspend fun split(f: Fake) = undoStep(f) { splitWithTexts(f, 1, 50, "aa bb" to "cc dd") }
+    private suspend fun swap(f: Fake) = undoStep(f) { setTexts(f, swapped) }
 
     private fun assertUntouched(f: Fake) {
         assertEquals("the texts as before", whole, f.texts)
         assertEquals("only the user's own step", listOf(10L), f.undo.map { it.first })
         assertEquals("the group is closed", 0, f.depth)
+    }
+
+    @Test fun uncertainRollbackNeverRetriesUndoOrHidesTheEditingError() = runBlocking {
+        for (fault in listOf("top", "missing", "undo", "end")) {
+            val f = Fake()
+            var reads = 0
+            var undos = 0
+            var warnings = 0
+            val broken = object : UndoStepEngine by f {
+                override suspend fun top(): Result<Long?> {
+                    if (++reads == 2) {
+                        if (fault == "top") error("unreadable")
+                        if (fault == "missing") return Result.success(null)
+                    }
+                    return f.top()
+                }
+                override suspend fun end(): Result<*> =
+                    if (fault == "end") Result.failure<Unit>(IllegalStateException("open group")) else f.end()
+                override suspend fun undo(): Result<*> {
+                    undos++
+                    error("refused")
+                }
+            }
+            val original = IllegalStateException("write failed")
+            val result = undoStep(broken, onRollbackUncertain = { warnings++ }) {
+                if (fault != "end") f.split(1, 50)
+                Result.failure<Unit>(original)
+            }
+            assertSame(fault, original, result.exceptionOrNull())
+            assertEquals(fault, 1, warnings)
+            assertEquals(fault, if (fault == "undo") 1 else 0, undos)
+            assertEquals(0, f.redoCleared)
+        }
     }
 
     @Test fun aSplitGivesEachPartItsWordsAsOneStep() = runBlocking {

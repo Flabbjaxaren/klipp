@@ -3,6 +3,11 @@ package se.gendut.klipp
 import android.net.Uri
 import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -127,6 +132,143 @@ class K75TitlesAutoAndFollowTest {
         ui.press("asr:replace")
         assertFalse(ui.has("asr:replace"))
         assertEquals("Ändrad under tiden", f.caption(400).text)
+    }
+
+    private fun readyToGenerate() {
+        AutoCaptionChoice("sv").save(f.context)
+        modelReady()
+        f.openFilm()
+        f.state.simple = true
+        AutoCaptions.leave()
+    }
+
+    private fun askOnEmptyAudio(): () -> Unit {
+        readyToGenerate()
+        speech()
+        ui.tap("asr:track1")
+        val start = action("asr:start")
+        ui.tap("asr:start")
+        assertTrue(ui.has("asr:newTrack"))
+        return start
+    }
+
+    @Test fun autoNewTrackDoubleTapCreatesOnlyOneTrack() {
+        askOnEmptyAudio()
+        burst("asr:newTrack", "asr:newTrack")
+        assertEquals(1, f.engine.calls("captions.newTrack").size)
+        assertEquals(2, f.controller.captionTracks.size)
+        assertEquals(Str.t(R.string.transcribe_no_audio, 2), AutoCaptions.message)
+    }
+
+    @Test fun autoNewTrackDoesNotReopenTheQuestionWhileCreating() {
+        val start = askOnEmptyAudio()
+        val make = action("asr:newTrack")
+        ui.change { make(); start() }
+        assertFalse(ui.has("asr:replace"))
+        assertEquals(1, f.engine.calls("captions.newTrack").size)
+        assertEquals(Str.t(R.string.transcribe_no_audio, 2), AutoCaptions.message)
+    }
+
+    @Test fun autoCancelledQuestionIgnoresDelayedNewAndReplace() {
+        askOnEmptyAudio()
+        val make = action("asr:newTrack")
+        val replace = action("asr:replace")
+        val cancel = checkNotNull(rule.onNodeWithText(Str.t(R.string.titleui_cancel))
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        ui.change { check(cancel()); make(); replace() }
+        assertFalse(ui.has("asr:replace"))
+        assertEquals(1, f.controller.captionTracks.size)
+        assertNull(AutoCaptions.message)
+    }
+
+    @Test fun autoOldQuestionCannotReachTheNextProjectWithIdenticalTracks() {
+        askOnEmptyAudio()
+        f.write("andra", "Andra")
+        f.run { openProject("andra") }
+        ui.settle()
+        assertEquals("andra", f.controller.currentId)
+        assertEquals(1, f.controller.captionTracks.size)
+        assertFalse(ui.has("asr:replace"))
+        assertNull(AutoCaptions.message)
+    }
+
+    @Test fun autoReopenedPanelDoesNotResumeAnOldQuestion() {
+        readyToGenerate()
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        ui.show {
+            if (open.value) CaptionsPartContent(f.state, f.controller, CaptionsPart.SPEECH, {}, {})
+        }
+        ui.tap("asr:track1")
+        ui.tap("asr:start")
+        ui.change { open.value = false }
+        ui.change { open.value = true }
+        assertFalse(ui.has("asr:replace"))
+        assertEquals(1, f.controller.captionTracks.size)
+        assertNull(AutoCaptions.message)
+    }
+
+    @Test fun autoNewStartsOnTheNewTrackAndHonoursItsLock() {
+        val desk = K75ControllerDesk(f)
+        try {
+            readyToGenerate()
+            desk.after("captions.newTrack") { _, project ->
+                val tracks = project.getJSONObject("sequence").getJSONArray("captionTracks")
+                tracks.getJSONObject(tracks.length() - 1).put("locked", true)
+            }
+            val open = androidx.compose.runtime.mutableStateOf(true)
+            ui.show {
+                if (open.value) CaptionsPartContent(f.state, f.controller, CaptionsPart.SPEECH, {}, {})
+            }
+            ui.tap("asr:start")
+            val make = action("asr:newTrack")
+            rule.runOnIdle { make(); open.value = false }
+            rule.waitForIdle()
+            assertTrue(f.engine.calls("captions.newTrack").isEmpty())
+            ui.settle()
+            assertEquals(1, f.engine.calls("captions.newTrack").size)
+            assertEquals(listOf(false, true), f.seq.captionTracks.map { it.locked })
+            assertEquals(Str.t(R.string.projectcontroller_track_locked), AutoCaptions.message)
+            assertFalse(AutoCaptions.running)
+        } finally {
+            desk.close()
+        }
+    }
+
+    @Test fun autoReopeningDuringTrackCreationCannotQueueAnotherRun() {
+        readyToGenerate()
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        ui.show {
+            if (open.value) CaptionsPartContent(f.state, f.controller, CaptionsPart.SPEECH, {}, {})
+        }
+        ui.tap("asr:track1")
+        ui.tap("asr:start")
+        val make = action("asr:newTrack")
+        // Recreate the composition before the controller's dispatcher gets to run.
+        rule.runOnIdle { make(); open.value = false }
+        rule.waitForIdle()
+        rule.runOnIdle { open.value = true }
+        rule.waitForIdle()
+        assertTrue(f.engine.calls("captions.newTrack").isEmpty())
+        val start = action("asr:start")
+        ui.change { start() }
+        assertFalse(ui.has("asr:replace"))
+        assertEquals(1, f.engine.calls("captions.newTrack").size)
+        assertEquals(2, f.controller.captionTracks.size)
+        assertEquals(Str.t(R.string.transcribe_no_audio, 2), AutoCaptions.message)
+    }
+
+    @Test fun autoRefusedNewTrackLeavesTheNextAttemptAvailable() {
+        askOnEmptyAudio()
+        f.engine.refuse("captions.newTrack", "full")
+        ui.press("asr:newTrack")
+        assertNull(AutoCaptions.message)
+        assertEquals(1, f.controller.captionTracks.size)
+        f.engine.accept()
+        ui.tap("asr:start")
+        ui.press("asr:newTrack")
+        assertEquals(2, f.engine.calls("captions.newTrack").size)
+        assertEquals(2, f.controller.captionTracks.size)
+        assertEquals(Str.t(R.string.transcribe_no_audio, 2), AutoCaptions.message)
     }
 
     @Test fun simpleModeOffersANewTrackInstead() {
@@ -254,5 +396,599 @@ class K75TitlesAutoAndFollowTest {
         f.state.simple = true
         follow()
         assertFalse(ui.has("follow:draw") || ui.has("pin:add"))
+    }
+
+    @Test fun onlyAPlainWindowCanBeRemoved() {
+        val plain = GradeNode(2, "Hunden", win = window())
+        val kept = listOf(
+            GradeNode(3, mix = 0f, win = window()),
+            GradeNode(4, enabled = false, win = window()),
+            GradeNode(5, filmOff = se.gendut.klipp.engine.Film(), win = window()),
+            GradeNode(6, film = se.gendut.klipp.engine.Film(), enabled = false, win = window()),
+            GradeNode(7, lut = "x", lutMix = 0f, win = window()),
+            GradeNode(8, qual = se.gendut.klipp.engine.Qualifier(on = true), win = window()),
+        )
+        gs.grades[100L] = ClipGrade(nodes = listOf(GradeNode(1), plain) + kept)
+        follow()
+        assertTrue(ui.has("follow:delete:100:2"))
+        for (n in kept) assertFalse("node ${n.id}", ui.has("follow:delete:100:${n.id}"))
+        // the button comes and goes as the node is changed
+        ui.change { gs.set(100, ClipGrade(nodes = listOf(GradeNode(1), plain.copy(sat = 0.3f, mix = 0f)) + kept)) }
+        assertFalse(ui.has("follow:delete:100:2"))
+        ui.change { gs.set(100, ClipGrade(nodes = listOf(GradeNode(1), plain) + kept)) }
+        ui.tap("follow:delete:100:2")
+        assertEquals(listOf(1) + kept.map { it.id }, gs.of(100).nodes.map { it.id })
+    }
+
+    private fun matchingNodeNumbers() {
+        for (c in listOf(100L, 101L))
+            gs.grades[c] = ClipGrade(nodes = listOf(GradeNode(1), GradeNode(2, win = window())))
+    }
+
+    @Test fun scaleAndTurnSwitchOffSeparately() {
+        matchingNodeNumbers()
+        val id = follow()
+        ui.tap("follow:100:2")
+        ui.tap("follow:scale")
+        ui.tap("follow:rotate")
+        ui.tap("follow:scale")
+        assertEquals(Follow(100, 2, scale = false, rotate = true), gs.follows[id])
+        ui.tap("follow:scale")
+        ui.tap("follow:rotate")
+        assertEquals(Follow(100, 2, scale = true, rotate = false), gs.follows[id])
+    }
+
+    @Test fun pickingAgainKeepsChoicesButNoneForgetsThem() {
+        matchingNodeNumbers()
+        val id = follow()
+        ui.tap("follow:100:2")
+        ui.tap("follow:scale")
+        ui.tap("follow:rotate")
+        ui.tap("follow:100:2")
+        assertEquals(Follow(100, 2, scale = true, rotate = true), gs.follows[id])
+        ui.tap("follow:none")
+        ui.tap("follow:100:2")
+        assertEquals(Follow(100, 2), gs.follows[id])
+    }
+
+    @Test fun removalStaysOnItsClipWhenNodeNumbersMatch() {
+        matchingNodeNumbers()
+        val id = follow()
+        ui.change { gs.setFollow(777, Follow(100, 2)) }
+        ui.tap("follow:101:2")
+        ui.tap("follow:delete:100:2")
+        assertNull(gs.follows[777L])
+        assertEquals(Follow(101, 2), gs.follows[id])
+        assertEquals(listOf(1), gs.of(100).nodes.map { it.id })
+        assertEquals(listOf(1, 2), gs.of(101).nodes.map { it.id })
+        assertTrue(ui.has("follow:101:2"))
+    }
+
+    @Test fun removingTheOnlyNodeLeavesAPlainOne() {
+        gs.grades[100L] = ClipGrade(nodes = listOf(GradeNode(2, win = window())))
+        follow()
+        ui.tap("follow:delete:100:2")
+        assertFalse(ui.has("follow:100:2"))
+        assertEquals(ClipGrade(), gs.of(100))
+    }
+
+    private fun action(tag: String): () -> Unit {
+        val a = checkNotNull(rule.onNodeWithTag(tag).fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action)
+        return { check(a()) }
+    }
+    private fun followed(): Long {
+        matchingNodeNumbers()
+        val id = follow()
+        ui.tap("follow:100:2")
+        return id
+    }
+    private fun burst(vararg tags: String) {
+        val actions = tags.map(::action)
+        ui.change { actions.forEach { it() } }
+    }
+
+    private fun forest() {
+        gs.clipInfo = { c -> ColorClip(c, "Forest", 0f, 5f, Uri.parse("content://k90/$c"), 0.0, 1) }
+    }
+
+    private fun staleDraw(mutate: (Long) -> Unit) {
+        val id = follow()
+        forest()
+        ui.tap("follow:draw")
+        val keep = checkNotNull(f.state.boxPick)
+        val old = action("follow:draw")
+        ui.change {
+            val position = f.state.playhead
+            f.state.playing = true
+            TrackService.message = "keep"
+            mutate(id)
+            old()
+            assertTrue(f.state.boxPick === keep)
+            assertEquals(position, f.state.playhead, 0f)
+            assertTrue(f.state.playing)
+            assertEquals("keep", TrackService.message)
+            f.state.boxPick = null
+        }
+    }
+
+    private fun edit(id: Long, change: (Clip) -> Clip) {
+        f.state.commit(f.state.clips.map { if (it.id == id) change(it) else it })
+    }
+
+    @Test fun staleDrawAfterLoad() = staleDraw { gs.load(null); forest() }
+    @Test fun staleDrawWithNoSourceInNewSession() = staleDraw { gs.load(null); gs.clipInfo = null }
+    @Test fun staleDrawAfterTitleRemoval() = staleDraw { id -> f.state.commit(f.state.clips.filterNot { it.id == id }) }
+    @Test fun staleDrawAfterTrim() = staleDraw { id -> edit(id) { it.copy(length = it.length / 2) } }
+    @Test fun staleDrawAfterIdReuse() = staleDraw { id -> edit(id) { it.copy(kind = ClipKind.VIDEO) } }
+    @Test fun staleDrawAfterVideoHidden() = staleDraw {
+        edit(checkNotNull(f.state.topVideoAt(f.state.playhead)).id) { it.copy(enabled = false) }
+    }
+    @Test fun staleDrawAfterAnotherVideoCoversTheFirst() = staleDraw {
+        val current = checkNotNull(f.state.topVideoAt(f.state.playhead))
+        f.state.commit(listOf(current.copy(id = 900, track = 0)) + f.state.clips)
+        assertEquals(900L, f.state.topVideoAt(f.state.playhead)?.id)
+    }
+
+    private fun delayedDraw(at: Float) {
+        val id = follow()
+        val title = f.state.clips.single { it.id == id }
+        val click = action("follow:draw")
+        val target = title.titleTime(at)
+        val expected = checkNotNull(f.state.topVideoAt(target)).id
+        if (at > 2f) assertTrue(expected != f.state.topVideoAt(0f)?.id)
+        var asked: Long? = null
+        gs.clipInfo = { c ->
+            asked = c
+            ColorClip(c, "Forest", 0f, 5f, Uri.parse("content://k90/$c"), 0.0, 1)
+        }
+        ui.change {
+            f.state.playing = true
+            f.state.playhead = at
+            click()
+            assertEquals(expected, asked)
+            assertEquals(target, f.state.playhead, 0f)
+            assertTrue(f.state.playhead < title.end)
+            assertFalse(f.state.playing)
+            assertNotNull(f.state.boxPick)
+            f.state.boxPick = null
+        }
+    }
+
+    @Test fun drawOnTheCurrentFrame() = delayedDraw(0.5f)
+    @Test fun drawOnTheCurrentVideoAfterACut() = delayedDraw(2.5f)
+    @Test fun drawOnTheLastPictureAfterPassingTheTitle() = delayedDraw(30f)
+    @Test fun obsoleteDrawCannotReportMissingVideoInAnotherProject() {
+        follow()
+        val click = action("follow:draw")
+        ui.change {
+            gs.load(null)
+            gs.clipInfo = null
+            TrackService.message = null
+            click()
+            assertNull(TrackService.message)
+            assertNull(f.state.boxPick)
+            assertTrue(gs.grades.isEmpty())
+        }
+    }
+
+    @Test fun noFileOnTheNextClipLeavesThePlayheadRunning() {
+        follow()
+        val click = action("follow:draw")
+        gs.clipInfo = { c -> ColorClip(c, "Forest", 0f, 5f, null, 0.0, 1) }
+        ui.change {
+            f.state.playing = true
+            f.state.playhead = 2.5f
+            click()
+            assertEquals(Str.t(R.string.titleui_follow_no_clip), TrackService.message)
+            assertTrue(f.state.playing)
+            assertEquals(2.5f, f.state.playhead, 0f)
+            assertNull(f.state.boxPick)
+        }
+    }
+
+    @Test fun freshDrawAfterLoad() {
+        follow()
+        ui.change { gs.load(null); forest() }
+        ui.tap("follow:draw")
+        assertNotNull(f.state.boxPick)
+        ui.change { f.state.boxPick = null }
+    }
+    @Test fun rotateAfterDetach() {
+        val id = followed()
+        burst("follow:none", "follow:rotate")
+        assertNull(gs.follows[id])
+    }
+    @Test fun doubleRotate() {
+        val id = followed()
+        burst("follow:rotate", "follow:rotate")
+        assertEquals(Follow(100, 2), gs.follows[id])
+    }
+    @Test fun rotateAfterLoad() = afterLoad("follow:rotate")
+
+    @Test fun scaleAndRotateInOneFrame() {
+        val id = followed()
+        burst("follow:scale", "follow:rotate")
+        assertEquals(Follow(100, 2, scale = true, rotate = true), gs.follows[id])
+    }
+    @Test fun doubleScaleInOneFrame() {
+        val id = followed()
+        burst("follow:scale", "follow:scale")
+        assertEquals(Follow(100, 2), gs.follows[id])
+    }
+    @Test fun switchThenToggle() {
+        val id = followed()
+        burst("follow:101:2", "follow:scale")
+        assertEquals(Follow(101, 2, scale = true), gs.follows[id])
+    }
+    @Test fun toggleThenSwitch() {
+        val id = followed()
+        burst("follow:scale", "follow:101:2")
+        assertEquals(Follow(101, 2, scale = true), gs.follows[id])
+    }
+    @Test fun noneBeforeLateToggle() {
+        val id = followed()
+        burst("follow:none", "follow:scale")
+        assertNull(gs.follows[id])
+    }
+    @Test fun lateDeleteKeepsGradedNode() {
+        val id = followed()
+        val delete = action("follow:delete:100:2")
+        ui.change {
+            val g = gs.of(100L)
+            gs.set(100L, g.copy(nodes = g.nodes.map {
+                if (it.id == 2) it.copy(sat = 0.2f) else it
+            }))
+            delete()
+        }
+        assertTrue(gs.of(100L).nodes.any { it.id == 2 && it.sat == 0.2f })
+        assertEquals(Follow(100, 2), gs.follows[id])
+    }
+    @Test fun oldDeleteCannotTouchNewSession() {
+        val id = followed()
+        val delete = action("follow:delete:100:2")
+        ui.change {
+            val old = gs.session
+            val same = gs.of(100L)
+            gs.load(null)
+            assertTrue(old != gs.session)
+            gs.set(100L, same)
+            gs.setFollow(id, Follow(100, 2))
+            delete()
+        }
+        assertTrue(gs.of(100L).nodes.any { it.id == 2 })
+        assertEquals(Follow(100, 2), gs.follows[id])
+    }
+
+    @Test fun lateChoiceCannotRestoreARemovedTrack() {
+        val id = followed()
+        burst("follow:delete:100:2", "follow:100:2")
+        assertNull(gs.follows[id])
+        assertFalse(gs.of(100L).nodes.any { it.id == 2 })
+    }
+
+    @Test fun delayedDeleteKeepsAReplacementWithTheSameNodeNumber() {
+        val id = followed()
+        val delete = action("follow:delete:100:2")
+        val track = WindowTrack(1.0, 0.04, floatArrayOf(0f, 0.1f, 0.2f), FloatArray(3), FloatArray(3) { 1f }, FloatArray(3) { 1f })
+        ui.change {
+            val grade = gs.of(100L)
+            gs.set(100L, grade.copy(nodes = grade.nodes.map {
+                if (it.id == 2) it.copy(win = it.win.copy(track = track)) else it
+            }))
+            assertTrue(gs.of(100L).nodes.single { it.id == 2 }.win.track === track)
+            delete()
+        }
+        assertTrue(gs.of(100L).nodes.any { it.id == 2 && it.win.track === track })
+        assertEquals(Follow(100, 2), gs.follows[id])
+    }
+
+    // The title and the movie can both change before the panel recomposes. Neither a choice
+    // nor deletion of a shared window may reach an option that's no longer on offer.
+    private fun staleOption(change: (Long) -> Unit) {
+        val id = followed()
+        val shared = Follow(101, 2, scale = true)
+        val choose = action("follow:101:2")
+        val delete = action("follow:delete:101:2")
+        val window = gs.of(101).nodes.single { it.id == 2 }
+        ui.change {
+            gs.setFollow(777, shared)
+            change(id)
+            choose()
+            assertEquals("invalid choice", Follow(100, 2), gs.follows[id])
+            delete()
+        }
+        assertEquals(shared, gs.follows[777])
+        assertEquals(window, gs.of(101).nodes.single { it.id == 2 })
+        assertFalse(ui.has("follow:101:2"))
+        assertFalse(ui.has("follow:delete:101:2"))
+    }
+
+    @Test fun delayedChoiceAfterVideoRemoval() = staleOption {
+        f.state.commit(f.state.clips.filterNot { it.id == 101L })
+    }
+    @Test fun delayedChoiceAfterVideoIdReuse() = staleOption { edit(101) { it.copy(kind = ClipKind.AUDIO) } }
+    @Test fun delayedChoiceAfterVideoMovedPastTitle() = staleOption { id ->
+        val end = f.state.clipsById.getValue(id).end
+        edit(101) { it.copy(start = end) }
+    }
+    @Test fun delayedChoiceAfterTrimmingTitleToCut() = staleOption { id -> edit(id) { it.copy(length = 2f) } }
+    @Test fun delayedChoiceAfterTitleMovedToVideoEnd() = staleOption { id -> edit(id) { it.copy(start = 5f) } }
+    @Test fun delayedChoiceAfterVideoTrim() = staleOption { id ->
+        edit(id) { it.copy(start = 2.5f) }
+        edit(101) { it.copy(length = 0.5f) }
+    }
+
+    @Test fun delayedDeleteAloneCannotRemoveAnotherTitlesWindow() {
+        val id = followed()
+        val delete = action("follow:delete:101:2")
+        ui.change {
+            gs.setFollow(777, Follow(101, 2))
+            edit(id) { it.copy(length = 1f) }
+            delete()
+        }
+        assertEquals(Follow(101, 2), gs.follows[777])
+        assertNotNull(gs.of(101).nodes.single { it.id == 2 }.win.track)
+        assertEquals(Follow(100, 2), gs.follows[id])
+    }
+
+    @Test fun shiftedTitleWithOneFrameOfOverlapCanStillUseTheWindow() {
+        val id = followed()
+        val choose = action("follow:101:2")
+        ui.change {
+            edit(id) { it.copy(start = 4.96f) }
+            choose()
+        }
+        assertEquals(Follow(101, 2), gs.follows[id])
+        assertTrue(ui.has("follow:101:2"))
+        assertFalse(ui.has("follow:100:2"))
+    }
+
+    @Test fun freshOptionIsOfferedWhenTheTitleGrowsAcrossTheCut() {
+        val id = followed()
+        ui.change { edit(id) { it.copy(length = 2f) } }
+        assertFalse(ui.has("follow:101:2"))
+        ui.change { edit(id) { it.copy(length = 2.04f) } }
+        ui.tap("follow:101:2")
+        assertEquals(Follow(101, 2), gs.follows[id])
+    }
+
+    @Test fun detachedControlsLeaveRemovedTitlesHistoryAlone() {
+        val id = followed()
+        val actions = listOf("follow:scale", "follow:rotate", "follow:none").map(::action)
+        ui.change {
+            f.state.commit(f.state.clips.filterNot { it.id == id })
+            actions.forEach {
+                it()
+                assertEquals(Follow(100, 2), gs.follows[id])
+            }
+        }
+    }
+
+    @Test fun deletedTitleCannotAcquireAFollow() {
+        matchingNodeNumbers()
+        val id = follow()
+        val select = action("follow:100:2")
+        ui.change {
+            f.state.commit(f.state.clips.filterNot { it.id == id })
+            select()
+        }
+        assertNull(gs.follows[id])
+    }
+
+    private fun afterLoad(tag: String) {
+        val id = followed()
+        val oldAction = action(tag)
+        ui.change {
+            gs.load(null)
+            matchingNodeNumbers()
+            gs.setFollow(id, Follow(100, 2))
+            oldAction()
+        }
+        assertEquals(Follow(100, 2), gs.follows[id])
+        ui.tap("follow:rotate")
+        assertEquals(Follow(100, 2, rotate = true), gs.follows[id])
+        ui.tap("follow:101:2")
+        assertEquals(Follow(101, 2, rotate = true), gs.follows[id])
+        ui.tap("follow:none")
+        assertNull(gs.follows[id])
+        ui.tap("follow:delete:100:2")
+        assertFalse(gs.of(100L).nodes.any { it.id == 2 })
+    }
+
+    @Test fun oldChoiceCannotChangeANewSession() = afterLoad("follow:101:2")
+    @Test fun oldNoneCannotChangeANewSession() = afterLoad("follow:none")
+    @Test fun oldToggleCannotChangeANewSession() = afterLoad("follow:scale")
+
+    @Test fun disabledWindowCannotBeSelectedOrDeletedByLateActions() {
+        val id = followed()
+        val choose = action("follow:101:2")
+        val delete = action("follow:delete:101:2")
+        val grade = gs.of(101)
+        val off = grade.copy(nodes = grade.nodes.map {
+            if (it.id == 2) it.copy(win = it.win.copy(shape = 0)) else it
+        })
+        ui.change {
+            gs.set(101, off)
+            choose()
+            assertEquals(Follow(100, 2), gs.follows[id])
+            delete()
+        }
+        assertEquals(off, gs.of(101))
+        assertFalse(ui.has("follow:101:2"))
+        ui.change { gs.set(101, grade) }
+        ui.tap("follow:101:2")
+        assertEquals(Follow(101, 2), gs.follows[id])
+    }
+
+    @Test fun lostGradeCannotBeRecreatedByLateOptionOrDelete() {
+        val id = followed()
+        val choose = action("follow:101:2")
+        val delete = action("follow:delete:101:2")
+        ui.change {
+            gs.grades.remove(101L)
+            choose()
+            delete()
+        }
+        assertNull(gs.grades[101L])
+        assertEquals(Follow(100, 2), gs.follows[id])
+    }
+
+    @Test fun pinCannotUseAnotherTitlesSnapshot() {
+        f.openFilm()
+        val id = f.makeTitle()
+        val other = f.state.clips.single { it.id == id }.copy(id = 900)
+        val props = checkNotNull(f.controller.props(id)).copy(id = other.id)
+        f.state.commit(f.state.clips + other)
+        ui.show { PinSection(f.state, props, gs) }
+        ui.change { f.state.playhead = 30f; f.state.playing = true }
+        ui.tap("pin:add")
+        assertTrue(gs.pins.isEmpty())
+        assertNull(f.state.pinEdit)
+        assertTrue(f.state.playing)
+        assertEquals(30f, f.state.playhead, 0f)
+    }
+
+    private fun cancelBetweenRuns(touch: Boolean, cancelAgain: Boolean = false) {
+        f.openFilm()
+        speech()
+        val clips = f.seq.audio.first().clips.take(1)
+        val firstGate = CompletableDeferred<Unit>()
+        val secondGate = CompletableDeferred<Unit>()
+        val first = Heard(firstGate)
+        val second = Heard(secondGate)
+        val button = rule.onNodeWithTag("asr:cancel")
+        val clock = rule.mainClock
+        try {
+            rule.runOnIdle { AutoCaptions.captions(f.context, clips, first) }
+            until { ui.has("asr:cancel") }
+            button.performScrollTo()
+            val old = action("asr:cancel")
+            clock.autoAdvance = false
+            if (touch) button.performTouchInput { down(center) }
+            firstGate.complete(Unit)
+            until { !AutoCaptions.running }
+            assertEquals(1, first.imports)
+            rule.runOnUiThread {
+                AutoCaptions.captions(f.context, clips, second)
+                assertTrue(AutoCaptions.running)
+                if (!touch) old()
+            }
+            if (touch) {
+                // Both runs show the same phase. Only the identity of the job changed.
+                clock.advanceTimeByFrame()
+                rule.waitForIdle()
+                button.performTouchInput { up() }
+            }
+            clock.autoAdvance = true
+            ui.settle()
+            assertTrue("the old button must leave the new job running", AutoCaptions.running)
+            if (cancelAgain) ui.tap("asr:cancel")
+            secondGate.complete(Unit)
+            until { !AutoCaptions.running }
+            assertEquals(if (cancelAgain) 0 else 1, second.imports)
+            if (cancelAgain) assertEquals(Str.t(R.string.transcribe_canceled), AutoCaptions.message)
+        } finally {
+            clock.autoAdvance = true
+            firstGate.complete(Unit)
+            secondGate.complete(Unit)
+        }
+    }
+
+    @Test fun previousSpeechCancelCannotStopNextJobBeforeRecomposition() = cancelBetweenRuns(false)
+    @Test fun previousSpeechCancelCannotCrossRunsUnderTheFinger() = cancelBetweenRuns(true)
+    @Test fun previousSpeechCancelDoesNotPreventFreshCancel() = cancelBetweenRuns(true, cancelAgain = true)
+
+    @Test fun acceptedAutoTrackKeepsTheRequestedAudioAfterDismissal() {
+        val desk = K75ControllerDesk(f)
+        try {
+            readyToGenerate()
+            assertTrue(f.seq.audio[0].clips.isNotEmpty())
+            assertTrue(f.seq.audio[1].clips.isEmpty())
+            desk.after("captions.newTrack") { _, project ->
+                // If the wrong source is used, stop before recognition with a distinct error.
+                val tracks = project.getJSONObject("sequence").getJSONArray("captionTracks")
+                tracks.getJSONObject(tracks.length() - 1).put("locked", true)
+            }
+            val open = androidx.compose.runtime.mutableStateOf(true)
+            ui.show {
+                if (open.value) CaptionsPartContent(f.state, f.controller, CaptionsPart.SPEECH, {}, {})
+            }
+            ui.tap("asr:track1")
+            val selectFirst = action("asr:track0")
+            ui.tap("asr:start")
+            val confirm = action("asr:newTrack")
+            rule.runOnIdle {
+                confirm()
+                assertTrue(f.controller.creatingAutoTrack)
+                selectFirst()
+                open.value = false
+            }
+            rule.waitForIdle()
+            assertTrue(f.engine.calls("captions.newTrack").isEmpty())
+            ui.settle()
+            assertEquals(1, f.engine.calls("captions.newTrack").size)
+            assertEquals(Str.t(R.string.transcribe_no_audio, 2), AutoCaptions.message)
+            assertFalse(AutoCaptions.running)
+        } finally {
+            desk.close()
+        }
+    }
+
+    @Test fun staleAutoStartAfterModelSwitchCannotOfferReplacement() {
+        readyToGenerate()
+        speech()
+        val change = action("asr:text1")
+        val start = action("asr:start")
+        ui.change {
+            change()
+            assertFalse(SpeechModels.ready(f.context, choice().model))
+            start()
+            assertFalse(AutoCaptions.running)
+        }
+        assertTrue(ui.has("asr:download"))
+        assertFalse(ui.has("asr:replace"))
+        assertTrue(f.engine.calls("captions.newTrack").isEmpty())
+        ui.tap("asr:text0")
+        ui.tap("asr:start")
+        assertTrue(ui.has("asr:replace"))
+    }
+
+    @Test fun staleAutoDownloadCannotFetchThePreviousModel() {
+        AutoCaptionChoice("sv").save(f.context)
+        f.openFilm()
+        speech()
+        val previous = choice().model
+        val change = action("asr:text1")
+        val download = action("asr:download")
+        ui.change {
+            change()
+            assertTrue(previous != choice().model)
+            try {
+                download()
+                assertFalse(AutoCaptions.downloading)
+            } finally {
+                // Even on the unpatched version, cancel before Main dispatches the download.
+                AutoCaptions.cancel()
+            }
+        }
+        assertTrue(ui.has("asr:download"))
+    }
+
+    @Test fun staleAutoStartCannotStartOnAnEmptyCaptionTrack() {
+        readyToGenerate()
+        f.state.captions.map { it.id }.forEach { id -> f.run { deleteCaption(id) } }
+        assertTrue(f.state.captions.isEmpty())
+        assertEquals(0, f.controller.captionTracks.single().count)
+        speech()
+        ui.tap("asr:track1")
+        val change = action("asr:text1")
+        val start = action("asr:start")
+        ui.change { change(); start() }
+        assertTrue(ui.has("asr:download"))
+        assertNull(AutoCaptions.message)
+        ui.tap("asr:text0")
+        ui.tap("asr:start")
+        assertEquals(Str.t(R.string.transcribe_no_audio, 2), AutoCaptions.message)
     }
 }

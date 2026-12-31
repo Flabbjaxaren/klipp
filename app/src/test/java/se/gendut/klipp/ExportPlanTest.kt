@@ -57,6 +57,8 @@ class ExportPlanTest {
             else -> Support.NO
         }
         override fun rate(mime: String, w: Int, h: Int, fps: Double) = if (fps <= maxFps) Support.YES else Support.NO
+        override fun supportsMain10Size(mime: String, w: Int, h: Int) =
+            tenBit(mime) == Support.YES && size(mime, w, h) == Support.YES
         override fun tenBit(mime: String) = if (mime in ten) Support.YES else Support.NO
     }
 
@@ -368,6 +370,18 @@ class ExportPlanTest {
         rule.onNodeWithText(t(R.string.exportui_bits_h264_hevc)).assertExists()
     }
 
+    @Test fun bitratePresetsUseThirtyOnlyWhenTheProjectRateIsMissing() {
+        val caps = Fake(mapOf(H264 to 1080))
+        val s = ExportSettings(fps = 0.0)
+        for (preset in listOf(se.gendut.klipp.engine.ExportPreset.SMALLER, se.gendut.klipp.engine.ExportPreset.QUALITY)) {
+            fun at(fps: Double) = preset.apply(s, 1920, 1080, fps, caps)
+            val fallback = at(0.0)
+            assertEquals(at(30.0), fallback)
+            assertTrue(fallback.bitrateMbps > 0f)
+            assertTrue(at(60.0).bitrateMbps > fallback.bitrateMbps)
+        }
+    }
+
     @Test fun presetsSetOnlyTheirChoicesAndAnyOtherChoiceIsCustom() {
         val caps = Fake(mapOf(H264 to 2160, HEVC to 2160), ten = setOf(HEVC))
         val mine = ExportSettings(height = 720, fps = 25.0, sampleRate = 44_100, mono = true)
@@ -410,5 +424,97 @@ class ExportPlanTest {
         // saved by 580 and 581
         c.getSharedPreferences("export", 0).edit().putString("last", a.toJson().toString()).commit()
         assertEquals(false, se.gendut.klipp.engine.ExportSettings.load(c, "b").matchShots)
+    }
+
+    private fun phone(av1Ten: Boolean = true, unknown: Set<String> = emptySet()) = Fake(
+        mapOf(HEVC to 1080, AV1 to 2160, H264 to 2160),
+        ten = if (av1Ten) setOf(HEVC, AV1) else setOf(HEVC), unknown = unknown)
+
+    private fun assertSwap(depth: Int, anyTen: Boolean) {
+        val s = ExportSettings(codec = HEVC, bitDepth = depth)
+        val p = plan(s, phone(), anyTen = anyTen)
+        assertTrue(p.errors.isEmpty())
+        assertEquals(AV1, p.effective.codec)
+        assertEquals(depth, p.effective.bitDepth)
+        assertEquals(depth != 8, p.tenBit)
+        assertEquals(s.copy(codec = AV1),
+            p.warnings.single { it.kind == Kind.SIZE_OTHER_CODEC }.fix)
+    }
+
+    @Test fun oversizedAv1CanMoveToHevcMain10WithoutChangingOtherChoices() {
+        val caps = Fake(mapOf(AV1 to 1080, H264 to 2160, HEVC to 2160), ten = setOf(AV1, HEVC))
+        val s = ExportSettings(codec = AV1, bitDepth = 10, audioKbps = 320)
+        val result = plan(s, caps)
+        assertTrue(result.errors.isEmpty())
+        assertTrue(result.tenBit)
+        assertEquals(HEVC, result.effective.codec)
+        val fix = result.warnings.single { it.kind == Kind.SIZE_OTHER_CODEC }.fix
+        assertEquals(s.copy(codec = HEVC), fix)
+        assertTrue(plan(fix!!, caps).warnings.none { it.kind == Kind.SIZE_OTHER_CODEC })
+    }
+
+    @Test fun tenBitMovesToTheCodecThatSupportsTheSize() = assertSwap(10, false)
+    @Test fun autoTenBitUsesTheFullResolution() = assertSwap(0, true)
+    @Test fun eightBitStillSwaps() = assertSwap(8, true)
+
+    private fun assertNoSwap(caps: EncoderInfo) {
+        val p = plan(ExportSettings(codec = HEVC, bitDepth = 10), caps)
+        assertTrue(p.tenBit)
+        assertEquals(HEVC, p.effective.codec)
+        assertTrue(p.errors.any { it.kind == Kind.SIZE_NONE })
+    }
+
+    @Test fun neverLowersBitDepth() = assertNoSwap(phone(av1Ten = false))
+    @Test fun unconfirmedSizeIsNotUsed() = assertNoSwap(phone(unknown = setOf(AV1)))
+
+    @Test fun hdrUnknownSizeIsUnchanged() {
+        val caps = Fake(mapOf(HEVC to 1080, AV1 to 2160), ten = setOf(HEVC, AV1),
+            hdr = Support.YES, unknown = setOf(HEVC))
+        val p = plan(ExportSettings(codec = HEVC, hdr = true), caps, anyHdr = true)
+        assertTrue(p.hdr)
+        assertEquals(HEVC, p.effective.codec)
+        assertTrue(p.warnings.any { it.kind == Kind.SIZE_UNKNOWN })
+        assertTrue(p.warnings.none { it.kind == Kind.SIZE_OTHER_CODEC })
+    }
+
+    @Test fun theCodecFixPicksAv1AndKeepsTenBits() {
+        val av1 = MimeTypes.VIDEO_AV1
+        val caps = Fake(mapOf(H264 to 1080, HEVC to 1080, av1 to 2160), ten = setOf(HEVC, av1))
+        var s by androidx.compose.runtime.mutableStateOf(ExportSettings(codec = HEVC, bitDepth = 10))
+        rule.setContent { KlippTheme { ExportOptions(s, 3840, 2160, 30.0, false, null, caps = caps) { s = it } } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:issue:SIZE_OTHER_CODEC").assertExists()
+        rule.onNodeWithText(t(R.string.exportplan_fix, "AV1")).performClick()
+        rule.waitForIdle()
+        assertEquals(av1, s.codec)
+        assertEquals(10, s.bitDepth)
+        rule.onNodeWithTag("exp:issue:SIZE_OTHER_CODEC").assertDoesNotExist()
+    }
+
+    @Test fun separateMain10AndSizeSupportIsInsufficient() {
+        val split = object : EncoderInfo by phone() {
+            override fun supportsMain10Size(mime: String, w: Int, h: Int) = false
+        }
+        assertNoSwap(split)
+    }
+
+    @Test fun keepPreferredMain10UnlessTheSizeIsRefused() {
+        for (unknown in listOf(emptySet(), setOf(HEVC))) {
+            val caps = Fake(mapOf(HEVC to 2160, AV1 to 2160), ten = setOf(HEVC, AV1), unknown = unknown)
+            val p = plan(ExportSettings(codec = HEVC, bitDepth = 10), caps)
+            assertTrue(p.errors.isEmpty())
+            assertTrue(p.tenBit)
+            assertEquals(HEVC, p.effective.codec)
+            assertEquals(unknown.isNotEmpty(), p.warnings.any { it.kind == Kind.SIZE_UNKNOWN })
+        }
+    }
+
+    @Test fun hdrCannotUseAnSdrMain10Alternative() {
+        val caps = Fake(mapOf(HEVC to 1080, AV1 to 2160), ten = setOf(HEVC, AV1), hdr = Support.YES)
+        val p = plan(ExportSettings(codec = HEVC, hdr = true, bitDepth = 10), caps, anyHdr = true)
+        assertTrue(p.hdr)
+        assertEquals(HEVC, p.effective.codec)
+        assertTrue(p.errors.any { it.kind == Kind.SIZE_NONE })
+        assertTrue(p.warnings.none { it.kind == Kind.SIZE_OTHER_CODEC })
     }
 }

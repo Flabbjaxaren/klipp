@@ -312,4 +312,336 @@ class K75SoundLevelsTest {
         film.openSoundFilm { it.k75Track(0).put("clips", org.json.JSONArray()) }
         assertEquals(Str.t(R.string.projectcontroller_no_audio), film.call { measureLoudness() }.exceptionOrNull()?.message)
     }
+
+    // ---- beat markers
+
+    /** 120 BPM: a short, decaying burst every half second. */
+    private fun pulseWav(name: String): File = File(film.context.filesDir, "media/$name").let { f ->
+        f.parentFile!!.mkdirs()
+        speechCoverageWav(f, 48_000, 48_000 * 6) { i, _ ->
+            val since = (i % 24_000) / 48_000f
+            (if (i / 24 % 2 == 0) 1f else -1f) * (0.02f + 0.9f * kotlin.math.exp(-since * 25f))
+        }
+    }
+
+    private fun openBeats(f: File, duration: Double = 6.0) {
+        speechCoverageTiming(AudioTiming.Verdict.REGULAR)
+        AudioStreams.probeForTest = { listOf(1) }
+        AudioStreams.putForTest(android.net.Uri.fromFile(f), listOf(1))
+        film.openSoundFilm(mapOf(SONG to f)) { it.k75Track(1).k75Add(clip(MUSIC, 0.0, duration)) }
+    }
+
+    /** Stores a 120 BPM waveform for [f], as an earlier reading of it would have. */
+    private fun keepPulsePeaks(f: File) {
+        val uri = android.net.Uri.fromFile(f)
+        val key = "$uri|${se.gendut.klipp.engine.SourceIds.tag(uri)}"
+        val peaks = ByteArray(6000) { i -> ((0.05 + 0.9 * kotlin.math.exp(-(i % 500) / 1000.0 * 25)) * 255).toInt().toByte() }
+        val dir = File(film.context.cacheDir, "peaks").apply { mkdirs() }
+        File(dir, se.gendut.klipp.engine.Peaks.fileName(key)).writeBytes(se.gendut.klipp.engine.Peaks.pack(key, peaks))
+    }
+
+    private fun added(n: Int) = Str.t(R.string.beats_added, n)
+
+    @Test fun beatMarkersAreAddedInOneStep() = fallback("pulse.wav") {
+        film.oneStep { addBeatMarkers(MUSIC) }
+        val n = film.seq.markers.size
+        assertTrue("$n markers", n > 1)
+        assertEquals(n, film.engine.calls("markers.add").size)
+        assertTrue("${film.messages}", added(n) in film.messages)
+    }
+
+    @Test fun silenceGivesNoMarkers() {
+        openBeats(wav("silent.wav", level = 0f))
+        film.run { addBeatMarkers(MUSIC) }
+        assertTrue("${film.messages}", Str.t(R.string.beats_none) in film.messages)
+        assertEquals(0, film.engine.calls("markers.add").size)
+        assertEquals(0, film.seq.markers.size)
+    }
+
+    @Test fun refusedMarkersAreNotReportedAsAdded() = fallback("locked.wav") {
+        film.engine.refuse("markers.add", "locked") { _ -> true }
+        film.run { addBeatMarkers(MUSIC) }
+        val tried = film.engine.calls("markers.add").size
+        assertTrue("nothing tried", tried > 0)
+        assertEquals(0, film.seq.markers.size)
+        assertEquals(listOf(Str.t(R.string.projectcontroller_add_marker_failed)), film.messages.toList())
+    }
+
+    @Test fun onlyTheMarkersTheEngineTookAreCounted() = fallback("partly.wav") {
+        var call = 0
+        film.engine.refuse("markers.add", "locked") { _ -> call++ % 2 == 1 }
+        film.oneStep { addBeatMarkers(MUSIC) }
+        val n = film.seq.markers.size
+        assertTrue("$n of $call", n in 1 until call)
+        assertEquals(listOf(Str.t(R.string.beats_partial, n, call)), film.messages.toList())
+    }
+
+    private fun fallback(name: String, fail: () -> Nothing = { error("decode unavailable") }, test: () -> Unit) {
+        val old = SpeechCoverageNative.decoder
+        try {
+            val f = pulseWav(name)
+            openBeats(f)
+            keepPulsePeaks(f)
+            SpeechCoverageNative.decoder = { fail() }
+            test()
+        } finally { SpeechCoverageNative.decoder = old }
+    }
+
+    @Test fun cancellationDoesNotFallBack() =
+        fallback("cancel.wav", { throw kotlinx.coroutines.CancellationException() }) {
+            film.run { addBeatMarkers(MUSIC) }
+            assertEquals(0, film.engine.calls("markers.add").size)
+            assertTrue(Str.t(R.string.beats_none) !in film.messages)
+        }
+
+    @Test fun clipShorterThanASecondHasNoBeats() {
+        openBeats(pulseWav("short.wav"), duration = 0.5)
+        film.refused(Str.t(R.string.beats_none)) { addBeatMarkers(MUSIC) }
+    }
+
+    private fun openSurround(change: (JSONObject) -> Unit = {}): android.net.Uri {
+        val f = wav("surround.wav", 6)
+        val uri = android.net.Uri.fromFile(f)
+        speechCoverageTiming(AudioTiming.Verdict.REGULAR)
+        AudioStreams.probeForTest = { listOf(6) }
+        AudioStreams.putForTest(uri, listOf(6))
+        film.openSoundFilm(mapOf(1L to f), change = change)
+        return uri
+    }
+
+    private fun told(
+        uri: android.net.Uri, stream: Int = 0, n: Int = 6,
+        callback: (android.net.Uri, Int, Int) -> Unit = ChannelLayouts.onUnknown!!,
+    ): List<String> {
+        film.messages.clear()
+        callback(uri, stream, n)
+        return film.messages.toList()
+    }
+
+    private fun assertTold(messages: List<String>) {
+        val expected = Str.t(R.string.channel_layout_assumed, film.clip(110).name, ChannelLayouts.assumed(6).label)
+        assertEquals(listOf(expected), messages)
+    }
+
+    private fun assertSilent(messages: List<String>) = assertEquals(emptyList<String>(), messages)
+
+    @Test fun unknownLayoutIsToldOnlyForTheRightSurroundStream() {
+        val uri = openSurround()
+        assertTold(told(uri))
+        assertSilent(told(android.net.Uri.parse("file:///other.wav")))
+        assertSilent(told(uri, stream = 1))
+        assertSilent(told(uri, n = 2))
+    }
+
+    @Test fun aChosenLayoutIsNotToldAsUnknown() {
+        val uri = openSurround()
+        assertTold(told(uri))
+        film.run { setChannelLayout(1, 0, ChannelLayouts.choices(6)[2]) }
+        assertSilent(told(uri))
+    }
+
+    @Test fun aLearnedLayoutIsNotToldAsUnknown() {
+        val uri = openSurround()
+        assertTold(told(uri))
+        val known = ChannelLayouts.choices(6)[2].copy(source = ChannelLayout.Source.FILE)
+        ChannelLayouts.learned(uri, 0, known)
+        assertSilent(told(uri))
+    }
+
+    @Test fun pickedChannelsAreNotToldAsUnknownSurround() {
+        val uri = openSurround {
+            it.k75Track(0).getJSONArray("clips").getJSONObject(0).put("sourceChannels", org.json.JSONArray().put(0))
+        }
+        assertEquals(listOf(0), film.clip(110).sourceChannels)
+        assertNull(film.controller.props(110)?.layout)
+        assertSilent(told(uri))
+    }
+
+    @Test fun aLateUnknownLayoutSaysNothingAfterAnotherProjectOpens() {
+        val uri = openSurround()
+        val late = ChannelLayouts.onUnknown!!
+        assertTold(told(uri, callback = late))
+        film.write("other", "Andra")
+        film.run { openProject("other") }
+        assertEquals("other", film.controller.currentId)
+        assertSilent(told(uri, callback = late))
+    }
+
+    private fun twoEffects() {
+        film.openFilm()
+        film.run { addAudioFx(110, "k75_effect") }
+        film.run { addAudioFx(110, "k75_effect") }
+    }
+
+    private fun gain(i: Int) = film.clip(110).afx[i].params["gain"]
+
+    @Test fun secondIndexAndRemovedEffectLeaveTheOtherAlone() {
+        twoEffects()
+        val first = gain(0)
+        val second = film.clip(110).afx[1].index
+        val saved = ArrayList<Long>()
+        film.run { setAudioFxParams(110, second, mapOf("gain" to 2.5)) { saved += it } }
+        assertEquals(2.5, gain(1)!!, 0.0)
+        assertEquals(first, gain(0))
+        film.run { removeAudioFx(110, second) }
+        film.refused("there is no effect $second") {
+            setAudioFxParams(110, second, mapOf("gain" to 3.0)) { saved += it }
+        }
+        assertEquals(first, gain(0))
+        assertEquals(2, saved.size)
+        assertTrue(saved[0] > 0)
+        assertEquals(-1L, saved[1])
+    }
+
+    @Test fun aMissingClipSavesNothing() {
+        twoEffects()
+        val before = gain(0)
+        val saved = ArrayList<Long>()
+
+        film.refused("clip 999 not found") {
+            setAudioFxParams(999, 0, mapOf("gain" to 3.0)) { saved += it }
+        }
+        assertEquals(listOf(-1L), saved)
+        assertEquals(before, gain(0))
+    }
+
+    private fun lostRead(
+        command: String,
+        write: se.gendut.klipp.engine.ProjectController.(Double, (Long) -> Unit) -> Unit,
+        sent: (JSONObject) -> Double,
+        shown: () -> Double,
+        again: Boolean,
+    ) {
+        val saved = ArrayList<Long>()
+        val done: (Long) -> Unit = { saved += it }
+        val calls = film.engine.calls(command).size
+        val serial = film.controller.snapshot.editSerial
+        val lost = Str.t(R.string.projectcontroller_read_project_failed, "läsfel")
+        var messages = film.messages.size
+
+        fun step(value: Double, result: Long, writes: Int, message: List<String>) {
+            val callbacks = saved.size
+            film.run { write(value, done) }
+            assertEquals(callbacks + 1, saved.size)
+            assertEquals(result, saved.last())
+            assertEquals(calls + writes, film.engine.calls(command).size)
+            assertEquals(message, film.messages.drop(messages))
+            messages = film.messages.size
+        }
+
+        try {
+            film.engine.snapshotError = "läsfel"
+            step(-6.0, -1L, 1, listOf(lost))
+            if (again) step(-7.0, -1L, 1, listOf(lost))
+            assertEquals(serial, film.controller.snapshot.editSerial)
+        } finally {
+            film.engine.snapshotError = null
+        }
+        film.engine.refuse(command, "no such parameter")
+        step(-9.0, -1L, 2, listOf("no such parameter"))
+        val recovered = film.controller.snapshot.editSerial
+        assertTrue("$recovered > $serial", recovered > serial)
+        assertEquals(-6.0, shown(), 0.0)
+
+        film.engine.accept()
+        film.run { write(-12.0, done) }
+        val latest = film.controller.snapshot.editSerial
+        assertTrue("$latest > $recovered", latest > recovered)
+        assertEquals(latest, saved.last())
+        assertEquals(if (again) 4 else 3, saved.size)
+        assertEquals(calls + 3, film.engine.calls(command).size)
+        assertEquals(-12.0, sent(film.engine.calls(command).last()), 0.0)
+        assertEquals(emptyList<String>(), film.messages.drop(messages))
+        assertEquals(-12.0, shown(), 0.0)
+    }
+
+    private fun clipLost(again: Boolean) {
+        film.openFilm()
+        film.run { addAudioFx(110, "k75_effect") }
+        lostRead("effects.setParam",
+            { v, done -> setAudioFxParams(110, 0, mapOf("gain" to v), done) },
+            { it.getDouble("value") },
+            { film.clip(110).afx.single().params.getValue("gain") },
+            again)
+    }
+
+    private fun trackLost(again: Boolean) {
+        film.openFilm()
+        film.run { addTrackFx(0, "k75_effect") }
+        lostRead("mixer.setInsert",
+            { v, done -> setTrackFxParams(0, 0, mapOf("gain" to v), done) },
+            { it.getJSONObject("params").getDouble("gain") },
+            { film.controller.snapshot.sequence!!.audio[0].afx.single().params.getValue("gain") },
+            again)
+    }
+
+    private fun levelLost(again: Boolean) {
+        film.openFilm()
+        lostRead("effects.setParam",
+            { v, done -> setLevel(110, v.toFloat(), done) },
+            { it.getDouble("value") },
+            { film.clip(110).levelDb },
+            again)
+    }
+
+    @Test fun clipRefusalAfterLostRead() = clipLost(false)
+    @Test fun clipRepeatedLostRead() = clipLost(true)
+    @Test fun trackRefusalAfterLostRead() = trackLost(false)
+    @Test fun trackRepeatedLostRead() = trackLost(true)
+    @Test fun levelRefusalAfterLostRead() = levelLost(false)
+    @Test fun levelRepeatedLostRead() = levelLost(true)
+
+    @Test fun queuedLevelCannotChangeTheSameClipNumberInAnotherProject() {
+        film.openFilm()
+        film.write("other")
+        val saved = ArrayList<Long>()
+        val before = film.clip(110).levelDb
+        val picture = film.clip(100)
+        val clipCalls = film.engine.calls("effects.setParam").size
+        val trackCalls = film.engine.calls("mixer.setInsert").size
+        film.run {
+            openProject("other")
+            setProps(100, scale = 150f, opacity = 40f)
+            setLevel(110, -14f) { saved += it }
+            setTrackFxParams(0, 0, mapOf("gain" to 3.0)) { saved += it }
+            setAudioFxParams(110, 0, mapOf("gain" to 3.0)) { saved += it }
+        }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(before, film.clip(110).levelDb, 0.0)
+        assertEquals(listOf(-1L, -1L, -1L), saved)
+        assertEquals(picture.scale, film.clip(100).scale, 0.0)
+        assertEquals(picture.opacity, film.clip(100).opacity, 0.0)
+        assertEquals(clipCalls, film.engine.calls("effects.setParam").size)
+        assertEquals(trackCalls, film.engine.calls("mixer.setInsert").size)
+    }
+
+    @Test fun queuedValuesBelongToTheGestureThatSentThem() {
+        twoEffects()
+        film.run { addTrackFx(0, "k75_effect") }
+        val values = mutableMapOf("gain" to 2.5)
+        film.run {
+            setAudioFxParams(110, 1, values)
+            setTrackFxParams(0, 0, values)
+            values["gain"] = 4.5
+        }
+        assertEquals(2.5, gain(1)!!, 0.0)
+        assertEquals(2.5, film.seq.audio[0].afx.single().params.getValue("gain"), 0.0)
+    }
+
+    @Test fun aSecondEditFromTheCallbackGetsItsOwnSerial() {
+        film.openFilm()
+        val saved = ArrayList<Long>()
+        val before = film.controller.snapshot.editSerial
+        film.run {
+            setLevel(110, -5f) { first ->
+                saved += first
+                setLevel(110, -10f) { second -> saved += second }
+            }
+        }
+        assertEquals(2, saved.size)
+        assertTrue(saved[0] > before)
+        assertTrue(saved[1] > saved[0])
+        assertEquals(film.controller.snapshot.editSerial, saved[1])
+        assertEquals(-10.0, film.clip(110).levelDb, 0.0)
+    }
 }

@@ -251,6 +251,93 @@ class K75ControllerMagneticTest {
         assertEquals(1, fx.seq.audio[0].transitions.size)
     }
 
+    private val restoreWarning get() = Str.t(R.string.magnetic_transition_restore_incomplete)
+
+    @Test fun failedRealignmentLeavesTheCutAndWarnsOnce() {
+        magnetic(::withTransitions)
+        movesDropTransitions()
+        fx.engine.refuse("sequence.setTransition", "not enough handles")
+        fx.oneStep { magnetic("Delete") { it.delete(setOf(100)) } }
+        assertEquals(2.8, fx.seq.audio[0].transitions.single().start, 1e-6)
+        assertEquals(2.8, fx.seq.video[0].transitions.single().start, 1e-6)
+        assertEquals(listOf(restoreWarning), said())
+    }
+
+    @Test fun successfulApplyWithoutTheRequestedCutIsReported() {
+        magnetic(::withTransitions)
+        movesDropTransitions()
+        desk.answer("sequence.applyVideoTransition") { _, _ -> JSONObject() }
+        fx.oneStep { magnetic("Delete") { it.delete(setOf(100)) } }
+        assertTrue(fx.seq.video[0].transitions.isEmpty())
+        assertEquals(3.0, fx.seq.audio[0].transitions.single().start, 1e-6)
+        assertEquals(listOf(restoreWarning), said())
+    }
+
+    @Test fun missingVideoAndRejectedSoundPlacementGiveOneWarning() {
+        magnetic(::withTransitions)
+        movesDropTransitions()
+        fx.engine.refuse("sequence.applyVideoTransition", "no footage")
+        fx.engine.refuse("sequence.setTransition", "bad alignment")
+        fx.oneStep { magnetic("Delete") { it.delete(setOf(100)) } }
+        assertEquals(listOf(restoreWarning), said())
+        assertTrue(fx.seq.video[0].transitions.isEmpty())
+        assertEquals(2.8, fx.seq.audio[0].transitions.single().start, 1e-6)
+    }
+
+    private fun adjustedSound(field: String, delta: Long, warn: Boolean) {
+        magnetic(::withTransitions)
+        movesDropTransitions()
+        desk.answer("sequence.setTransition") { p, c ->
+            val x = track(c, "audio", 0).getJSONArray("transitions").getJSONObject(0)
+            assertEquals(p.getLong("transition"), x.getLong("id"))
+            val result = p.getLong(field) + delta
+            x.put("start", p.getLong("start") / ticks)
+            x.put(field, result / ticks)
+            JSONObject().put(field, result)
+        }
+        fx.oneStep { magnetic("Delete") { it.delete(setOf(100)) } }
+        val a = fx.seq.audio[0].transitions.single()
+        assertEquals(3.0 + (if (field == "start") delta / ticks else 0.0), a.start, 1e-6)
+        assertEquals(0.4 + (if (field == "duration") delta / ticks else 0.0), a.duration, 1e-6)
+        assertEquals(if (warn) listOf(restoreWarning) else emptyList<String>(), said())
+    }
+
+    private val ticks = se.gendut.klipp.engine.TICKS_PER_SECOND.toDouble()
+    private val halfFrame = Math.round(frame * ticks / 2)
+    @Test fun halfFramePlacementRoundingIsAccepted() = adjustedSound("start", -halfFrame, false)
+    @Test fun shiftedStartBeyondRoundingIsReported() = adjustedSound("start", -halfFrame - 1, true)
+    @Test fun shortenedDurationBeyondRoundingIsReported() = adjustedSound("duration", -halfFrame - 1, true)
+    @Test fun exactDurationIsAccepted() = adjustedSound("duration", 0, false)
+
+    @Test fun reverseDirectionAndSelectionFollowTheRecreatedCut() {
+        magnetic { c ->
+            withTransitions(c)
+            track(c, "video", 0).getJSONArray("transitions").getJSONObject(0).put("reverse", true)
+        }
+        fx.state.selectedTransition = 900L
+        movesDropTransitions()
+        fx.run { magnetic("Delete") { it.delete(setOf(100)) } }
+        val x = fx.seq.video[0].transitions.single()
+        assertTrue(x.reverse)
+        assertTrue(x.id != 900L)
+        assertEquals(x.id, fx.state.selectedTransition)
+        assertEquals(emptyList<String>(), said())
+    }
+
+    @Test fun existingCutAndOneSidedFadesAreNotReapplied() {
+        magnetic { c ->
+            withTransitions(c)
+            track(c, "video", 0).getJSONArray("transitions")
+                .put(transition(902, "cross_dissolve", 0, 101, 2.0, 0.4).put("from", JSONObject.NULL))
+                .put(transition(903, "cross_dissolve", 102, 0, 6.6, 0.4).put("to", JSONObject.NULL))
+        }
+        fx.oneStep { magnetic("Delete") { it.delete(setOf(100)) } }
+        assertEquals(setOf(900L, 902L, 903L), fx.seq.video[0].transitions.map { it.id }.toSet())
+        assertEquals(901L, fx.seq.audio[0].transitions.single().id)
+        for (kind in listOf("Video", "Audio")) assertTrue(fx.engine.calls("sequence.apply${kind}Transition").isEmpty())
+        assertEquals(emptyList<String>(), said())
+    }
+
     @Test fun transitionsOfClipsThatPartAreNotPutBack() {
         magnetic(::withTransitions)
         movesDropTransitions()

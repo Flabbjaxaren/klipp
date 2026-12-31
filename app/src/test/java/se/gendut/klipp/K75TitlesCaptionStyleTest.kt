@@ -263,4 +263,235 @@ class K75TitlesCaptionStyleTest {
         assertTrue(ui.has("capTab:styles"))
         assertNotNull(f.controller.captionStyle(f.controller.captionTracks.single().id))
     }
+
+    private fun action(tag: String): () -> Unit {
+        val a = checkNotNull(rule.onNodeWithTag(tag).fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action)
+        return { check(a()) }
+    }
+
+    // All actions are fetched before the first click, so no recomposition comes between them.
+    private fun burst(vararg tags: String) {
+        val actions = tags.map(::action)
+        ui.change { actions.forEach { it() } }
+    }
+
+    private fun plate() = f.styleOf().let { it.background to it.backgroundColor }
+
+    private fun base() {
+        f.openFilm()
+        f.run { setCaptionStyle(40, mapOf("background" to true, "backgroundColor" to "#000000bf")) }
+        open("color")
+        ui.tap("capColor:plate")
+        assertEquals(true to 0xBF000000.toInt(), plate())
+    }
+
+    private fun twoClicks(first: String, second: String, between: Int) {
+        base()
+        val start = plate()
+        val steps = f.steps
+        val middle = true to between
+        val end = true to 0xFF4DABF7.toInt()
+
+        burst(first, second)
+
+        assertEquals(end, plate())
+        assertEquals(steps + 2, f.steps)
+        f.run { undo() }
+        assertEquals(middle, plate())
+        f.run { undo() }
+        assertEquals(start, plate())
+        f.run { redo() }
+        assertEquals(middle, plate())
+        f.run { redo() }
+        assertEquals(end, plate())
+    }
+
+    @Test fun quickColorThenSolidKeepsBoth() =
+        twoClicks("capPlateColor:4dabf7", "capPlate:solid", 0xBF4DABF7.toInt())
+
+    @Test fun quickSolidThenColorKeepsBoth() =
+        twoClicks("capPlate:solid", "capPlateColor:4dabf7", 0xFF000000.toInt())
+
+    @Test fun laterChangesToTheCallersMapAreIgnored() {
+        f.openFilm()
+        val values = mutableMapOf<String, Any>("size" to 70.0)
+        f.run {
+            setCaptionStyle(40, values)
+            values["size"] = 90.0
+        }
+        assertEquals(70.0, f.styleOf().size.toDouble(), 0.001)
+    }
+
+    private val social = mapOf<String, Any>("preset" to CaptionPresets.Kind.SOCIAL.name)
+    private val restore = mapOf<String, Any>("restoreOwn" to true)
+    private val below = mapOf<String, Any>("placement" to "under")
+
+    private fun styleState() = f.controller.snapshot.sequence!!.captionTracks.single().name to f.styleOf()
+    private fun apply(v: Map<String, Any>) { f.run { setCaptionStyle(40, v) } }
+
+    private fun own() {
+        f.openFilm()
+        apply(mapOf("color" to "#ffe07aff", "size" to 70.0))
+    }
+
+    private fun refused(method: String, v: Map<String, Any>) {
+        val before = styleState()
+        val steps = f.steps
+        val messages = f.messages.size
+        f.engine.refuse(method, "no")
+        apply(v)
+        f.engine.accept()
+        assertEquals(method, before, styleState())
+        assertEquals(method, steps, f.steps)
+        assertEquals(method, messages + 1, f.messages.size)
+        assertTrue("unintended redo after $method", f.controller.snapshot.redoIds.isEmpty())
+        assertEquals(steps, f.steps)
+    }
+
+    private fun oneStep(v: Map<String, Any>) {
+        val before = styleState()
+        val steps = f.steps
+        val messages = f.messages.size
+        apply(v)
+        val after = styleState()
+        assertNotEquals(before, after)
+        assertEquals(steps + 1, f.steps)
+        assertEquals(messages, f.messages.size)
+        f.run { undo() }
+        assertEquals(before, styleState())
+        f.run { redo() }
+        assertEquals(after, styleState())
+    }
+
+    @Test fun refusedGroupDoesNotWriteStyleOrName() {
+        own()
+        refused("klipp.beginGroup", social)
+        oneStep(social)
+    }
+
+    @Test fun refusedSocialChangesNothingAndCanBeRetried() {
+        own()
+        refused("captions.setTrack", social)
+        oneStep(social)
+        assertEquals(CaptionPresets.Kind.SOCIAL, CaptionPresets.of(f.styleOf()))
+    }
+
+    @Test fun refusedSecondWriteRestoresOwnLook() {
+        own()
+        refused("captions.setStyle", social)
+        oneStep(social)
+    }
+
+    @Test fun refusedRestoreChangesNothingAndCanBeRetried() {
+        own()
+        val mine = styleState()
+        apply(social)
+        refused("captions.setStyle", restore)
+        oneStep(restore)
+        assertEquals(mine, styleState())
+    }
+
+    @Test fun bothWritesRefusedSayOneError() {
+        own()
+        val before = styleState()
+        val steps = f.steps
+        val messages = f.messages.size
+        f.engine.refuse("captions.setTrack", "no")
+        f.engine.refuse("captions.setStyle", "no")
+        apply(social)
+        f.engine.accept()
+        assertEquals(before, styleState())
+        assertEquals(steps, f.steps)
+        assertEquals(messages + 1, f.messages.size)
+    }
+
+    @Test fun placementBelowIsRefusedCleanlyAndRetried() {
+        own()
+        apply(social)
+        refused("captions.setStyle", below)
+        oneStep(below)
+    }
+
+    @Test fun unchangedValuesAddNoStepAndKeepRedo() {
+        own()
+        apply(social)
+        val chosen = styleState()
+        var steps = f.steps
+        apply(social)
+        assertEquals(chosen, styleState())
+        assertEquals(steps, f.steps)
+
+        apply(below)
+        val moved = styleState()
+        f.run { undo() }
+        steps = f.steps
+        apply(social)
+        assertEquals(steps, f.steps)
+        f.run { redo() }
+        assertEquals(moved, styleState())
+    }
+
+    private fun track() = f.controller.snapshot.sequence!!.captionTracks.single().id
+
+    @Test fun missedReadKeepsFirstStyleAndWaits() {
+        own()
+        val id = track()
+        val start = f.steps
+        var called = false
+        f.engine.snapshotError = "läsfel"
+        try {
+            f.run { editCaptionStyle(id) { CaptionPlate.color(it, 0x4DABF7) } }
+            f.run { editCaptionStyle(id) { called = true; emptyMap() } }
+            assertFalse(called)
+            assertEquals(start, f.steps)
+        } finally { f.engine.snapshotError = null }
+        f.run { editCaptionStyle(id) { CaptionPlate.solid(it, true) } }
+        assertEquals(0xFF4DABF7.toInt(), f.styleOf().backgroundColor)
+        assertEquals(start + 2, f.steps)
+    }
+
+    @Test fun unreadableHistoryStopsThePreset() {
+        own()
+        val before = styleState()
+        val steps = f.steps
+        f.engine.snapshotError = "läsfel"
+        try { apply(social) } finally { f.engine.snapshotError = null }
+        f.call { refresh() }
+        assertEquals(steps, f.steps)
+        assertEquals(before, styleState())
+        oneStep(social)
+    }
+
+    @Test fun earlyReadFailureAndMissingTrackWait() {
+        own()
+        val id = track()
+        val steps = f.steps
+        f.engine.snapshotError = "läsfel"
+        f.call { refresh() }
+        var called = false
+        f.run { editCaptionStyle(id) { called = true; emptyMap() } }
+        assertFalse(called)
+        f.engine.snapshotError = null
+        f.run { editCaptionStyle(Long.MAX_VALUE) { called = true; emptyMap() } }
+        assertFalse(called)
+        assertEquals(steps, f.steps)
+    }
+
+    @Test fun styleRecoveryCannotCrossProjects() {
+        own()
+        val id = track()
+        f.write("andra", "Andra")
+        f.engine.snapshotError = "läsfel"
+        f.call { refresh() }
+        f.engine.snapshotError = null
+        var called = false
+        f.run {
+            openProject("andra")
+            editCaptionStyle(id) { called = true; emptyMap() }
+        }
+        assertEquals("andra", f.controller.currentId)
+        assertEquals(id, track())
+        assertFalse(called)
+    }
 }

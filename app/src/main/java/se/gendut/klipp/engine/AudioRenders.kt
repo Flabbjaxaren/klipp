@@ -90,8 +90,32 @@ object AudioRenders {
     private val itemUris = ConcurrentHashMap<Long, String>()
     /** Counts the projects opened ([forgetProject]). */
     @Volatile private var projects = 0
+    @Volatile private var previewScan = 0L
     /** Clip → source, for the clips that play some channels or another stream of their file (see [Job.picks]). */
-    private val clipSources = ConcurrentHashMap<Long, String>()
+    private class PickedSource(
+        c: ClipSnap, private val file: Uri, private val layout: Uri,
+        private val decoded: Uri, private val decodedGen: Int, val src: String,
+    ) {
+        private val item = c.item
+        private val layoutItem = c.layoutItem
+        private val stream = c.audioStream
+        private val channels = c.sourceChannels.toList()
+        private val fileGen = SourceIds.gen(file)
+        private val layoutGen = SourceIds.gen(layout)
+
+        fun matches(c: ClipSnap) = item == c.item && layoutItem == c.layoutItem &&
+            stream == c.audioStream && channels == c.sourceChannels &&
+            decodedGen == SourceIds.gen(decoded) && (file == decoded || fileGen == SourceIds.gen(file)) &&
+            (layout == file || layoutGen == SourceIds.gen(layout))
+    }
+    private val clipSources = ConcurrentHashMap<Long, PickedSource>()
+
+    // The export asks which streams it needs before jobsOf has seen the latest channel edit.
+    // The whole file's render is not evidence that another microphone has been rendered.
+    private fun defaultSource(c: ClipSnap): String? {
+        if (c.audioStream != 0 || c.sourceChannels.isNotEmpty()) return null
+        return itemUris[c.item]?.let { sourceOf(Uri.parse(it), emptyList()) }
+    }
 
     private fun sourceOf(uri: Uri, picks: List<Int>, layout: ChannelLayout? = null, gen: Int = SourceIds.gen(uri)) = uri.toString() + "|g$gen" +
         (if (picks.isEmpty()) "" else "#ch" + picks.joinToString(",")) +
@@ -200,9 +224,8 @@ object AudioRenders {
     fun rewrite(c: ClipSnap, track: TrackSnap? = null): ClipSnap {
         if (c.reverse || c.hold != null || c.text != null) return c
         val sp = split(c.afx, track?.afx.orEmpty()) ?: return c
-        // (a source of an older generation – the file changed since – is no source: F08)
-        val picked = clipSources[c.id]?.takeIf { src -> src.substringBefore("|g").let { u -> src.startsWith("$u|g${SourceIds.gen(Uri.parse(u))}") } }
-        val uri = picked ?: itemUris[c.item]?.let { sourceOf(Uri.parse(it), emptyList()) } ?: return c
+        val picked = clipSources[c.id]?.takeIf { it.matches(c) }
+        val uri = picked?.src ?: defaultSource(c) ?: return c
         val (s0, s1) = heardOf(c, track, MediaProbe.length(Uri.parse(uri.substringBefore("|g")), null))
         val r = timed(sp.pre, c.speed).let { covering(uri, AfxSnap.chainJson(it), s0, s1, it.any(::remembers)) } ?: return c
         // a file of picked channels is the clip's own sound: nothing more to pick from it
@@ -244,53 +267,71 @@ object AudioRenders {
             val pre = timed(split(c.afx, t.afx)?.pre ?: continue, c.speed)
             val file = uriOf(c.item) ?: continue
             // the clip's own stream and channels (a camera's microphone track): rendered from just those
-            val pick = AudioChannels.resolve(file, uriOf(c.layoutItem ?: c.item) ?: file, c.audioStream, c.sourceChannels) ?: continue
+            val layout = c.layoutItem?.let(uriOf) ?: file
+            val pick = AudioChannels.resolve(file, layout, c.audioStream, c.sourceChannels) ?: continue
             val uri = pick.uri
-            val before = clipSources[c0.id] ?: itemUris[c.item]?.let { sourceOf(Uri.parse(it), emptyList()) }
+            val before = clipSources[c0.id]?.takeIf { it.matches(c) }?.src ?: defaultSource(c)
+            val gen = SourceIds.gen(uri)
+            val src = sourceOf(uri, pick.picks, pick.layout, gen)
             synchronized(itemUris) {
                 // (another project was opened meanwhile: its numbers stand for other files, see [forgetProject])
                 if (project != projects) return@synchronized
-                if (pick.picks.isEmpty() && uri == file && pick.layout == null) { itemUris[c.item] = uri.toString(); clipSources.remove(c0.id) }
-                else clipSources[c0.id] = sourceOf(uri, pick.picks, pick.layout)
+                if (c.audioStream == 0 && c.sourceChannels.isEmpty() && pick.picks.isEmpty() && uri == file && pick.layout == null) {
+                    itemUris[c.item] = uri.toString()
+                    clipSources.remove(c0.id)
+                } else clipSources[c0.id] = PickedSource(c, file, layout, uri, gen, src)
             }
             val chain = AfxSnap.chainJson(pre)
-            val src = sourceOf(uri, pick.picks, pick.layout)
             val len = MediaProbe.probe(context, uri)?.duration?.takeIf { it > 0 }
             val (s0, s1) = heardOf(c, t, len)
             val exact = pre.any(::remembers)
             if (covering(src, chain, s0, s1, exact) != null) { if (before != src) moved(); out += c0.id to null; continue }
             val a = if (exact) s0 else (Math.floor((s0 - MARGIN) * 10) / 10).coerceAtLeast(0.0)
             val b = (Math.ceil((s1 + MARGIN) * 10) / 10).let { if (len != null) it.coerceAtMost(len) else it }
-            out += c0.id to Job(uri, a, maxOf(b, s1), chain, pick.picks, pick.layout, exact = exact)
+            out += c0.id to Job(uri, a, maxOf(b, s1), chain, pick.picks, pick.layout, gen, exact = exact)
         }
         return out
     }
 
     /** Works out the missing files in the background (playback; the cards show the progress). */
     fun ensure(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) {
+        // Removing the final effect needs no worker job, but must supersede a scan already
+        // resolving files, including its queued card update. Export has its own await path.
+        val (project, scan) = synchronized(itemUris) {
+            previewScan++
+            projects to previewScan
+        }
         val app = context.applicationContext
         if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it, t) } } != true) {
-            if (clipJobs.isNotEmpty()) main.post { clipJobs.clear() }
-            wanted = emptySet()
+            main.post { if (scan == previewScan) clipJobs.clear() }
+            synchronized(itemUris) { if (scan == previewScan) wanted = emptySet() }
             return
         }
-        val project = projects
         worker.execute {
             // (another project was opened while it waited: its numbers stand for other files)
-            if (project != projects) return@execute
+            if (scan != previewScan) return@execute
             dir(app)
             var moved = false
             val jobs = runCatching { jobsOf(app, s, uriOf, project) { moved = true } }.getOrDefault(emptyList())
-            wanted = jobs.mapNotNull { it.second?.key }.toSet()
+            // jobsOf may already have resolved a cached source. Even a superseding scan
+            // sees the new binding, so it cannot rediscover this change for playback.
+            if (moved) main.post { if (project == projects) revision++ }
+            val requested = jobs.mapNotNull { it.second?.key }.toSet()
+            synchronized(itemUris) {
+                if (scan != previewScan) return@execute
+                wanted = requested
+            }
             val keys = jobs.associate { (clip, j) -> clip to (j?.key ?: READY) }
             val fresh = jobs.mapNotNull { it.second }.distinctBy { it.key }.filter { mayTry(it.key) && queued.putIfAbsent(it.key, Unit) == null }
             main.post {
+                if (scan != previewScan) return@post
                 clipJobs.keys.retainAll(keys.keys)
                 clipJobs.putAll(keys)
                 for (j in fresh) if (progress[j.key] == null) progress[j.key] = 0f
                 for (k in keys.values) failed[k]?.let { progress[k] = FAILED }
-                if (moved) revision++
             }
+            // The same content key can be needed in the new project too. run checks wanted
+            // on the worker before decoding and always releases the queue entry in finally.
             for (j in fresh) worker.execute { run(app, j) }
         }
     }
@@ -424,7 +465,16 @@ object AudioRenders {
     }
 
     /** Another project is opened: what its item and clip numbers stood for in the last one is not its files. */
-    fun forgetProject() = synchronized(itemUris) { projects++; itemUris.clear(); clipSources.clear() }
+    fun forgetProject() = synchronized(itemUris) {
+        projects++
+        previewScan++
+        itemUris.clear()
+        clipSources.clear()
+        wanted = emptySet()
+        val opened = projects
+        if (Looper.myLooper() == Looper.getMainLooper()) clipJobs.clear()
+        else main.post { if (opened == projects) clipJobs.clear() }
+    }
 
     /** Beyond [KEEP] files the oldest that no clip on the timeline plays are deleted. */
     private fun trim(d: File) = synchronized(ready) {
@@ -432,7 +482,7 @@ object AudioRenders {
         val used = HashSet<Long>()
         // (an item's address as the files name it, with its generation: compared bare it matched none, and a file being
         // played could be the one deleted)
-        for (uri in itemUris.values.map { sourceOf(Uri.parse(it), emptyList()) } + clipSources.values) ready.filter { it.uri == uri }.forEach { used += it.id }
+        for (uri in itemUris.values.map { sourceOf(Uri.parse(it), emptyList()) } + clipSources.values.map { it.src }) ready.filter { it.uri == uri }.forEach { used += it.id }
         for (r in ready.toList()) {
             if (ready.size <= KEEP) break
             if (r.id in used) continue

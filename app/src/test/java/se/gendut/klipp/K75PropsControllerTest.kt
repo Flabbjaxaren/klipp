@@ -85,7 +85,13 @@ class K75PropsControllerTest {
         near(2.0, picture.sourceIn)
         origin.clear()
         film.run { split(101, 3f) }
-        assertEquals("a split takes the sound along", 2, origin.getValue(101).size)
+        assertEquals("a split takes the sound along", setOf(101L, 111L), origin.keys)
+        val v = film.seq.video[0].clips.single { it.start == 3.0 }
+        val a = film.seq.audio[0].clips.single { it.start == 3.0 }
+        assertEquals(listOf(v.id), origin.getValue(101))
+        assertEquals(listOf(a.id), origin.getValue(111))
+        assertTrue(v.link != null)
+        assertEquals(v.link, a.link)
     }
 
     @Test fun deletingWithAndWithoutTheGap() {
@@ -458,5 +464,537 @@ class K75PropsControllerTest {
         assertEquals(listOf(720, 1280, 44100), listOf(film.seq.width, film.seq.height, film.seq.sampleRate))
         assertFalse("still in the middle", film.clip(100).hasMotion(720, 1280))
         assertEquals(Str.t(R.string.projectcontroller_sequence_now, 720, 1280, "25"), film.messages.first())
+    }
+
+    @Test fun staleTextIsDropped() {
+        film.openFilm()
+        film.write("other")
+        val old = film.caption(400).text
+        film.run { openProject("other"); setCaptionText(400, "fel", "s") }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(old, film.caption(400).text)
+    }
+
+    @Test fun staleMoveAndTrimAreDropped() {
+        film.openFilm()
+        film.write("other")
+        val old = film.seq.captions.map { Triple(it.id, it.text, it.start to it.end) }
+        film.run { openProject("other"); moveCaption(401, 0.5f); trimCaption(400, false, -0.2f) }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(old, film.seq.captions.map { Triple(it.id, it.text, it.start to it.end) })
+    }
+
+    @Test fun staleDeletesAreDropped() {
+        film.openFilm()
+        film.write("other")
+        film.run { openProject("other"); deleteCaption(400); deleteCaptions(listOf(401)) }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(listOf(400L, 401L), film.state.captions.map { it.id })
+    }
+
+    @Test fun staleSplitIsDropped() {
+        film.openFilm()
+        film.write("other")
+        val old = film.seq.captions.map { Triple(it.id, it.text, it.start to it.end) }
+        film.run { openProject("other"); splitCaption(400, 0.5f) }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(old, film.seq.captions.map { Triple(it.id, it.text, it.start to it.end) })
+    }
+
+    @Test fun staleMergeAndDuplicateAreDropped() {
+        film.openFilm()
+        film.write("other")
+        val old = film.seq.captions.map { Triple(it.id, it.text, it.start to it.end) }
+        film.run { openProject("other"); mergeCaptions(400, 401); duplicateCaption(401) }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(old, film.seq.captions.map { Triple(it.id, it.text, it.start to it.end) })
+    }
+
+    @Test fun staleReplaceReportsFalseOnce() {
+        film.openFilm()
+        film.write("other")
+        val a = film.caption(400)
+        val b = film.caption(401)
+        val replaced = ArrayList<Boolean>()
+        film.run {
+            openProject("other")
+            replaceCaptionTexts(listOf(CaptionTextEdit(400, a.text, "fel"))) { replaced += it }
+        }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(listOf(false), replaced)
+        assertEquals(listOf(a.text, b.text), listOf(film.caption(400).text, film.caption(401).text))
+    }
+
+    @Test fun staleWrittenLineReportsNothingMade() {
+        film.openFilm()
+        film.write("other")
+        val said = ArrayList<Pair<Long?, Long?>>()
+        film.run {
+            openProject("other")
+            saveWrittenCaption(CaptionSlot(3.2f, 1f, null), "fel", null, "Svenska") { c, t -> said += c to t }
+        }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(listOf<Pair<Long?, Long?>>(null to null), said)
+        assertEquals(listOf(400L, 401L), film.state.captions.map { it.id })
+        assertEquals(listOf(40L), film.seq.captionTracks.map { it.id })
+    }
+
+    @Test fun staleAddsMakeNothing() {
+        film.openFilm()
+        film.write("other")
+        val made = ArrayList<Long>()
+        film.run {
+            openProject("other")
+            addCaption(3.2f, "fel", null, 1f) { made += it }
+            newCaptionTrack("Fel") { made += it }
+        }
+        assertEquals("other", film.controller.currentId)
+        assertTrue(made.isEmpty())
+        assertEquals(listOf(400L, 401L), film.state.captions.map { it.id })
+        assertEquals(listOf(40L), film.seq.captionTracks.map { it.id })
+    }
+
+    @Test fun staleTrackChangesAreDropped() {
+        film.openFilm()
+        film.write("other")
+        val old = film.seq.captionTracks.map { Triple(it.name, it.style.size, it.style.wordColor) }
+        film.run {
+            openProject("other")
+            renameCaptionTrack(40, "Fel")
+            setCaptionStyle(40, mapOf("size" to 99))
+            setCaptionTrackVisible(40, false)
+        }
+        assertEquals("other", film.controller.currentId)
+        assertTrue(film.seq.captionTracks.single().enabled)
+        assertEquals(old, film.seq.captionTracks.map { Triple(it.name, it.style.size, it.style.wordColor) })
+        assertEquals(2, film.seq.captions.size)
+    }
+
+    @Test fun staleTrackRemovalIsDropped() {
+        film.openFilm()
+        film.write("other")
+        val shown = film.controller.captionTracks.single()
+        film.run { openProject("other"); deleteCaptionTrack(40, shown.name, shown.count) }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(listOf(40L), film.seq.captionTracks.map { it.id })
+        assertEquals(2, film.seq.captions.size)
+    }
+
+    @Test fun afterEditsStillCallsBackOnce() {
+        film.openFilm()
+        film.write("other")
+        var calls = 0
+        film.run { openProject("other"); setCaptionText(400, "fel", null); afterCaptionEdits { calls++ } }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(1, calls)
+    }
+
+    @Test fun editQueuedBeforeSwitchReachesItsOwnProject() {
+        film.openFilm()
+        film.write("other")
+        val first = film.controller.currentId
+        val old = film.caption(400).text
+        val made = ArrayList<Long>()
+        film.run {
+            setCaptionText(400, "sparad", null)
+            addCaption(3.2f, "Ny rad", 40, 1f) { made += it }
+            openProject("other")
+        }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(2, film.seq.captions.size)
+        assertEquals(old, film.caption(400).text)
+        film.run { openProject(first) }
+        assertEquals("Ny rad", film.caption(made.single()).text)
+        assertEquals("sparad", film.caption(400).text)
+    }
+
+    @Test fun staleMixedRemovalCannotDeletePictureOrCaptions() {
+        film.openFilm()
+        film.write("other")
+        film.run { openProject("other"); removeWithCaptions(listOf(100, 110), listOf(400), true) }
+        assertEquals("other", film.controller.currentId)
+        assertTrue(film.has(100) && film.has(110))
+        assertEquals(listOf(400L, 401L), film.state.captions.map { it.id })
+    }
+
+    @Test fun staleSwapReportsFalseEvenWhenTextsStillMatch() {
+        film.openFilm()
+        film.write("other")
+        val a = film.caption(400)
+        val b = film.caption(401)
+        val swapped = ArrayList<Boolean>()
+        film.run { openProject("other"); swapCaptionTexts(a, b) { swapped += it } }
+        assertEquals("other", film.controller.currentId)
+        assertEquals(listOf(false), swapped)
+        assertEquals(listOf(a.text, b.text), listOf(film.caption(400).text, film.caption(401).text))
+    }
+
+    @Test fun anEmptyProjectCanStartWithACaption() {
+        film.run { newProject("Text först") }
+        assertNull(film.controller.snapshot.sequence)
+        val made = ArrayList<Long>()
+        film.run { addCaption(0f, "Ny rad", null, 2f) { made += it } }
+        assertEquals("Ny rad", film.caption(made.single()).text)
+        assertEquals(1, film.seq.captionTracks.size)
+    }
+
+    @Test fun anEmptyProjectCanStartWithATrack() {
+        film.run { newProject("Spår först") }
+        assertNull(film.controller.snapshot.sequence)
+        val made = ArrayList<Long>()
+        film.run { newCaptionTrack("Svenska") { made += it } }
+        val track = film.seq.captionTracks.single()
+        assertEquals("Svenska", track.name)
+        assertEquals(track.id, made.single())
+    }
+
+    // Clearing empty caption tracks is a single edit.
+    private val delTrack = "captions.deleteTrack"
+    private val beginId = "klipp.beginGroup"
+
+    private fun emptyTracks(n: Int): List<Long> {
+        film.openFilm()
+        repeat(n) { i -> film.run { newCaptionTrack("Tom $i") {} } }
+        return film.controller.captionTracks.filter { it.count == 0 }.map { it.id }.also { check(it.size == n) }
+    }
+
+    private fun refuseAt(id: Long) = film.engine.refuse(delTrack, "motorn sa nej") { it.getLong("track") == id }
+
+    /** Motorn vägrar mitt i: inget av urvalet är borta och inget steg ligger kvar. */
+    private fun clearRefused(ids: List<Long>, attempted: Int) {
+        film.state.captionTrack = ids.last()
+        val before = film.seq
+        val had = film.controller.snapshot.undoIds
+        film.messages.clear()
+        film.run { deleteCaptionTracks(ids) }
+        assertEquals("delar av urvalet raderades", before, film.seq)
+        assertEquals(had, film.controller.snapshot.undoIds)
+        assertEquals(ids.last(), film.state.captionTrack)
+        assertFalse(film.controller.snapshot.canRedo)
+        assertEquals(1, film.messages.size)
+        assertEquals(ids.take(attempted), film.engine.calls(delTrack).map { it.getLong("track") })
+    }
+
+    @Test fun clearEmptyRefusedAtFirst() { val e = emptyTracks(3); refuseAt(e[0]); clearRefused(e, 1) }
+    @Test fun clearEmptyRefusedInTheMiddle() { val e = emptyTracks(3); refuseAt(e[1]); clearRefused(e, 2) }
+    @Test fun clearEmptyRefusedAtLast() { val e = emptyTracks(3); refuseAt(e[2]); clearRefused(e, 3) }
+
+    @Test fun clearEmptyRefusedWhenTheGroupCannotStart() {
+        val e = emptyTracks(3)
+        val calls = film.engine.calls(beginId).size
+        film.engine.refuse(beginId, "motorn sa nej")
+        clearRefused(e, 0)
+        assertEquals(calls + 1, film.engine.calls(beginId).size)
+        assertTrue(film.engine.calls(delTrack).isEmpty())
+    }
+
+    @Test fun clearEmptySelectedTrackMovesSelectionAndUndoRedoFollow() {
+        val e = emptyTracks(3)
+        val gone = listOf(e[1], e[2])
+        film.state.captionTrack = e[1]
+        film.oneStep { deleteCaptionTracks(gone) }
+        val next = film.state.captionTrack
+        assertEquals(e[0], next)
+        repeat(2) {
+            film.run { assertTrue(film.state.undo()) }
+            assertEquals(e[1], film.state.captionTrack)
+            film.run { assertTrue(film.state.redo()) }
+            assertEquals(next, film.state.captionTrack)
+        }
+    }
+
+    @Test fun clearEmptyLeavesAnUnselectedSelectionAlone() {
+        val e = emptyTracks(2)
+        film.state.captionTrack = 40L
+        film.oneStep { deleteCaptionTracks(e) }
+        assertEquals(40L, film.state.captionTrack)
+        assertTrue(film.controller.captionTracks.none { it.id in e })
+    }
+
+    @Test fun clearEmptyWithADuplicateIdIsOneDeletion() {
+        val e = emptyTracks(2)
+        film.messages.clear()
+        film.oneStep { deleteCaptionTracks(listOf(e[0], e[0])) }
+        assertTrue(film.controller.captionTracks.none { it.id == e[0] })
+        assertTrue(film.controller.captionTracks.any { it.id == e[1] })
+        assertEquals(listOf(Str.p(R.plurals.captiontracks_removed, 1, 1)), film.messages.toList())
+    }
+
+    @Test fun clearEmptyRefusesASelectionWithATrackThatHasText() {
+        val e = emptyTracks(2)
+        assertTrue(film.controller.captionTracks.single { it.id == 40L }.count > 0)
+        film.refused(changed) { deleteCaptionTracks(listOf(e[0], 40L)) }
+    }
+
+    @Test fun cannotClearWhenTheEngineIsUnreadable() {
+        val ids = emptyTracks(2)
+        val before = film.seq
+        film.engine.snapshotError = "läsfel"
+        try { film.run { deleteCaptionTracks(ids) } } finally { film.engine.snapshotError = null }
+        film.call { refresh() }
+        assertEquals(before, film.seq)
+        assertTrue(film.engine.calls(delTrack).isEmpty())
+        film.oneStep { deleteCaptionTracks(ids) }
+    }
+
+    @Test fun aTrackThatReceivedTextDuringAReadFailureIsProtected() {
+        val ids = emptyTracks(2)
+        var added = 0L
+        film.engine.snapshotError = "läsfel"
+        try {
+            film.run { addCaption(0f, "Behåll mig", ids.last(), 1f) { added = it } }
+        } finally { film.engine.snapshotError = null }
+        assertTrue(added > 0)
+        assertEquals(0, film.controller.captionTracks.single { it.id == ids.last() }.count)
+        film.messages.clear()
+        film.run { deleteCaptionTracks(ids) }
+        film.call { refresh() }
+        assertTrue(film.engine.calls(delTrack).isEmpty())
+        assertEquals("Behåll mig", film.caption(added).text)
+        assertEquals(listOf(changed), film.messages.toList())
+    }
+
+    @Test fun queuedCleanupCannotDeleteATrackThatJustReceivedText() {
+        val ids = emptyTracks(2)
+        film.run {
+            addCaption(0f, "Ny text", ids.first(), 1f) {}
+            deleteCaptionTracks(ids)
+        }
+        assertTrue(film.engine.calls(delTrack).isEmpty())
+        assertEquals(1, film.controller.captionTracks.single { it.id == ids.first() }.count)
+        assertEquals(listOf(changed), film.messages.toList())
+    }
+
+    private fun lose(edit: () -> Unit) {
+        film.engine.snapshotError = "lost"
+        try { edit() } finally { film.engine.snapshotError = null }
+    }
+
+    private fun checkSavedLine() {
+        assertEquals(1, film.steps)
+        assertEquals("Ny text", film.caption(400).text)
+        assertEquals(2, film.state.captions.size)
+    }
+
+    private fun refuseStaleCopy() {
+        film.messages.clear()
+        film.run { duplicateCaption(401) }
+        assertEquals(listOf(changed), film.messages.toList())
+        assertEquals(1, film.steps)
+        assertEquals("Andra raden", film.caption(401).text)
+        assertTrue(film.engine.calls("captions.add").isEmpty())
+    }
+
+    @Test fun splitAfterLostSnapshotCutsTheNewText() {
+        film.openFilm()
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        film.run { splitCaption(400, 0.5f) }
+        val right = film.state.captions.first { it.id != 400L && it.id != 401L }
+        assertEquals(listOf("Ny", "text"), listOf(film.caption(400).text, right.text))
+    }
+
+    @Test fun splitWhileReadStillFailsChangesNothing() {
+        film.openFilm()
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        lose { film.run { splitCaption(400, 0.5f) } }
+        film.call { refresh() }
+        checkSavedLine()
+    }
+
+    @Test fun caretSplitWithOldCaptionIsRefusedAndCallsBackNullOnce() {
+        film.openFilm()
+        val old = film.caption(400)
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        val calls = mutableListOf<Long?>()
+        film.messages.clear()
+        film.run { splitAtCaptionCaret(old, 1) { calls += it } }
+        assertEquals(listOf<Long?>(null), calls)
+        assertEquals(listOf(changed), film.messages.toList())
+        checkSavedLine()
+    }
+
+    @Test fun caretSplitWithFreshCaptionWorksAfterLostSnapshot() {
+        film.openFilm()
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        val fresh = film.caption(400).copy(text = "Ny text")
+        val calls = mutableListOf<Long?>()
+        film.run { splitAtCaptionCaret(fresh, 1) { calls += it } }
+        assertEquals(1, calls.size)
+        assertTrue(calls.single() != null)
+        assertEquals("Ny", film.caption(400).text)
+        assertEquals("text", film.caption(calls.single()!!).text)
+    }
+
+    @Test fun caretSplitWhileReadStillFailsCallsBackNullOnce() {
+        film.openFilm()
+        val old = film.caption(400)
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        val calls = mutableListOf<Long?>()
+        lose { film.run { splitAtCaptionCaret(old, 1) { calls += it } } }
+        assertEquals(listOf<Long?>(null), calls)
+        film.call { refresh() }
+        checkSavedLine()
+    }
+
+    @Test fun duplicateIsRefusedWhenItsTextChangedUnderALostSnapshot() {
+        film.openFilm()
+        lose { film.run { setCaptionText(401, "Andra raden", null) } }
+        val count = film.state.captions.size
+        refuseStaleCopy()
+        assertEquals(count, film.state.captions.size)
+    }
+
+    @Test fun duplicateWhileReadStillFailsAddsNothing() {
+        film.openFilm()
+        lose { film.run { setCaptionText(401, "Andra raden", null) } }
+        lose { film.run { duplicateCaption(401) } }
+        film.call { refresh() }
+        assertEquals(1, film.steps)
+        assertEquals(2, film.state.captions.size)
+        assertTrue(film.engine.calls("captions.add").isEmpty())
+    }
+
+    @Test fun duplicateWorksOnRetryAfterTheSnapshotIsBack() {
+        film.openFilm()
+        lose { film.run { setCaptionText(401, "Andra raden", null) } }
+        refuseStaleCopy()
+        film.oneStep { duplicateCaption(401) }
+        val copies = film.state.captions.filter { it.text == "Andra raden" }
+        assertEquals(2, copies.size)
+    }
+
+    @Test fun renameKeepsTheStyleAfterALostSnapshot() {
+        film.openFilm()
+        film.engine.refuse("captions.setStyle", "") { film.engine.snapshotError = "lost"; false }
+        try {
+            film.run { setCaptionStyle(40, mapOf("wordColor" to "#ff0000", "size" to 60)) }
+        } finally {
+            film.engine.snapshotError = null
+            film.engine.accept()
+        }
+        assertEquals(0, film.steps) // stale until the read succeeds
+        assertEquals(1, film.engine.calls("captions.setStyle").size)
+        film.run { renameCaptionTrack(40, " Svenska ") }
+        assertEquals(2, film.steps)
+        val t = film.seq.captionTracks.single()
+        assertEquals("Svenska", CaptionStyle.shownName(t.name))
+        assertEquals(0xFFFF0000.toInt() to 60f, t.style.wordColor to t.style.size)
+    }
+
+    @Test fun renameWhileReadStillFailsLeavesTheNameAlone() {
+        film.openFilm()
+        val name = film.seq.captionTracks.single().name
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        lose { film.run { renameCaptionTrack(40, "Svenska") } }
+        film.call { refresh() }
+        assertEquals(1, film.steps)
+        assertEquals(name, film.seq.captionTracks.single().name)
+    }
+
+    @Test fun addingACaptionAfterALostSnapshotSeesTheNewState() {
+        film.openFilm()
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        val count = film.state.captions.size
+        film.messages.clear()
+        val saved = mutableListOf<Long?>()
+        film.run { saveWrittenCaption(CaptionSlot(4f, 1f, null), "Ny rad", 40, "") { id, _ -> saved += id } }
+        assertTrue(film.messages.isEmpty())
+        assertEquals(2, film.steps)
+        assertEquals("Ny rad", film.caption(saved.single()!!).text)
+        assertEquals(count + 1, film.state.captions.size)
+        assertEquals("Ny text", film.caption(400).text)
+        assertTrue(film.state.captions.any { it.text == "Ny rad" })
+    }
+
+    @Test fun cannotAddToAnUnreadableTimeline() {
+        film.openFilm()
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        val added = mutableListOf<Long>()
+        lose { film.run { addCaption(3f, "Ny rad", 40L, 1f) { added += it } } }
+        film.call { refresh() }
+        assertTrue(added.isEmpty())
+        checkSavedLine()
+    }
+
+    @Test fun failedReadBlocksTrimUntilRecovery() {
+        film.openFilm()
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        lose { film.run { trimCaption(400, false, 0.2f) } }
+        film.call { refresh() }
+        checkSavedLine()
+        assertTrue(film.engine.calls("captions.trim").isEmpty())
+        film.oneStep { trimCaption(400, false, 0.2f) }
+        assertEquals(1.2f, film.caption(400).end, 1e-4f)
+    }
+
+    @Test fun failedReadBlocksMergeUntilRecovery() {
+        film.openFilm()
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        lose { film.run { mergeCaptions(400, 401) } }
+        film.call { refresh() }
+        checkSavedLine()
+        assertTrue(film.engine.calls("captions.merge").isEmpty())
+        film.oneStep { mergeCaptions(400, 401) }
+        assertEquals("Ny text\nSecond line", film.state.captions.single().text)
+    }
+
+    @Test fun failedReadCannotCreateATrackInTheWrongSequence() {
+        film.openFilm()
+        lose { film.run { setCaptionText(400, "Ny text", null) } }
+        val made = mutableListOf<Long>()
+        lose { film.run { newCaptionTrack("Svenska") { made += it } } }
+        film.call { refresh() }
+        checkSavedLine()
+        assertTrue(made.isEmpty())
+        assertTrue(film.engine.calls("captions.newTrack").isEmpty())
+        film.oneStep { newCaptionTrack("Svenska") { made += it } }
+        assertEquals("Svenska", film.seq.captionTracks.single { it.id == made.single() }.name)
+    }
+
+    @Test fun refusedSetMarksReturnsFalse() {
+        film.openFilm()
+        val c = film.clip(100)
+        film.engine.refuse("project.setMarks", "cannot set marks")
+        assertFalse(film.call { setMarks(c.item, 1.0, 2.0) })
+    }
+
+    @Test fun copyToSourceReportsNoSuccessWhenMarksAreRefused() {
+        film.openFilm()
+        film.engine.refuse("project.setMarks", "cannot set marks")
+        assertNull(film.call { copyToSource(100) })
+    }
+
+    @Test fun aStaleEpochIsRefusedAcrossAProjectSwitch() {
+        film.openFilm()
+        val c = film.clip(100)
+        val old = film.call { snapshotEpoch }
+        film.write("second")
+        film.run { openProject("second") }
+        assertTrue(film.controller.projectEpoch > old)
+        val before = film.engine.calls("project.setMarks").size
+        assertFalse(film.call { setMarks(c.item, 1.0, 2.0, expectedEpoch = old) })
+        assertNull(film.call { copyToSource(100, expectedEpoch = old) })
+        assertEquals(before, film.engine.calls("project.setMarks").size)   // nothing written
+    }
+
+    @Test fun aNewAttemptSucceedsAfterARefusal() {
+        film.openFilm()
+        val c = film.clip(100)
+        film.engine.refuse("project.setMarks", "cannot set marks")
+        assertFalse(film.call { setMarks(c.item, 1.0, 2.0) })
+        film.engine.accept()
+        assertTrue(film.call { setMarks(c.item, 1.0, 2.0) })
+        assertTrue(film.call { copyToSource(100) } != null)
+    }
+
+    @Test fun unreadableSnapshotCannotOpenStaleSourceMarks() {
+        film.openFilm()
+        film.engine.snapshotError = "snapshot unavailable"
+        try {
+            assertNull(film.call { copyToSource(100) })
+        } finally {
+            film.engine.snapshotError = null
+        }
+        assertTrue(film.call { copyToSource(100) } != null)
     }
 }

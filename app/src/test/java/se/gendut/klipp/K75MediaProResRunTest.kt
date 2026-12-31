@@ -1,5 +1,6 @@
 package se.gendut.klipp
 
+import android.media.MediaCodec
 import android.media.MediaFormat
 import android.net.Uri
 import kotlinx.coroutines.runBlocking
@@ -27,6 +28,7 @@ import se.gendut.klipp.engine.ProRes
 import se.gendut.klipp.engine.ProResNative
 import se.gendut.klipp.engine.ProResPlan
 import se.gendut.klipp.engine.Snapshot
+import se.gendut.klipp.engine.SourceIds
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
@@ -39,6 +41,8 @@ object K75MediaProResSource {
     @Volatile var loadError: Throwable? = null
     @Volatile var info = JSONObject()
     @Volatile var frames = 4
+    @Volatile var onOpen: () -> Unit = {}
+    @Volatile var onFinish: () -> Unit = {}
     @Volatile var onFrame: (Int) -> Unit = {}
     @Volatile var csd = listOf<Byte>()
     @Volatile private var out: File? = null
@@ -46,12 +50,13 @@ object K75MediaProResSource {
     val open = AtomicInteger()
     val opened = AtomicInteger()
     val prepared = CopyOnWriteArrayList<Prepared>()
+    val layouts = CopyOnWriteArrayList<List<Int>>()
     val bits = CopyOnWriteArrayList<Int>()
     val written = CopyOnWriteArrayList<Pair<Long, Boolean>>()
 
     fun reset() {
-        loadError = null; info = picture(); frames = 4; onFrame = {}; csd = emptyList(); out = null; next = 0
-        open.set(0); opened.set(0); prepared.clear(); bits.clear(); written.clear()
+        loadError = null; info = picture(); frames = 4; onFrame = {}; onOpen = {}; onFinish = {}; csd = emptyList(); out = null; next = 0
+        open.set(0); opened.set(0); prepared.clear(); bits.clear(); written.clear(); layouts.clear()
     }
 
     fun picture(codec: String = "prores", vararg audio: JSONObject): JSONObject = JSONObject().put("durationUs", 160_000)
@@ -61,10 +66,10 @@ object K75MediaProResSource {
     fun sound(index: Int, codec: String, channels: Int, rate: Int = 48_000): JSONObject =
         JSONObject().put("index", index).put("codec", codec).put("channels", channels).put("rate", rate).put("decodable", codec.startsWith("pcm"))
 
-    fun begin(): Long { open.incrementAndGet(); next = 0; written.clear(); return opened.incrementAndGet().toLong() }
+    fun begin(): Long { onOpen(); open.incrementAndGet(); next = 0; written.clear(); return opened.incrementAndGet().toLong() }
     fun prepare(path: String, p: Prepared) { out = File(path).apply { writeText("begun") }; prepared += p }
     fun read(b: Int): Long { val i = next++; onFrame(i); bits += b; return if (i < frames) i * 40_000L else -1L }
-    fun finish() { out!!.writeText("intermediate of ${written.size} pictures") }
+    fun finish() { onFinish(); out!!.writeText("intermediate of ${written.size} pictures") }
 }
 
 @Implements(value = ProResNative::class, isInAndroidSdk = false)
@@ -83,6 +88,7 @@ class K75MediaProResShadow {
             val bytes = if (bits == 10) 2 else 1
             check(yStride >= w * bytes && uPixel == 2 * bytes && vPixel == 2 * bytes) { "planes $yStride $uPixel $vPixel for $bits bits" }
             check(y.capacity() >= yStride * ht && u.capacity() >= uStride * ht / 2 - 2 * bytes && v.capacity() >= vStride * ht / 2 - 2 * bytes) { "the picture doesn't fit its planes" }
+            s.layouts += listOf(yStride, uStride, uPixel, vPixel, y.capacity() - u.capacity(), y.capacity() - v.capacity())
             return s.read(bits)
         }
         @JvmStatic @Implementation fun startMux(h: Long, csd: ByteArray, w: Int, ht: Int, primaries: Int, transfer: Int, matrix: Int, range: Int) { s.csd = csd.toList() }
@@ -137,14 +143,20 @@ class K75MediaProResRunTest {
 
     private fun convert(u: Uri) {
         ensure(u)
-        K75MediaPlatform.until("$u is converted: ${ProRes.failures}") { ProRes.statusOf(u) == ProRes.Status.Ready && ProRes.progress.isEmpty() }
+        K75MediaPlatform.until("$u is converted") {
+            check(u.toString() !in ProRes.failures.keys) { "Conversion failed: ${ProRes.failures}" }
+            ProRes.statusOf(u) == ProRes.Status.Ready && ProRes.progress.isEmpty()
+        }
         assertEquals(0, native.open.get())
         assertTrue(K75MediaPlatform.codecs.all { it.released })
     }
 
     private fun failure(u: Uri): String {
         ensure(u)
-        K75MediaPlatform.until("$u has failed") { ProRes.failures.containsKey(u.toString()) }
+        K75MediaPlatform.until("$u has failed") {
+            check(ProRes.statusOf(u) != ProRes.Status.Ready) { "Accepted ${native.written.size} of ${native.frames} frames" }
+            ProRes.failures.containsKey(u.toString())
+        }
         assertNull(ProRes.playable(u))
         assertEquals("files left", emptyList<String>(), made)
         assertEquals(0, native.open.get())
@@ -285,5 +297,429 @@ class K75MediaProResRunTest {
         val e = assertThrows(IllegalStateException::class.java) { K75MediaPlatform.offMain { runBlocking { ProRes.await(ctx, listOf(good, bad)) } } }
         assertTrue(e.message, e.message!!.contains("the file has no picture"))
         assertEquals("the good one is not made again", 2, native.opened.get())
+    }
+
+    private fun apv(decodable: Boolean?) = native.picture("apv").apply {
+        if (decodable != null) getJSONObject("video").put("decodable", decodable)
+    }
+
+    @Test fun acceptedApvNeedsADecodableNativePicture() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        ProRes.apvDecoderForTest = false
+        try {
+            for (decodable in listOf(null, true)) {
+                native.reset(); messages.clear()
+                native.info = apv(decodable)
+                val u = source("apv1")
+                ProRes.acceptApv(ctx, listOf(u.toString()))
+                if (decodable == true) convert(u)
+                else {
+                    assertTrue(failure(u).contains(Str.t(R.string.apv_no_decoder)))
+                    assertTrue("no picture is read", native.bits.isEmpty())
+                }
+                assertTrue(Str.t(R.string.apv_converting, "take.mov") in messages)
+            }
+        } finally { ProRes.apvDecoderForTest = null }
+    }
+
+    @Test fun missingDurationFrameRateAudioAndCallbacksStillConvert() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        ProRes.onChange = null
+        ProRes.onMessage = null
+        native.info = native.picture().apply {
+            remove("durationUs"); remove("audio")
+            getJSONObject("video").put("fpsNum", 0).put("fpsDen", 0)
+        }
+        convert(source())
+        assertEquals(1, made.size)
+        assertEquals(30f, K75MediaPlatform.codecs.single().format.getFloat(MediaFormat.KEY_FRAME_RATE), 0f)
+        assertEquals(listOf(0L, 40_000L, 80_000L, 120_000L), native.written.map { it.first })
+    }
+
+    private fun replaceDuringRead(u: Uri): Int {
+        SourceIds.validate(ctx, listOf(u), full = false)
+        val generation = SourceIds.gen(u)
+        native.onFrame = {
+            if (it == 1) {
+                native.onFrame = {}
+                File(u.path!!).appendBytes(byteArrayOf(0))
+                SourceIds.checkCheap(ctx, u)
+            }
+        }
+        return generation
+    }
+
+    @Test fun aSourceChangedDuringConversionIsNotKept() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        val u = source()
+        val generation = replaceDuringRead(u)
+        ensure(u)
+        K75MediaPlatform.until("obsolete conversion finished") {
+            SourceIds.gen(u) != generation && !ProRes.progress.containsKey(u.toString())
+        }
+        assertEquals(generation + 1, SourceIds.gen(u))
+        assertTrue(made.isEmpty())
+        assertNull(ProRes.failures[u.toString()])
+        convert(u)
+        assertEquals(2, native.opened.get())
+    }
+
+    @Test fun refreshQueuesTheReplacementOnce() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        val u = source()
+        replaceDuringRead(u)
+        ProRes.onChange = { ensure(u) }
+        convert(u)
+        assertEquals(2, native.opened.get())
+        assertEquals(1, made.size)
+        assertNull(ProRes.failures[u.toString()])
+    }
+
+    @Test fun changingAFailedSourceAllowsAnImmediateRetry() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        val u = source()
+        SourceIds.validate(ctx, listOf(u), full = false)
+        native.info = JSONObject()
+        assertTrue(failure(u).contains("no picture"))
+        native.info = native.picture()
+        File(u.path!!).appendBytes(byteArrayOf(0))
+        assertEquals(true, SourceIds.checkCheap(ctx, u))
+        assertNull(ProRes.failures[u.toString()])
+        convert(u)
+    }
+
+    @Test fun exportDoesNotSubstituteTheNewSource() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        val u = source()
+        replaceDuringRead(u)
+        val e = assertThrows(IllegalStateException::class.java) {
+            K75MediaPlatform.offMain { runBlocking { ProRes.await(ctx, listOf(u)) } }
+        }
+        K75MediaPlatform.until("worker finished") { ProRes.progress.isEmpty() }
+        assertEquals(Str.t(R.string.playback_source_changed_during, u.lastPathSegment!!), e.message)
+        assertEquals(1, native.opened.get())
+        assertTrue(made.isEmpty())
+    }
+
+    @Test fun aReadyFileIsNotConvertedAgain() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        val u = source()
+        convert(u)
+        ensure(u)
+        convert(source()) // a later job drains the queue without sleeping
+        assertEquals(2, native.opened.get())
+        assertEquals(2, made.size)
+    }
+
+    private fun padded(tenBit: Boolean, stride: Int, expected: List<Int>) {
+        K75MediaPlatform.addHevc("k75.pad", tenBit = tenBit)
+        K75MediaPlatform.behaviour("k75.pad").also { it.imageFormat = null; it.stride = stride; it.slice = 64; it.inputCapacity = expected[0] * 64 * 3 / 2 }
+        convert(source())
+        assertEquals(if (tenBit) 10 else 8, native.bits.first())
+        assertEquals(setOf(expected), native.layouts.toSet())
+        assertEquals(4, native.written.size)
+    }
+
+    @Test fun p010WithoutImageUsesStrideAndSliceHeight() =
+        padded(true, 192, listOf(192, 192, 4, 4, 12288, 12290))
+
+    @Test fun p010StrideStatedInPixelsIsDoubled() =
+        padded(true, 96, listOf(192, 192, 4, 4, 12288, 12290))
+
+    @Test fun nv12WithoutImageUsesStrideAndSliceHeight() =
+        padded(false, 96, listOf(96, 96, 2, 2, 6144, 6145))
+
+    private fun twoEncoders(eightLoses: Int) {
+        K75MediaPlatform.addHevc("k75.ten"); K75MediaPlatform.addHevc("k75.eight", tenBit = false)
+        K75MediaPlatform.behaviour("k75.ten").loses = 2
+        K75MediaPlatform.behaviour("k75.eight").apply { imageFormat = K75MediaPlatform.YUV8; loses = eightLoses }
+    }
+
+    @Test fun aPictureLostByBothEncodersRefusesTheFile() {
+        twoEncoders(eightLoses = 2)
+        assertTrue(failure(source()).contains("3 of 4"))
+        assertEquals(listOf("k75.ten", "k75.eight"), K75MediaPlatform.codecs.map { it.name })
+    }
+
+    @Test fun aPictureLostAtTenBitIsMadeAgainAtEight() {
+        twoEncoders(eightLoses = -1)
+        convert(source())
+        assertEquals(listOf("k75.ten", "k75.eight"), K75MediaPlatform.codecs.map { it.name })
+        assertEquals(8, native.bits.last())
+        assertEquals(listOf(0L, 40_000L, 80_000L, 120_000L), native.written.map { it.first })
+        assertEquals(1, made.size)
+    }
+
+    @Test fun aSourceWithoutPicturesIsRefused() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        native.frames = 0
+        assertTrue(failure(source()).contains("no pictures"))
+    }
+
+    @Test fun aMissingLastPictureIsNotACompleteCopy() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        K75MediaPlatform.behaviour("k75.hevc").loses = 3
+        assertTrue(failure(source()).contains("3 of 4"))
+    }
+
+    @Test fun incompleteAccessUnitsCannotBeMuxedAsWholePictures() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        K75MediaPlatform.behaviour("k75.hevc").partialAt = 1
+        assertTrue(failure(source()).contains("partial"))
+        assertEquals(listOf(0L), native.written.map { it.first })
+    }
+
+    @Test fun partialOutputRetriesWithACompleteEncoder() {
+        K75MediaPlatform.addHevc("k75.ten"); K75MediaPlatform.addHevc("k75.eight", tenBit = false)
+        K75MediaPlatform.behaviour("k75.ten").partialAt = 0
+        K75MediaPlatform.behaviour("k75.eight").imageFormat = null
+        convert(source())
+        assertEquals(listOf("k75.ten", "k75.eight"), K75MediaPlatform.codecs.map { it.name })
+        assertEquals(listOf(0L, 40_000L, 80_000L, 120_000L), native.written.map { it.first })
+    }
+
+    @Test fun matchingCountsAtPrematureEndDoNotMeanTheCopyIsComplete() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        K75MediaPlatform.behaviour("k75.hevc").endAt = 1
+        assertTrue(failure(source()).contains("before"))
+        assertEquals(listOf(0L, 40_000L), native.written.map { it.first })
+    }
+
+    private fun encoder(): K75MediaBehaviour {
+        K75MediaPlatform.addHevc("k75.hevc")
+        return K75MediaPlatform.behaviour("k75.hevc")
+    }
+
+    @Test fun sourceLostAfterProbeFails() {
+        encoder()
+        val u = source()
+        assertTrue(ProRes.probe(ctx, u))
+        assertTrue(File(u.path!!).delete())
+        assertTrue(failure(u).isNotBlank())
+        assertEquals(0, native.opened.get())
+    }
+
+    @Test fun openErrorFails() {
+        encoder()
+        native.onOpen = { throw java.io.IOException("open broke") }
+        assertTrue(failure(source()).contains("open broke"))
+    }
+
+    @Test fun zeroWidthFails() {
+        encoder()
+        native.info.getJSONObject("video").put("width", 0)
+        assertEquals(Str.t(R.string.prores_no_encoder, 0, 48), failure(source()))
+    }
+
+    @Test fun negativeHeightFails() {
+        encoder()
+        native.info.getJSONObject("video").put("height", -48)
+        assertEquals(Str.t(R.string.prores_no_encoder, 64, -48), failure(source()))
+    }
+
+    @Test fun errorWithoutMessageUsesClassName() {
+        encoder()
+        native.onFrame = { if (it == 1) throw IllegalStateException() }
+        assertEquals("IllegalStateException", failure(source()))
+    }
+
+    @Test fun noEncoderCanBeOpened() {
+        encoder().openError = java.io.IOException("no resources")
+        val why = failure(source())
+        assertTrue(why, why.contains("no encoder"))
+        assertTrue(K75MediaPlatform.codecs.isEmpty())
+    }
+
+    @Test fun refusalWithoutAMessageStillReportsTheFormat() {
+        encoder().configureError = IllegalArgumentException()
+        assertTrue(failure(source()).contains("refused the format"))
+    }
+
+    @Test fun codecOutputErrorFails() {
+        encoder().apply {
+            outputError = IllegalStateException("output broke")
+            failAtSample = 1
+        }
+        assertTrue(failure(source()).contains("output broke"))
+    }
+
+    @Test fun errorInFinishLeavesNoFile() {
+        encoder()
+        native.onFinish = { throw java.io.IOException("finish broke") }
+        assertTrue(failure(source()).contains("finish broke"))
+    }
+
+    @Test fun cancelInFinishCanBeRecovered() {
+        encoder()
+        val u = source()
+        val reached = java.util.concurrent.atomic.AtomicBoolean()
+        native.onFinish = { ProRes.cancel(u); reached.set(true) }
+        ensure(u)
+        K75MediaPlatform.until("cancelled in finish") {
+            reached.get() && native.open.get() == 0 && made.isEmpty() &&
+                K75MediaPlatform.codecs.all { it.released }
+        }
+        assertNull(ProRes.playable(u))
+        assertTrue(ProRes.failures.isEmpty())
+
+        native.onFinish = {}
+        convert(u)
+        assertEquals(1, made.size)
+    }
+
+    @Test fun intermediateThatCannotBeRenamedFails() {
+        encoder()
+        val u = source()
+        assertTrue(ProRes.probe(ctx, u))
+        val target = File(dir, ProRes.keyOf(u, File(u.path!!).length()) + ".mov")
+        assertTrue(target.mkdirs())
+        val keep = File(target, "keep").apply { writeText("old") }
+        ensure(u)
+        K75MediaPlatform.until("failed rename") { ProRes.failures.containsKey(u.toString()) }
+        assertTrue(ProRes.failures.getValue(u.toString()).contains("couldn't be saved"))
+        assertNull(ProRes.playable(u))
+        assertEquals("old", keep.readText())
+        assertEquals(listOf(target.name), made)
+        assertEquals(0, native.open.get())
+    }
+
+    @Test fun unsaveableIndexKeepsTheInMemoryCopyPlayable() {
+        encoder()
+        val index = File(dir, "index.json")
+        assertTrue(index.mkdirs())
+        val keep = File(index, "block").apply { writeText("protected") }
+        val u = source()
+        convert(u)
+        assertEquals("protected", keep.readText())
+        assertTrue(File(ProRes.playable(u)!!.path!!).isFile)
+        assertTrue(ProRes.failures.isEmpty())
+    }
+
+    private fun noApv(block: () -> Unit) {
+        K75MediaPlatform.addHevc("k75.hevc")
+        ProRes.apvDecoderForTest = false
+        try { block() } finally { ProRes.apvDecoderForTest = null }
+    }
+
+    private fun legacyCopy(): Uri {
+        native.info = apv(true)
+        val u = source("apv1")
+        ProRes.acceptApv(ctx, listOf(u.toString()))
+        convert(u)
+        ctx.getSharedPreferences("prores_apv", 0).edit().clear().commit()
+        val index = File(dir, "index.json")
+        val json = JSONObject(index.readText())
+        val items = json.getJSONObject("items")
+        for (k in items.keys()) items.getJSONObject(k).remove("mark")
+        index.writeText(json.toString())
+        ProRes.clearForTest()
+        ProRes.init(ctx)
+        ProRes.apvDecoderForTest = false
+        return u
+    }
+
+    @Test fun unmarkedApvCopyCountsAsConsent() = noApv {
+        val u = legacyCopy()
+        val before = requireNotNull(ProRes.playable(u))
+        assertTrue(before != u)
+        assertTrue(ProRes.probe(ctx, u))
+        assertTrue(u.toString() in ctx.getSharedPreferences("prores_apv", 0).getStringSet("accepted", null).orEmpty())
+        assertEquals(before, ProRes.playable(u))
+        assertTrue(ProRes.apvUndecided(listOf(u)).isEmpty())
+        ProRes.clearForTest()
+        ProRes.apvDecoderForTest = false
+        assertTrue(ProRes.probe(ctx, u))
+    }
+
+    @Test fun staleApvCopyIsNoConsent() = noApv {
+        val u = legacyCopy()
+        val copy = File(ProRes.playable(u)!!.path!!)
+        File(u.path!!).appendBytes(byteArrayOf(0, 0, 0, 8) + "free".toByteArray())
+        assertFalse(ProRes.probe(ctx, u))
+        assertTrue(File(u.path!!).isFile)
+        assertFalse(copy.exists())
+        assertEquals(listOf(u), ProRes.apvUndecided(listOf(u)))
+        assertNull(ProRes.playable(u))
+    }
+
+    @Test fun unacceptedApvIsNotConvertedByAwait() = noApv {
+        native.info = apv(true)
+        val u = source("apv1")
+        K75MediaPlatform.offMain { runBlocking { ProRes.await(ctx, listOf(u)) } }
+        assertEquals(0, native.opened.get())
+        assertNull(ProRes.playable(u))
+        assertEquals(listOf(u), ProRes.apvUndecided(listOf(u)))
+    }
+
+    @Test fun requeuedApvKeepsItsName() = noApv {
+        native.info = apv(false)
+        val u = source("apv1")
+        ProRes.acceptApv(ctx, listOf(u.toString()))
+        failure(u)
+        val e = assertThrows(IllegalStateException::class.java) {
+            K75MediaPlatform.offMain { runBlocking { ProRes.await(ctx, listOf(u)) } }
+        }
+        assertTrue(e.message!!.contains("take.mov"))
+        native.info = apv(true); messages.clear()
+        ProRes.acceptApv(ctx, listOf(u.toString()))
+        K75MediaPlatform.offMain { runBlocking { ProRes.await(ctx, listOf(u)) } }
+        assertTrue(Str.t(R.string.apv_converting, "take.mov") in messages)
+    }
+
+    @Test fun ordinaryReplacementNeverPlaysTheOldApvCopy() = noApv {
+        val u = legacyCopy()
+        val copy = File(ProRes.playable(u)!!.path!!)
+        File(u.path!!).writeBytes(File(source("avc1").path!!).readBytes())
+        assertFalse(ProRes.probe(ctx, u))
+        assertEquals(u, ProRes.playable(u))
+        assertFalse(copy.exists())
+        assertFalse(ProRes.isApvSource(u))
+    }
+
+    @Test fun explicitChoiceSurvivesAStaleApvCopy() = noApv {
+        val u = legacyCopy()
+        ProRes.acceptApv(ctx, listOf(u.toString()))
+        val copy = File(ProRes.playable(u)!!.path!!)
+        File(u.path!!).appendBytes(byteArrayOf(0, 0, 0, 8) + "free".toByteArray())
+        assertTrue(ProRes.probe(ctx, u))
+        assertFalse(copy.exists())
+        assertNull(ProRes.playable(u))
+        assertTrue(ProRes.apvUndecided(listOf(u)).isEmpty())
+    }
+
+    private fun used(name: String) = K75MediaPlatform.codecs.single { it.name == name }
+
+    @Test fun refusedTenBitFallsBackToEightBit() {
+        K75MediaPlatform.addHevc("k75.ten")
+        K75MediaPlatform.addHevc("k75.eight", tenBit = false)
+        K75MediaPlatform.behaviour("k75.eight").imageFormat = K75MediaPlatform.YUV8
+        K75MediaPlatform.behaviour("k75.ten").configureError = IllegalArgumentException("refused")
+        convert(source())
+        assertEquals(0L, used("k75.ten").inputBytes)
+        assertTrue(used("k75.eight").inputBytes > 0)
+        assertEquals(8, native.bits.first())
+    }
+
+    @Test fun awkwardButValidEncoderStillGivesEveryPicture() {
+        K75MediaPlatform.addHevc("k75.odd")
+        K75MediaPlatform.behaviour("k75.odd").also {
+            it.noInputBuffer = true
+            it.inputBusy = 2
+            it.csd = "both"
+            it.nullEos = true
+            it.signals = intArrayOf(
+                MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED,
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)
+        }
+        convert(source())
+        assertEquals(listOf(0L, 40_000L, 80_000L, 120_000L), native.written.map { it.first })
+        assertEquals(listOf<Byte>(0, 0, 0, 1, 9), native.csd)
+        assertTrue(used("k75.odd").refused > 0)
+        assertEquals(2, used("k75.odd").signalled)
+    }
+
+    @Test fun noImageAndNoBufferNeverPublishesACopy() {
+        encoder().apply { noInputBuffer = true; imageFormat = null }
+        assertTrue(failure(source()).contains("no input buffer"))
     }
 }

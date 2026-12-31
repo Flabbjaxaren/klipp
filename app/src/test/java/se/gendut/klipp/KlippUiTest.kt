@@ -196,7 +196,7 @@ class KlippUiTest {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val src = androidx.compose.runtime.remember { se.gendut.klipp.engine.SourcePlayback(ctx) }
                 androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
-                    SourcePanel(media, android.net.Uri.parse("file:///none.mp4"), src, state, setMarks = { _, _ -> }, edit = { _, done -> done() }, onClose = {})
+                    SourcePanel(media, android.net.Uri.parse("file:///none.mp4"), src, state, setMarks = { _, _ -> true }, edit = { _, done -> done() }, onClose = {})
                     Timeline(state, Tool.SELECT, androidx.compose.ui.Modifier.weight(1f).fillMaxWidth())
                 }
             }
@@ -225,7 +225,7 @@ class KlippUiTest {
             KlippTheme {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val src = androidx.compose.runtime.remember { se.gendut.klipp.engine.SourcePlayback(ctx) }
-                SourcePanel(media(false, true), android.net.Uri.parse("file:///none.m4a"), src, state, setMarks = { _, _ -> }, edit = { _, done -> done() }, onClose = {})
+                SourcePanel(media(false, true), android.net.Uri.parse("file:///none.m4a"), src, state, setMarks = { _, _ -> true }, edit = { _, done -> done() }, onClose = {})
             }
         }
         rule.waitForIdle()
@@ -242,7 +242,7 @@ class KlippUiTest {
             KlippTheme {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val src = androidx.compose.runtime.remember { se.gendut.klipp.engine.SourcePlayback(ctx) }
-                SourcePanel(sound, android.net.Uri.parse("file:///none.m4a"), src, state, setMarks = { _, _ -> },
+                SourcePanel(sound, android.net.Uri.parse("file:///none.m4a"), src, state, setMarks = { _, _ -> true },
                     edit = { _, _ -> error("insert") }, onClose = {}, connect = { connected = true }, replace = { error("replace") })
             }
         }
@@ -274,7 +274,7 @@ class KlippUiTest {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val src = androidx.compose.runtime.remember { se.gendut.klipp.engine.SourcePlayback(ctx) }
                 androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
-                    SourcePanel(media, android.net.Uri.parse("file:///none.mp4"), src, state, setMarks = { a, b -> marks += a to b },
+                    SourcePanel(media, android.net.Uri.parse("file:///none.mp4"), src, state, setMarks = { a, b -> marks += a to b; true },
                         edit = { ow, done -> edits += ow; done() }, onClose = { edits += false }, text = text)
                 }
             }
@@ -320,7 +320,7 @@ class KlippUiTest {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val src = androidx.compose.runtime.remember { se.gendut.klipp.engine.SourcePlayback(ctx) }
                 androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
-                    SourcePanel(media, android.net.Uri.parse("file:///none.mp4"), src, state, setMarks = { a, b -> marks += a to b },
+                    SourcePanel(media, android.net.Uri.parse("file:///none.mp4"), src, state, setMarks = { a, b -> marks += a to b; true },
                         edit = { _, done -> done() }, onClose = {}, text = text)
                 }
             }

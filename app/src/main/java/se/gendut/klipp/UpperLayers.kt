@@ -45,6 +45,7 @@ import se.gendut.klipp.engine.Overlay
 import se.gendut.klipp.engine.OverlayItem
 import se.gendut.klipp.engine.OverlayRenderer
 import se.gendut.klipp.engine.ProjectController
+import se.gendut.klipp.engine.HoldVideos
 import se.gendut.klipp.engine.Seg
 import se.gendut.klipp.engine.SegSrc
 import se.gendut.klipp.engine.placementOf
@@ -89,7 +90,7 @@ fun UpperLayers(
     val shownHere = remember(shown, stackOnlyRendered) { if (shown != null && stackOnlyRendered && shown.layers.size > 1) shown.copy(layers = listOf(shown.layers.last())) else shown }
     val plan = (shownHere ?: planned.first) ?: return
     val repeated = remember(plan) { se.gendut.klipp.engine.Occlusion.repeatedIds(plan.layers) }
-    val covered = remember(controller, plan) {
+    val covered = remember(controller, controller.revision, controller.snapshotEpoch, plan) {
         CoveredCuts(plan) { item ->
             controller.uriOf(item)?.let { !se.gendut.klipp.engine.Stills.isStillFile(it) } == true
         }
@@ -124,7 +125,12 @@ fun UpperLayers(
         val seeThrough = plan.layers.lastOrNull()?.segs.orEmpty().mapNotNull { it.clip?.id }.filter { id -> gradeOf(id)?.layer?.hasAlpha == true }
         if (TRACE.on) for (l in plan.layers) TRACE.log("plan", "layer=${l.name} " + l.segs.joinToString(" ") { sg -> "%.2f+%.2f:%d%s%s".format(java.util.Locale.ROOT, sg.start, sg.dur, sg.src.item, if (sg.hasFx) "fx" else "", if (sg.ramp != null) "ramp" else "") })
         val oneRenderer = se.gendut.klipp.engine.LiveCuts.oneRenderer
-        val handoff = remember(plan, se.gendut.klipp.engine.Proxies.revision, stabilized, seeThrough, se.gendut.klipp.engine.CutTrace.stabHandoff, oneRenderer, se.gendut.klipp.engine.HoldVideos.revision) {
+        // Equal cuts can refer to new files after relinking. HDR may also be discovered after the plan was made.
+        val handoff = remember(
+            plan, controller, controller.revision, controller.snapshotEpoch, se.gendut.klipp.engine.Perf.hdrRevision,
+            se.gendut.klipp.engine.Proxies.revision, stabilized, seeThrough, se.gendut.klipp.engine.CutTrace.stabHandoff,
+            oneRenderer, se.gendut.klipp.engine.HoldVideos.revision,
+        ) {
             plan.layers.lastOrNull()?.let { base ->
                 Handoff.layer(base, oneRenderer, gapPlayed = { p, n ->
                     se.gendut.klipp.engine.LiveCuts.gapAsVideo(n.start - (p?.end ?: 0.0), p?.let { controller.uriOf(it.src.item) }, controller.uriOf(n.src.item))
@@ -320,10 +326,29 @@ private fun LayerVideo(
     // a picture (Stills) plays as the short video made from it (HoldVideos): the layer's player reads videos only. From
     // its start – the video lasts the segment and a little more, whatever part of the picture's clip this is
     fun pictureOf(sg: Seg): java.io.File? = controller.uriOf(sg.src.item)?.takeIf { se.gendut.klipp.engine.Stills.isStillFile(it) }?.path?.let { java.io.File(it) }
-    val segs = remember(layer) {
-        // (a picture with transparency is drawn by the app over the picture, as a title – see PictureOverlays)
-        layer.segs.filter { controller.uriOf(it.src.item) != null && PictureOverlays.fileOf(controller, it) == null }
-            .map { sg -> if (pictureOf(sg) != null) sg.copy(src = SegSrc.Media(sg.src.item, 0.0, 1.0)) else sg }
+    // A picture still being prepared must not take other clips out of the player. Keep only playable
+    // segments in its index space, and wait for a missing picture only during its own visible interval.
+    var recheck by remember { mutableIntStateOf(0) }
+    val shortSide = se.gendut.klipp.engine.VideoPipeline.previewShort
+    val (segs, pending) = remember(
+        layer, controller, controller.revision, controller.snapshotEpoch, recheck, shortSide,
+        HoldVideos.revision, HoldVideos.failureRevision,
+    ) {
+        val playable = ArrayList<Seg>()
+        val waiting = ArrayList<Pair<Seg, java.io.File>>()
+        for (sg in layer.segs) {
+            if (controller.uriOf(sg.src.item) == null || PictureOverlays.fileOf(controller, sg) != null) continue
+            val picture = pictureOf(sg)
+            if (picture == null) playable += sg
+            else if (HoldVideos.file(picture, sg.dur) != null) playable += sg.copy(src = SegSrc.Media(sg.src.item, 0.0, 1.0))
+            else if (HoldVideos.canPrepare(picture, sg.dur)) waiting += sg to picture
+        }
+        playable to waiting
+    }
+    LaunchedEffect(pending, shortSide, controller.snapshotEpoch, controller.restoring, controller.currentId) {
+        if (!controller.restoring && controller.snapshotProject == controller.currentId) {
+            for ((sg, file) in pending) if (pictureOf(sg) == file) HoldVideos.ensure(file, sg.dur)
+        }
     }
     // the edit point layer starts each segment a little early, unseen (see HANDOFF_PREROLL_S): source ms before the
     // segment's start, per segment (0 = none)
@@ -461,28 +486,30 @@ private fun LayerVideo(
     // is already waiting on – so the LUT is there from the first frame instead of a few frames in
     var cue by remember { mutableIntStateOf(-1) }
     // the segments the player's items were last set for (the same again: only a file changed – a proxy, a picture's video)
-    val itemsFor = remember { arrayOfNulls<Any>(1) }
+    val itemsFor = remember(player) { arrayOfNulls<LayerItems>(1) }
     // the player was stopped to let go of its decoder (LayerRest): woken by a seek, wherever it stands
     val resting = remember(player) { booleanArrayOf(false) }
     // the project this composition's segments are from
     val segsProject = controller.snapshotProject
-    // … and the one the player's items were last set for (a copy's segments are equal, its files need not be)
-    val itemsProject = remember { arrayOfNulls<String>(1) }
+    val epoch = controller.snapshotEpoch
     val restoring = controller.restoring
     val openProject = controller.currentId
     fun filesNow() = if (controller.restoring) null else LayerFiles.of(segs, segsProject, controller.currentId, controller::uriOf)
     // (the addresses are no Compose state: looked up again after each edit – a file linked again, or an undone link)
-    val filesThere = remember(controller.revision, segs, segsProject, openProject, restoring) { filesNow() != null }
-    LaunchedEffect(segs, proxyRev, preMs, se.gendut.klipp.engine.HoldVideos.revision, segsProject, openProject, restoring, filesThere) {
+    val sources = remember(controller, controller.revision, epoch, segs, segsProject, openProject, restoring) { filesNow() }
+    LaunchedEffect(segs, proxyRev, preMs, HoldVideos.revision, shortSide, segsProject, openProject, restoring, epoch, sources) {
         // every segment's file before the player is touched: during a project switch the addresses are gone (or already the
         // next project's) while the old segments are still composed, and an item without an address crashed the app
-        val files = filesNow()
-        if (files == null) {
+        fun clearItems() {
             invalidatePicture()
             player.stop()
             player.clearMediaItems()
             drawnIndex = -1
             itemsFor[0] = null
+        }
+        val files = filesNow()
+        if (files.isNullOrEmpty() || controller.snapshotEpoch != epoch) {
+            clearItems()
             // (a switch that fails brings the same segments back: the end of the restoring starts this effect again)
             return@LaunchedEffect
         }
@@ -490,22 +517,28 @@ private fun LayerVideo(
         val stills = files.map { u -> u.takeIf { se.gendut.klipp.engine.Stills.isStillFile(it) }?.path?.let { java.io.File(it) } }
         val videos = stills.mapIndexed { k, f -> f?.let { se.gendut.klipp.engine.HoldVideos.file(it, segs[k].dur) } }
         val waiting = stills.indices.filter { stills[it] != null && videos[it] == null }
-        if (waiting.isNotEmpty()) { waiting.forEach { k -> stills[k]?.let { se.gendut.klipp.engine.HoldVideos.ensure(it, segs[k].dur) } }; return@LaunchedEffect }
+        if (waiting.isNotEmpty()) {
+            clearItems()
+            recheck++ // disappeared between planning and installation: partition again and request it
+            return@LaunchedEffect
+        }
         if (restart != null && player.playerError != null) {
             restart()
             return@LaunchedEffect
         }
         invalidatePicture()
-        if (itemsProject[0] != segsProject) itemsFor[0] = null // another project's picture is never kept
+        val was = itemsFor[0]?.takeIf { it.project == segsProject && it.epoch == epoch }
         // the same segments from another file (a proxy finished): the same picture – the last frame stays on the surface
         // until the new one, the player where it stood (it was hidden: the layer below blinked through for 60 ms, the vivo)
-        val same = itemsFor[0] == (segs to preMs) && player.mediaItemCount == segs.size
+        val same = was != null && was.segs == segs && was.preMs == preMs && player.mediaItemCount == segs.size
         // (nor when only other segments changed – a render further on taken in, or no longer valid for the blend mode just
         // chosen: a photo was gone for up to 0.3 s at each press, the clip below bare)
         val at = player.currentMediaItemIndex
-        @Suppress("UNCHECKED_CAST") val was = itemsFor[0] as? Pair<List<Seg>, List<Long>>
-        val keepAt = if (same) at.takeIf { it in segs.indices }
-            else if (was != null && drawnIndex == at && active == at && player.mediaItemCount == was.first.size) LayerKeep.index(was.first, was.second, at, segs, preMs) else null
+        val candidate = if (same) at.takeIf { it in segs.indices }
+            else if (was != null && drawnIndex == at && active == at && player.mediaItemCount == was.segs.size)
+                LayerKeep.index(was.segs, was.preMs, at, segs, preMs) else null
+        // Compare the sources before proxy substitution. A relink can change the picture without moving any cut.
+        val keepAt = candidate?.takeIf { was?.files?.getOrNull(at) == files[it] }
         val keepMs = player.currentPosition
         player.stop()
         player.setMediaItems(segs.mapIndexed { k, seg ->
@@ -521,8 +554,7 @@ private fun LayerVideo(
                 ).build()
         }, keepAt ?: 0, if (keepAt != null) keepMs else 0L)
         if (keepAt == null) drawnIndex = -1 else if (!same) { if (cue == at) cue = keepAt; drawnIndex = keepAt; active = keepAt }
-        itemsFor[0] = segs to preMs
-        itemsProject[0] = segsProject
+        itemsFor[0] = LayerItems(segs, preMs, files, segsProject, epoch)
         resting[0] = false
         player.prepare()
         clock.baseUs = clipStartMs.getOrNull(keepAt ?: 0)?.let { (it + if (keepAt != null) keepMs else 0L) * 1000 } ?: Long.MIN_VALUE
@@ -572,7 +604,7 @@ private fun LayerVideo(
     // and only a real hiccup (> 200 ms, e.g. a decoder that got stuck) is corrected with a seek.
     // proxyRev: when a proxy is swapped in the segments are reloaded (the player then starts from the beginning) – sync
     // restarts and seeks to the playhead right away, even when it is standing still
-    LaunchedEffect(segs, main, proxyRev, preMs) {
+    LaunchedEffect(segs, main, proxyRev, preMs, epoch, sources) {
         if (TRACE.on) TRACE.log("segs", "layer=${layer.name} starts=${segs.map { "%.2f".format(java.util.Locale.ROOT, it.start) }} pre=$preMs prerollOff=${Preroll.off}")
         var dragAt: Double? = null
         var lastSeek = 0L
@@ -644,7 +676,7 @@ private fun LayerVideo(
         }
         // Run from the driver's tick even if our own frame loop already ran or is asleep.
         val dispatch: (Double) -> Unit = send@{ t ->
-            if (player.playerError != null || state.playing || state.live != null) return@send
+            if (itemsFor[0] == null || player.playerError != null || state.playing || state.live != null) return@send
             val i = segs.indices.indexOfFirst { previewContains(t, segs[it].start - preS(it), segs[it].end) }
             val seg = segs.getOrNull(i) ?: return@send
             val media = seg.src as? SegSrc.Media ?: return@send
@@ -659,6 +691,7 @@ private fun LayerVideo(
         // (marks left by the edit point layer are lifted right away when it stops, not after they lapse)
         try { while (true) {
             val now = withFrameNanos { it } / 1_000_000
+            if (itemsFor[0] == null) continue
             if (state.playing) paused.clear()
             // a step from a standing picture, no still over it: the main player is sought once the playhead has rested
             // (PlaybackSync) – the layer with it, not ahead of it (it changed up to 0.1 s before the clip under it, measured)
@@ -1113,21 +1146,25 @@ private fun LayerVideo(
     }
     // whether this layer's surface has a picture where the playhead stands (full screen's stand-in waits for it: a new
     // surface and a new player – the layers came one after another over black)
-    if (!handoff) DisposableEffect(layer, player) {
-        val ready = {
+    if (!handoff) DisposableEffect(layer, player, segs, pending) {
+        fun waitingAt(t: Double) = pending.any { (sg, _) -> previewContains(t, sg.start, sg.end) && sg.alpha(t) > 0f }
+        val ready = check@{
             val t = se.gendut.klipp.playheadSec(state.playhead).let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
+            if (waitingAt(t)) return@check false
             val i = segs.indices.indexOfFirst { k -> previewContains(t, segs[k].start, segs[k].end) }
             i < 0 || segs[i].alpha(t) <= 0f || (!resizing[0] && drawnIndex == i && (view?.surfaceTexture?.timestamp ?: 0L) != 0L)
         }
         // Register at composition, before the next display tick can start a pick or a plain seek.
-        val atTarget = {
+        val atTarget = check@{
             val t = (state.dragTarget ?: state.monitorTime()).let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
+            if (waitingAt(t)) return@check false
             val i = segs.indices.indexOfFirst { k -> previewContains(t, segs[k].start, segs[k].end) }
             i < 0 || segs[i].alpha(t) <= 0f || (!resizing[0] && drawnIndex == i &&
                 player.currentMediaItemIndex == i && player.playbackState != Player.STATE_BUFFERING &&
                 paused.shown(i, Math.round(t * controller.snapshot.fps), view?.surfaceTexture?.timestamp ?: 0L))
         }
         val atDrag: (Double) -> Boolean? = check@{ t ->
+            if (waitingAt(t)) return@check false
             val i = segs.indexOfFirst { previewContains(t, it.start, it.end) }
             if (i < 0 || segs[i].alpha(t) <= 0f) return@check null
             val stamp = view?.surfaceTexture?.timestamp ?: 0L
@@ -1205,7 +1242,7 @@ private fun LayerVideo(
     // the grid where the layer's frames can fall off it (FrameGrid.onGrid: speed, rate, a start or in point between
     // frames); with effects always (they are drawn anyway). Otherwise the decoder draws straight onto the view, no GL pass
     val projectFps = controller.snapshot.fps
-    val offGrid = remember(segs, projectFps) {
+    val offGrid = remember(segs, projectFps, sources) {
         projectFps > 0.0 && segs.any { sg ->
             val m = sg.src as? SegSrc.Media ?: return@any false
             val f = se.gendut.klipp.engine.MediaProbe.frameRate(controller.uriOf(m.item), controller.snapshot.media.firstOrNull { it.id == m.item }?.fps ?: 0.0)
@@ -1215,7 +1252,7 @@ private fun LayerVideo(
     val layerName = layer.name
     // segments played from a file stored with headroom (a proxy, see Headroom): the values back – per frame, the player
     // plays all the layer's segments with one effect list
-    val headroomSegs = remember(segs, proxyRev) {
+    val headroomSegs = remember(segs, proxyRev, sources) {
         segs.map { sg -> sg.start to se.gendut.klipp.engine.Headroom.isHeadroom(controller.uriOf(sg.src.item)?.let { se.gendut.klipp.engine.Proxies.videoUri(it) }) }
     }
     val headroomRef = remember { java.util.concurrent.atomic.AtomicReference<Pair<List<Pair<Double, Boolean>>, Int>>(emptyList<Pair<Double, Boolean>>() to -1) }
@@ -1808,6 +1845,10 @@ internal object LayerKeep {
         return k.takeIf { a.clip == b.clip && a.sourceAt(a.start) == b.sourceAt(b.start) }
     }
 }
+
+private class LayerItems(
+    val segs: List<Seg>, val preMs: List<Long>, val files: List<android.net.Uri>, val project: String, val epoch: Long,
+)
 
 /** The files a layer's player is given: all of its segments' or none (an item without an address crashes Media3). */
 internal object LayerFiles {
@@ -2543,6 +2584,13 @@ object PictureOverlays {
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "picture-overlays").apply { isDaemon = true } }
     private val loading = HashSet<String>()
 
+    private const val RETRY_MS = 5_000L
+    private const val MAX_FAILED = 128
+    /** Key to when it last failed. Guarded by cache. */
+    private val failed = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > MAX_FAILED
+    }
+
     /** [sg]'s picture file if it is a picture with transparency, else null. */
     fun fileOf(controller: ProjectController, sg: Seg): java.io.File? =
         controller.uriOf(sg.src.item)?.takeIf { se.gendut.klipp.engine.Stills.isStillFile(it) && it.lastPathSegment.orEmpty().endsWith(".png", ignoreCase = true) }
@@ -2562,7 +2610,12 @@ object PictureOverlays {
     /** The picture fitted into a [w]×[h] frame; null until it is made (the preview is redrawn then). */
     fun get(ctx: android.content.Context, f: java.io.File, w: Int, h: Int): androidx.compose.ui.graphics.ImageBitmap? {
         val key = "${f.path}@${w}x$h"
-        synchronized(cache) { cache[key]?.let { it.usedAt = android.os.SystemClock.uptimeMillis(); return it.image }; if (!loading.add(key)) return null }
+        synchronized(cache) {
+            cache[key]?.let { it.usedAt = android.os.SystemClock.uptimeMillis(); return it.image }
+            val missed = failed[key]
+            if (missed != null && android.os.SystemClock.uptimeMillis() - missed < RETRY_MS) return null
+            if (!loading.add(key)) return null
+        }
         val app = ctx.applicationContext
         worker.execute {
             val bmp = runCatching {
@@ -2575,11 +2628,19 @@ object PictureOverlays {
                 src.recycle()
                 out.asImageBitmap()
             }.getOrNull()
-            synchronized(cache) { loading.remove(key); if (bmp != null) { cache[key] = Made(bmp, android.os.SystemClock.uptimeMillis()) } }
-            android.os.Handler(android.os.Looper.getMainLooper()).let { main ->
+            val redraw = synchronized(cache) {
+                loading.remove(key)
+                val now = android.os.SystemClock.uptimeMillis()
+                if (bmp != null) {
+                    failed.remove(key)
+                    cache[key] = Made(bmp, now)
+                    true
+                } else failed.put(key, now) == null // only the first miss redraws
+            }
+            if (redraw) android.os.Handler(android.os.Looper.getMainLooper()).let { main ->
                 main.post {
                     val at = android.os.SystemClock.uptimeMillis()
-                    revision++  // (every picture on screen is drawn anew)
+                    revision++
                     main.postDelayed({ trim(at) }, 500)
                 }
             }

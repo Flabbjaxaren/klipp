@@ -117,6 +117,8 @@ internal object K75ExportingEncoder {
 
     val FILM = ByteArray(200_000) { (it % 251).toByte() }
 
+    val cancelLoopers = mutableListOf<Looper?>()
+    var cancelThrows = false
     val attempts = ArrayList<Attempt>()
     val cancels: Int get() = attempts.count { it.cancelled }
 
@@ -126,7 +128,7 @@ internal object K75ExportingEncoder {
     /** What the progress poll is told; null: not known yet. */
     var percent: Int? = null
 
-    fun reset() { attempts.clear(); plan = { it.finish() }; percent = null }
+    fun reset() { cancelLoopers.clear(); cancelThrows = false; attempts.clear(); plan = { it.finish() }; percent = null }
 
     fun started(t: Transformer, c: Composition, path: String) {
         check(Looper.myLooper() == Looper.getMainLooper()) { "the transcoder is started on the main thread" }
@@ -141,7 +143,11 @@ internal object K75ExportingEncoder {
         return Transformer.PROGRESS_STATE_AVAILABLE
     }
 
-    fun cancelled(t: Transformer) { attempts.filter { it.transformer === t }.forEach { it.cancelled = true } }
+    fun cancelled(t: Transformer) {
+        cancelLoopers += Looper.myLooper()
+        attempts.filter { it.transformer === t }.forEach { it.cancelled = true }
+        if (cancelThrows) error("cancel failed")
+    }
 
     fun read(o: Any, field: String): Any? =
         generateSequence<Class<*>>(o.javaClass) { it.superclass }.firstNotNullOf { c -> c.declaredFields.firstOrNull { it.name == field } }

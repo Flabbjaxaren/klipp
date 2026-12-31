@@ -40,6 +40,7 @@
     <string name="projectcontroller_save_previous_failed">Kunde inte spara: den senast sparade versionen kunde inte behållas först, så inget skrevs. Projektet är fortfarande öppet med alla ändringar – försök igen, eller frigör utrymme på telefonen.</string>
     <string name="projectcontroller_pair_check_failed">dess sparade filer kunde inte läsas för att kontrollera att de hör ihop – inget ändrades</string>
     <string name="projectcontroller_switch_stopped">Projektet kunde inte sparas, så det får vara öppet – inget av det går förlorat. Frigör lite utrymme på telefonen och försök igen.</string>
+    <string name="projectcontroller_switch_stopped_title">Titeländringen kunde inte sparas, så projektet får vara öppet. Försök igen, eller ändra tillbaka titeln till den senast sparade texten.</string>
     <plurals name="projectcontroller_duck_kept_own">
         <item quantity="one">Ett ljud behåller sin egen volymkurva och sänks inte</item>
         <item quantity="other">%d ljud behåller sina egna volymkurvor och sänks inte</item>
@@ -122,6 +123,7 @@
     <string name="projectcontroller_duplicate_failed">Kunde inte kopiera projektet: %1$s</string>
     <string name="projectcontroller_delete_while_packing">Projektet säkerhetskopieras eller exporteras just nu – radera det när det är klart</string>
     <string name="projectcontroller_open_another_first">Öppna ett annat projekt först</string>
+    <string name="projectcontroller_format_partial">Hela eller delar av formatändringen kan finnas kvar. Kontrollera tidslinjen innan du fortsätter. (%1$s)</string>
     <string name="projectcontroller_change_failed">Kunde inte ändra: %1$s</string>
     <string name="projectcontroller_sequence_now">Projektet är nu %1$d×%2$d · %3$s bilder/s</string>
     <string name="projectcontroller_add_marker_failed">Kunde inte lägga till markör</string>
@@ -131,6 +133,10 @@
     <string name="projectcontroller_no_music">Ingen musik på A%1$d</string>
     <string name="projectcontroller_unduck_own_curves">Volymkurvorna på spåret är ritade eller ändrade för hand och ligger kvar. Ändra dem i klippets volym.</string>
     <string name="projectcontroller_no_speech">Inget tal på de andra ljudspåren att ducka mot</string>
+    <string name="projectcontroller_ducking_elsewhere">Ett annat projekt öppnades. Ljudet lämnades oförändrat.</string>
+    <string name="projectcontroller_ducking_unreadable">Tidslinjen kunde inte läsas. Ljudet lämnades oförändrat.</string>
+    <string name="projectcontroller_ducking_refresh">Ljudet ändrades, men tidslinjen och volymkurvornas markeringar kunde inte uppdateras.</string>
+    <string name="projectcontroller_ducking_partial">Duckningen misslyckades: %1$s. Kontrollera ljudet. Ångra bara om det senaste steget var duckningen.</string>
     <string name="projectcontroller_ducking_failed">Duckningen gick inte: %1$s</string>
     <string name="projectcontroller_no_audio">Det finns inget ljud på tidslinjen</string>
     <string name="projectcontroller_measure_elsewhere">Ett annat projekt öppnades medan mixen mättes – mät igen</string>
@@ -252,6 +258,7 @@
     <string name="audiofxcatalog_chorus_rate">Fart</string>
     <string name="audiofxcatalog_chorus_depth">Djup</string>
     <string name="beats_added">%1$d beat-markörer tillagda</string>
+    <string name="beats_partial">Lade till %1$d av %2$d beat-markörer</string>
     <string name="beats_none">Ingen jämn beat hittades i klippet</string>
     <string name="beats_btn">Beats</string>
     <string name="beats_undo">Beat-markörer</string>

@@ -41,32 +41,36 @@ object ExportSources {
 
     /** The export's sources as copies: [copies] original → copy; [uriOf] gives the export's addresses. */
     class Frozen internal constructor(val copies: Map<Uri, Uri>, private val files: List<File>) {
+        private var released = false
         fun uriOf(base: (Long) -> Uri?): (Long) -> Uri? = { item -> base(item)?.let { copies[it] ?: it } }
         /** Deletes this job's copies (and forgets them as aliases). */
         fun release() {
-            for ((_, c) in copies) aliases.remove(c.toString())
-            for (f in files) { active.remove(f.path); runCatching { f.delete() } }
+            synchronized(active) {
+                if (released) return
+                released = true
+                for (c in copies.values) aliases.remove(c.toString())
+                for (f in files) { runCatching { f.delete() }; active.remove(f.path) }
+            }
         }
     }
 
     /** The export can't copy its sources: [message] says why (no space, unreadable, changed, kept changing). */
     class Refused(message: String) : IllegalStateException(message)
 
-    /** The files of jobs running in this process (their copies, and "<job>-" for their parts): never swept. */
-    private val active: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Exact paths of parts and copies. Hold this lock for ownership changes and sweeps, never for copying or progress. */
+    private val active = HashSet<String>()
 
     /**
      * Deletes what no running job owns: what an ended job left – also one ended by the app's process dying, whose job
      * could not delete its copies (called when the app starts and when a job begins). A job still running in this
      * process (the activity made again under a running export) keeps its files. Returns how many files went.
      */
-    fun sweep(c: Context): Int {
+    fun sweep(c: Context): Int = synchronized(active) {
         var n = 0
         dir(c).listFiles()?.forEach { f ->
-            val mine = f.path in active || active.any { it.endsWith("-") && f.name.startsWith(it) }
-            if (!mine && f.delete()) n++
+            if (f.path !in active && f.delete()) n++
         }
-        return n
+        n
     }
 
     /** copy address → original (what is chosen per source – channel layouts, names – follows the original). */
@@ -107,6 +111,10 @@ object ExportSources {
         private set
     internal fun setNoRoomForTest(on: Boolean) { noRoom = on }
 
+    /** Keep the snapshot generation for originals. Only new reads need a baseline. */
+    internal fun expectedGenerations(known: Map<Uri, Int>, reads: List<Uri>): Map<Uri, Int> =
+        reads.associateWith { known[it] ?: SourceIds.gen(it) }
+
     /**
      * Copies [sources] (the ones that aren't Klipp's own) for one export. [known]: the generations the project was made
      * against – a source whose generation moved (or whose change is still being dealt with) stops the export, as the
@@ -119,62 +127,80 @@ object ExportSources {
         if (todo.isEmpty()) return Frozen(emptyMap(), emptyList())
         // what an ended job left (not a running one's); then this job's parts are its own
         sweep(c)
-        active += "$job-"
-        val sizes = todo.associateWith { SourceIds.cheapNow(c, it)?.first ?: -1L }
-        todo.firstOrNull { SourceIds.cheapNow(c, it) == null }?.let { throw Refused(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(it))) }
-        val total = sizes.values.sumOf { it.coerceAtLeast(0) }
+        // A single provider read decides both availability and size. Unknown lengths count as zero.
+        var required = MARGIN_BYTES
+        var overflow = false
+        for (u in todo) {
+            val size = SourceIds.cheapNow(c, u)?.first
+                ?: throw Refused(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(u)))
+            if (size > Long.MAX_VALUE - required) {
+                required = Long.MAX_VALUE
+                overflow = true
+            } else required += size.coerceAtLeast(0L)
+        }
         val free = freeForTest?.invoke() ?: runCatching { android.os.StatFs(d.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
-        noRoom = total + MARGIN_BYTES > free
-        if (noRoom) throw Refused(Str.t(R.string.export_sources_no_space, gb(total + MARGIN_BYTES), gb(free)))
+        noRoom = overflow || required > free
+        if (noRoom) throw Refused(Str.t(R.string.export_sources_no_space, gb(required), gb(free)))
+        val total = required - MARGIN_BYTES
         val copies = LinkedHashMap<Uri, Uri>()
         val files = ArrayList<File>()
+        val frozen = Frozen(copies, files)
         var done = 0L
         try {
             for ((i, u) in todo.withIndex()) {
-                if (known[u] != null && (SourceIds.gen(u) != known[u] || SourceIds.beingHandled(u))) throw SourceChangedException(Str.t(R.string.playback_source_changed_before, SourceIds.nameOf(u)))
-                val accepted = SourceIds.record(u)?.sha256
+                // Read the generation and hash from the same immutable record.
+                val expected = known[u]
+                val record = SourceIds.record(u)
+                if (expected != null && ((record?.gen ?: 1) != expected || SourceIds.beingHandled(u))) throw SourceChangedException(Str.t(R.string.playback_source_changed_before, SourceIds.nameOf(u)))
+                val accepted = record?.sha256
                 val part = File(d, "$job-$i.part")
-                var h = copyHashing(c, u, part) { n -> done += n; progress(pct(done, total)) }
-                if (h != accepted) {
-                    // read again before deciding: a copy made while the file was written isn't evidence of a change
-                    val again = hashOnly(c, u)
-                    when {
-                        again == null || h == null && again != accepted -> throw Refused(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(u)))
-                        accepted != null && again == accepted -> {
-                            h = copyHashing(c, u, part) {}
-                            if (h != accepted) throw Refused(Str.t(R.string.export_sources_unstable, SourceIds.nameOf(u)))
+                synchronized(active) { check(active.add(part.path)) }
+                try {
+                    var h = copyHashing(c, u, part) { n -> done += n; progress(pct(done, total)) }
+                    if (h == null || h != accepted) {
+                        // read again before deciding: a copy made while the file was written isn't evidence of a change
+                        val again = hashOnly(c, u)
+                        when {
+                            again == null || h == null && again != accepted -> throw Refused(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(u)))
+                            accepted != null && again == accepted -> {
+                                h = copyHashing(c, u, part) {}
+                                if (h != accepted) throw Refused(Str.t(R.string.export_sources_unstable, SourceIds.nameOf(u)))
+                            }
+                            again == h -> {
+                                // the same content read twice: what the file holds now (a new generation when it isn't the
+                                // accepted one – the project then deals with it, and this export stops)
+                                val g = SourceIds.accept(c, u, h)
+                                if (expected != null && g != expected) throw SourceChangedException(Str.t(R.string.playback_source_changed_before, SourceIds.nameOf(u)))
+                            }
+                            else -> throw Refused(Str.t(R.string.export_sources_unstable, SourceIds.nameOf(u)))
                         }
-                        again == h -> {
-                            // the same content read twice: what the file holds now (a new generation when it isn't the
-                            // accepted one – the project then deals with it, and this export stops)
-                            val g = SourceIds.accept(c, u, h!!)
-                            if (known[u] != null && g != known[u]) throw SourceChangedException(Str.t(R.string.playback_source_changed_before, SourceIds.nameOf(u)))
-                        }
-                        else -> throw Refused(Str.t(R.string.export_sources_unstable, SourceIds.nameOf(u)))
                     }
+                    // Jobs may overlap, even for the same source. Only reuse the name after release.
+                    val stem = h.take(16)
+                    val name = safe(SourceIds.nameOf(u))
+                    synchronized(active) {
+                        val copy = generateSequence(0) { it + 1 }
+                            .map { n -> File(d, stem + (if (n == 0) "" else "-$n") + "-" + name) }
+                            .first { f -> f.path !in active && !f.exists() && aliases[Uri.fromFile(f).toString()] == null }
+                        if (!part.renameTo(copy)) throw Refused(Str.t(R.string.export_sources_unreadable_copy, SourceIds.nameOf(u)))
+                        active += copy.path
+                        files += copy
+                        copy.setLastModified(FIXED_TIME)
+                        val cu = Uri.fromFile(copy)
+                        aliases[cu.toString()] = u
+                        copies[u] = cu
+                    }
+                } finally {
+                    synchronized(active) { runCatching { part.delete() }; active.remove(part.path) }
                 }
-                // (one copy per source: two files alike to the byte and by name shared one, and with it the channel layout
-                // chosen for the last of them)
-                val copy = generateSequence(0) { it + 1 }.map { n -> File(d, h!!.take(16) + (if (n == 0) "" else "-$n") + "-" + safe(SourceIds.nameOf(u))) }
-                    .first { f -> aliases[Uri.fromFile(f).toString()].let { it == null || it == u } }
-                if (copy.exists()) part.delete() else if (!part.renameTo(copy)) throw Refused(Str.t(R.string.export_sources_unreadable_copy, SourceIds.nameOf(u)))
-                copy.setLastModified(FIXED_TIME)
-                active += copy.path
-                files += copy
-                val cu = Uri.fromFile(copy)
-                aliases[cu.toString()] = u
-                copies[u] = cu
             }
+            progress(100)
+            currentCoroutineContext().ensureActive()
         } catch (e: Throwable) {
-            for (f in files) { active.remove(f.path); runCatching { f.delete() } }
-            for ((_, cu) in copies) aliases.remove(cu.toString())
-            d.listFiles { f -> f.name.startsWith("$job-") }?.forEach { runCatching { it.delete() } }
-            active.remove("$job-")
+            frozen.release()
             throw e
         }
-        active.remove("$job-")
-        progress(100)
-        return Frozen(copies, files)
+        return frozen
     }
 
     /** Copies [u] into [to] and returns the copy's SHA-256 (hex); null when it can't be read. */

@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -48,5 +50,26 @@ class BoxPickTest {
         val t = got!!
         assertEquals(0.7f, t[0], 0.01f); assertEquals(0.5f, t[1], 0.01f)
         assertEquals(0.08f, t[3], 1e-4f); assertEquals(0.08f * 9f / 16f, t[2], 0.002f)
+    }
+
+    @Test fun aReplacedPickLeavesTheNewOne() {
+        val state = EditorState()
+        var oldCalled = false
+        state.boxPick = { _, _, _, _ -> oldCalled = true }
+        rule.setContent { KlippTheme { BoxPickOverlay(state) } }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.onNodeWithTag("boxPick").performTouchInput { down(center) }
+            val next: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> }
+            rule.runOnUiThread { state.boxPick = next }
+            rule.onNodeWithTag("boxPick").performTouchInput { up() }
+            rule.runOnUiThread {
+                assertFalse(oldCalled)
+                assertSame(next, state.boxPick)
+            }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
     }
 }

@@ -76,7 +76,9 @@ fun sentenceMarks(words: List<SpeechLine>, first: Int, last: Int, duration: Doub
     val nextStart = words.getOrNull(last + 1)?.start ?: duration
     val inT = maxOf(a.start - LEAD_IN, prevEnd, 0.0).coerceAtMost(a.start)
     val outEnd = minOf(b.end + TAIL_OUT, nextStart, duration).coerceAtLeast(b.end.coerceAtMost(duration))
-    return inT to (outEnd - frame).coerceAtLeast(inT)
+    val maxT = (duration - frame).coerceAtLeast(0.0)
+    val from = inT.coerceIn(0.0, maxT)
+    return from to (outEnd - frame).coerceIn(from, maxT)
 }
 
 /**
@@ -126,7 +128,7 @@ fun SourceTextView(
     // (only in the words they were marked in – before the effect above has cleared them; within the list, as reading a
     // sentence that is no longer crashed)
     val shown = remember(selection, ws, parts) {
-        selection?.takeIf { it.words == ws }?.range?.takeIf { it.first >= 0 && it.last < parts.size }
+        selection?.takeIf { it.words == ws }?.range?.takeIf { !it.isEmpty() && it.first >= 0 && it.last < parts.size }
     }
     var redo by remember(item) { mutableStateOf(false) }
     Column(modifier.background(K.Deep).testTag("sourceText")) {
@@ -139,7 +141,7 @@ fun SourceTextView(
             busy != null && (ac.item == item || ac.downloading) -> Column(Modifier.padding(16.dp)) {
                 Text(ac.phase, color = K.OnSurface, fontSize = 13.sp)
                 androidx.compose.material3.LinearProgressIndicator(progress = { busy }, Modifier.fillMaxWidth().padding(vertical = 8.dp), color = K.Primary)
-                PillButton(stringResource(R.string.titleui_cancel), { ac.cancel() }, icon = Ic.Close, filled = false)
+                SpeechCancelButton()
             }
             ws == null -> {}
             ws.isEmpty() || redo -> Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {

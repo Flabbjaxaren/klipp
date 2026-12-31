@@ -1466,14 +1466,18 @@ private fun MaskControls(
         onLive = { v -> live(fx.copy(mask = mask.copy(feather = v))) }, onCancel = { gs.dropLive(clip) }) { set(fx.copy(mask = mask.copy(feather = it))); done() }
     // tracking: the mask follows an object through the clip (from the frame at the playhead, in both directions) → keyframes
     if (info != null && info.hold == null && info.uri != null) {
+        val session = gs.session
         val busy = MaskTrackService.target == clip
         val progress = MaskTrackService.progress
         if (!busy) TrackDensityRow()
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy) {
-                PillButton(stringResource(R.string.properties_cancel), { MaskTrackService.cancel() }, Modifier.testTag("mask:trackCancel"), icon = Ic.Close, filled = false)
+                PillButton(stringResource(R.string.properties_cancel), MaskTrackService.cancelAction(), Modifier.testTag("mask:trackCancel"), icon = Ic.Close, filled = false)
             } else {
                 PillButton(stringResource(if (mask.animated) R.string.properties_track_again else if (se.gendut.klipp.engine.WindowTracker.faces) R.string.colortools_track_face else R.string.properties_track_object), {
+                    if (session != gs.session || MaskTrackService.target == clip ||
+                        gs.clipInfo?.invoke(clip) != info || gs.shown(clip)?.layer?.mask != mask
+                    ) return@PillButton
                     MaskTrackService.start(ctx, gs, info, state.playhead) { t -> state.playing = false; state.playhead = t }
                 }, Modifier.testTag("mask:track"), icon = if (se.gendut.klipp.engine.WindowTracker.faces) Ic.Face else Ic.Target)
                 if (mask.animated) PillButton(stringResource(R.string.properties_clear_keyframes), {
@@ -1713,8 +1717,8 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
 @Composable
 fun BoxPickOverlay(state: EditorState, modifier: Modifier = Modifier) {
     val pick = state.boxPick ?: return
-    var a by remember { mutableStateOf<Offset?>(null) }
-    var b by remember { mutableStateOf<Offset?>(null) }
+    var a by remember(pick) { mutableStateOf<Offset?>(null) }
+    var b by remember(pick) { mutableStateOf<Offset?>(null) }
     androidx.activity.compose.BackHandler { state.boxPick = null }
     Box(
         modifier.fillMaxSize().border(2.dp, K.Primary).testTag("boxPick").pointerInput(pick) {
@@ -1738,6 +1742,7 @@ fun BoxPickOverlay(state: EditorState, modifier: Modifier = Modifier) {
                 // a tap (or a tiny box): a box around the point, square on screen
                 if (rx * w < 12.dp.toPx() || ry * h < 12.dp.toPx()) { ry = 0.08f; rx = ry * h / w; cx = p.x / w; cy = p.y / h }
                 a = null; b = null
+                if (state.boxPick !== pick) return@awaitEachGesture
                 state.boxPick = null
                 pick(cx.coerceIn(0f, 1f), cy.coerceIn(0f, 1f), rx.coerceIn(0.01f, 0.5f), ry.coerceIn(0.01f, 0.5f))
             }

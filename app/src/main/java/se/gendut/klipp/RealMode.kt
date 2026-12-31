@@ -104,6 +104,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -301,36 +302,54 @@ fun ProgramMonitor(
                 val lookPath = rememberLookPath(controller, playback, state, gs)
                 val fixedTexture = zoom.zoomed || state.pinEdit != null || lookPath == se.gendut.klipp.engine.LookPath.SCREEN
                 androidx.compose.runtime.SideEffect { cover.fixedTexture = fixedTexture }
-                val wantTexture = fixedTexture || (cover.nextBlend ?: blendTexture(playback.planGrades, playback.planApart))
+                val wantTexture = fixedTexture || (cover.nextBlendFor(controller.snapshotEpoch) ?: blendTexture(playback.planGrades, playback.planApart))
                 // the surface is changed once the picture it shows now has been taken: it stands in for the new one until
                 // that has drawn (the new surface was black for half a second when zooming in or out)
                 var texture by remember { mutableStateOf(wantTexture) }
                 // (shared with full screen: a monitor that goes in the middle of a change takes its picture with it)
                 DisposableEffect(cover) { onDispose { cover.image = null } }
-                LaunchedEffect(wantTexture) {
+                val epoch = controller.snapshotEpoch
+                var change by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                var loaded by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                LaunchedEffect(wantTexture, epoch) {
                     if (wantTexture == texture) return@LaunchedEffect
-                    if (cover.nextBlend == null && !state.playing) cover.image = cover.take(texture, state.monitorTime())
+                    val copy = if (cover.nextBlendFor(epoch) == null && !state.playing && playback.canCopyFrame)
+                        cover.take(texture, state.monitorTime(), epoch) else null
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (controller.snapshotEpoch != epoch || controller.projectEpoch != epoch) return@LaunchedEffect
+                    // A second switch can interrupt the first reload before its first frame.
+                    cover.image = copy ?: cover.image?.takeIf {
+                        it.epoch == epoch && !state.playing && cover.nextBlendFor(epoch) == null && !it.outdated(state)
+                    }
                     texture = wantTexture
+                    change++
                 }
                 ProgramStack(controller, playback, state, gs, texture, lookPath, cover = cover, previewLook = look, between = {
-                // a new surface (SurfaceView ⇄ TextureView) stays black while standing still (a redraw isn't enough): reload
-                var lastTexture by remember { mutableStateOf(texture) }
-                LaunchedEffect(texture) {
-                    if (texture == lastTexture) return@LaunchedEffect
-                    lastTexture = texture
-                    if (cover.nextBlend != null) return@LaunchedEffect
-                    // (asked meanwhile too: its time starts with the first move)
-                    repeat(10) { cover.image?.outdated(state); kotlinx.coroutines.delay(15) }
-                    if (!state.playing) {
-                        playback.reload(state.monitorTime())
-                        // until the new surface shows the frame (the paused pick's, not the first one after the build)
-                        kotlinx.coroutines.withTimeoutOrNull(3000) { while (cover.image?.outdated(state) == false && (!playback.frameShown || playback.picking)) kotlinx.coroutines.delay(16) }
-                        androidx.compose.runtime.withFrameNanos { }
-                        androidx.compose.runtime.withFrameNanos { }
+                // A → B → A still creates a fresh surface, even if the first reload was cancelled.
+                val requested = change
+                LaunchedEffect(requested, epoch) {
+                    if (requested == loaded) return@LaunchedEffect
+                    val held = cover.image
+                    try {
+                        if (cover.nextBlendFor(epoch) == null) {
+                            repeat(10) { held?.outdated(state); kotlinx.coroutines.delay(15) }
+                            if (controller.snapshotEpoch != epoch || controller.projectEpoch != epoch) return@LaunchedEffect
+                            if (!state.playing && cover.nextBlendFor(epoch) == null) {
+                                playback.reload(state.monitorTime())
+                                loaded = requested
+                                kotlinx.coroutines.withTimeoutOrNull(3000) {
+                                    while (held?.outdated(state) == false && (!playback.frameShown || playback.picking)) kotlinx.coroutines.delay(16)
+                                }
+                                androidx.compose.runtime.withFrameNanos { }
+                                androidx.compose.runtime.withFrameNanos { }
+                            }
+                        }
+                        loaded = requested
+                    } finally {
+                        if (requested == change && cover.image === held) cover.image = null
                     }
-                    cover.image = null
                 }
-                cover.image?.let { StandInImage(it.image, "surfaceCover") }
+                cover.image?.takeIf { it.epoch == epoch }?.let { StandInImage(it.image, "surfaceCover") }
                 })
                 // (recorded as drawn: while the picture is copied it is shown from a window of its own, see CaptureMirror)
                 val overLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
@@ -551,7 +570,8 @@ fun PlaybackSync(
         playback.onError = { onErrorNow(it); state.playing = false }
     }
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(controller.revision) {
+    LaunchedEffect(playback, controller, controller.revision, controller.snapshotEpoch, controller.snapshotProject) {
+        if (controller.snapshotEpoch != controller.projectEpoch || controller.snapshotProject != controller.currentId) return@LaunchedEffect
         playback.update(controller.snapshot, controller::uriOf, state.monitorTime())?.let { onError(Str.t(R.string.realmode_playback_error, it)) }
     }
     // the scrub frames are built in the background (once per file) for the pictures that can be seen: a clip covered all
@@ -1143,7 +1163,7 @@ fun SourcePanel(
     uri: Uri,
     source: SourcePlayback,
     state: EditorState,
-    setMarks: suspend (Double?, Double?) -> Unit,
+    setMarks: suspend (Double?, Double?) -> Boolean,
     edit: (overwrite: Boolean, onDone: () -> Unit) -> Unit,
     onClose: () -> Unit,
     /** The magnetic timeline: connect the marked part above the storyline at the playhead (null = no Connect button). */
@@ -1200,7 +1220,7 @@ fun SourcePanel(
         playing = false
         haptics.confirm()
         scope.launch {
-            setMarks(markIn, markOut)
+            if (!setMarks(markIn, markOut)) return@launch
             // picking by text: stay in the source for the next sentences (the timeline playhead moved past the new clip)
             val done = { if (textMode) sentencesMarked = null else onClose() }
             val c = connect
@@ -1665,10 +1685,17 @@ fun ProgramStack(
         RedrawForSurface(playback, state, IntSize(sequence?.width ?: 0, sequence?.height ?: 0), buffer)
         // When full screen opens or closes the picture shown before stands in for the new surface (see SurfaceCover.handOver)
         // until the player has drawn on that.
-        LaunchedEffect(texture, fullscreen, buffer) {
-            if (standIn.standing == null) return@LaunchedEffect
+        val visit = controller.snapshotEpoch
+        val standing = standIn.standing
+        val surfaceCopy = standIn.image
+        androidx.compose.runtime.SideEffect {
+            if (standing != null && standing.epoch != visit && standIn.standing === standing) standIn.standing = null
+            if (surfaceCopy != null && surfaceCopy.epoch != visit && standIn.image === surfaceCopy) standIn.image = null
+        }
+        LaunchedEffect(texture, fullscreen, buffer, visit, standing) {
+            if (standing == null || standing.epoch != visit) return@LaunchedEffect
             val before = se.gendut.klipp.engine.FrameHook.drawn?.count ?: 0
-            fun late() = standIn.standing?.outdated(state) != false
+            fun late() = standIn.standing !== standing || controller.projectEpoch != visit || standing.outdated(state)
             fun drawn() = late() || se.gendut.klipp.engine.FrameHook.drawn?.let { it.count > before && (buffer == null || it.width == buffer.width && it.height == buffer.height) } == true
             kotlinx.coroutines.withTimeoutOrNull(2500) {
                 var wait = 600L
@@ -1678,16 +1705,16 @@ fun ProgramStack(
                     if (!drawn() && !state.playing) playback.redraw()
                     wait = 500
                 }
-                val whole = standIn.standing?.whole == true
+                val whole = standing.whole
                 while (!late() && (!playback.frameShown || playback.picking ||
                     (whole && (state.layersPicking.isNotEmpty() || state.layersReady.values.any { !it() })))) kotlinx.coroutines.delay(16)
                 // (queued is not yet on the screen: a heavy film takes the GPU a while)
                 val shown = android.os.SystemClock.elapsedRealtime() + if (state.playing) 0 else 150
                 while (!late() && android.os.SystemClock.elapsedRealtime() < shown) kotlinx.coroutines.delay(16)
             }
-            standIn.standing = null
+            if (standIn.standing === standing) standIn.standing = null
         }
-        standIn.standing?.takeIf { !it.whole }?.let { StandInImage(it.image, "surfaceStandIn") }
+        standing?.takeIf { it.epoch == visit && !it.whole }?.let { StandInImage(it.image, "surfaceStandIn") }
         between()
         // The surface can retain its previous frame when entering a gap.
         if (noVideo) Box(Modifier.fillMaxSize().background(Color.Black).testTag("noVideo"))
@@ -1719,7 +1746,7 @@ fun ProgramStack(
     if (cover != null) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { cover.at = it })
         PictureChange(controller, playback, state, cover)
-        cover.standing?.takeIf { it.whole }?.let { StandInImage(it.image, "wholeStandIn") }
+        cover.standing?.takeIf { it.epoch == controller.snapshotEpoch && it.whole }?.let { StandInImage(it.image, "wholeStandIn") }
     }
 }
 
@@ -1798,9 +1825,14 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
                           state: EditorState, cover: SurfaceCover) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var crop by remember(cover) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    var picture by remember(cover) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    DisposableEffect(playback, cover, controller, state) {
+    val epoch = controller.snapshotEpoch
+    var crop by remember(cover, epoch) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var picture by remember(cover, epoch) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    DisposableEffect(playback, cover, controller, state, epoch) {
+        val owner = Any()
+        var disposed = false
+        fun sameVisit() = controller.projectEpoch == epoch && controller.snapshotEpoch == epoch
+        fun current() = !disposed && sameVisit()
         var pending = false
         var force = false
         var committing = false
@@ -1808,6 +1840,10 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
         fun commit() {
             if (!pending) return
             pending = false
+            if (!sameVisit()) {
+                force = false
+                return
+            }
             committing = true
             try {
                 // Replan at the current playhead. A newer edit may have arrived during PixelCopy.
@@ -1859,7 +1895,7 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
             val place = state.monitorTime()
             val playing = state.playing
             // (a seek inside the photo that fills the frame shows the same picture: the old one stays until its layer has drawn)
-            fun moved() = (!restsAt(place) || (!playing && !state.playing && state.monitorTime() != place)) && !samePhoto(place)
+            fun moved() = !current() || (!restsAt(place) || (!playing && !state.playing && state.monitorTime() != place)) && !samePhoto(place)
             val start = android.os.SystemClock.elapsedRealtime()
             fun elapsed() = android.os.SystemClock.elapsedRealtime() - start
             val trace = se.gendut.klipp.engine.CutTrace
@@ -1872,8 +1908,8 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
                 val missing = photoMissing()
                 if (missing) { if (trace.on) trace.log("pictureSwitch", "photo not shown yet: no stand-in") }
                 else picture = PictureSwitch.capture(::moved) {
-                    cover.grabWhole(cover.textureView?.isAvailable == true) { crop = it }
-                }
+                    cover.grabWhole(cover.textureView?.isAvailable == true) { if (current()) crop = it }
+                }?.takeIf { current() }
                 if ((picture == null && !missing) || moved()) return
                 val hook = se.gendut.klipp.engine.FrameHook
                 var generation = playback.pictureGeneration
@@ -1895,12 +1931,13 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
                 }
                 // (the stand-in on the screen before anything changes under it)
                 if (picture != null) kotlinx.coroutines.withTimeoutOrNull(250) { repeat(2) { withFrameNanos { } } }
+                if (!current()) return
                 val end = PictureSwitch.settle({ pending }, ::moved, apply = {
                     // Attach the new surface before prepare, so the first frame goes to it.
-                    while (cover.nextBlend != blendTexture(playback.grades, playback.apart)) {
+                    while (current() && cover.nextBlendFor(epoch) != blendTexture(playback.grades, playback.apart)) {
                         val blend = blendTexture(playback.grades, playback.apart)
-                        val old = cover.nextBlend ?: blendTexture(playback.planGrades, playback.planApart)
-                        cover.nextBlend = blend
+                        val old = cover.nextBlendFor(epoch) ?: blendTexture(playback.planGrades, playback.planApart)
+                        cover.requestBlend(owner, epoch, blend)
                         if (blend != old && !cover.fixedTexture) {
                             force = true
                             val previous = hook.monitor
@@ -1911,6 +1948,7 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
                             }
                         }
                     }
+                    if (!current()) return@settle
                     before = hook.drawn?.count ?: 0L
                     generation = playback.pictureGeneration
                     prepared = hook.monitor
@@ -1920,6 +1958,7 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
                     var done = false
                     while (!done && !pending && !moved()) {
                         withFrameNanos { }
+                        if (!current()) break
                         // (a surface that came after the prepare holds no picture while paused, and Difference over black
                         // looks like Normal: prepared again for it)
                         val monitor = hook.monitor
@@ -1943,14 +1982,15 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
             } finally {
                 commit()
                 if (trace.on) trace.log("pictureSwitch", "${if (moved()) "moved" else result} ms=${elapsed()}")
-                cover.nextBlend = null
+                cover.releaseBlend(owner)
                 picture = null
                 crop = null
             }
         }
         val intercept: (se.gendut.klipp.engine.LayerPlan, Boolean) -> Boolean = intercept@{ next, reload ->
-            if (committing) return@intercept false
+            if (committing || !current() || !playback.sameProjectAsShown) return@intercept false
             if (!pending) {
+                if (job?.isActive != true && !playback.canCopyFrame) return@intercept false
                 if ((dragging() && !behindStill()) || cover.standing != null || cover.image != null) return@intercept false
                 val old = playback.planGrades
                 val new = playback.grades
@@ -1970,12 +2010,14 @@ private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, 
             true
         }
         playback.beforePictureChange = intercept
-        val free = { !pending && job?.isActive != true && cover.standing == null && cover.image == null && (!dragging() || behindStill()) && !photoMissing() }
+        val free = { current() && playback.sameProjectAsShown && !pending && job?.isActive != true && cover.standing == null && cover.image == null && (!dragging() || behindStill()) && !photoMissing() }
         playback.canHideChange = free
         onDispose {
             if (playback.beforePictureChange === intercept) playback.beforePictureChange = null
             if (playback.canHideChange === free) playback.canHideChange = { false }
+            disposed = true
             job?.cancel()
+            cover.releaseBlend(owner)
             commit()
         }
     }
@@ -2015,6 +2057,7 @@ class StandingPicture(
     val image: androidx.compose.ui.graphics.ImageBitmap, private val place: Double,
     /** Everything the monitor showed (all layers, look, titles) – drawn over all of it; false: the main player's picture alone. */
     val whole: Boolean = false,
+    internal val epoch: Long? = null,
 ) {
     private val leave = LeaveTime()
     internal fun outdated(state: EditorState): Boolean =
@@ -2044,16 +2087,35 @@ internal fun aloneInPicture(q: se.gendut.klipp.engine.SequenceSnap?, at: Double)
  */
 class SurfaceCover {
     internal var fixedTexture = false
-    internal var nextBlend by mutableStateOf<Boolean?>(null)
+    // A cancelled monitor may finish after another has requested its surface.
+    private class BlendTarget(val owner: Any, val epoch: Long, val texture: Boolean)
+    private var target by mutableStateOf<BlendTarget?>(null)
+    internal fun nextBlendFor(epoch: Long) = target?.takeIf { it.epoch == epoch }?.texture
+    internal fun requestBlend(owner: Any, epoch: Long, texture: Boolean) {
+        target = BlendTarget(owner, epoch, texture)
+    }
+    internal fun releaseBlend(owner: Any) {
+        if (target?.owner === owner) target = null
+    }
+
     var image by mutableStateOf<StandingPicture?>(null)
     /** The same for a surface that is replaced by full screen's (and back). */
     var standing by mutableStateOf<StandingPicture?>(null)
 
     /** Before full screen opens or closes: the picture now stands in for the new surface until that has drawn. */
-    suspend fun handOver(q: se.gendut.klipp.engine.SequenceSnap?, at: Double) {
+    suspend fun handOver(q: se.gendut.klipp.engine.SequenceSnap?, at: Double, epoch: Long? = null,
+                         canCopy: Boolean = true, current: () -> Boolean = { true }): Boolean {
         image = null
+        standing = null
+        if (!current()) return false
+        if (!canCopy) return true
         val texture = textureView?.isAvailable == true
-        standing = if (aloneInPicture(q, at)) take(texture, at) else grabWhole(texture)?.let { StandingPicture(it, at, whole = true) }
+        val copy = if (aloneInPicture(q, at)) take(texture, at, epoch)
+            else grabWhole(texture)?.let { StandingPicture(it, at, whole = true, epoch = epoch) }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (!current()) return false
+        standing = copy
+        return true
     }
 
     /** Where the picture lies in the window (set by the stack that shows it). */
@@ -2141,7 +2203,8 @@ class SurfaceCover {
     }
 
     /** [grab], as the standing picture of the place [at]. */
-    suspend fun take(texture: Boolean, at: Double): StandingPicture? = grab(texture)?.let { StandingPicture(it, at) }
+    suspend fun take(texture: Boolean, at: Double, epoch: Long? = null): StandingPicture? =
+        grab(texture)?.let { StandingPicture(it, at, epoch = epoch) }
 
     internal var surfaceView: android.view.SurfaceView? = null
     internal var textureView: android.view.TextureView? = null
@@ -2182,7 +2245,11 @@ fun ProgramSurface(
     if (!texture || comp == null) {
         if (buffer == null) {
             // (this surface's frames aren't followed: never taken for one holding the player's frame)
-            if (playback != null) androidx.compose.runtime.SideEffect { playback.surfaceHeld = false }
+            if (playback != null) DisposableEffect(playback, player) {
+                val owner = Any()
+                playback.monitorAttached(owner, tracked = false)
+                onDispose { playback.monitorDetached(owner) }
+            }
             PlayerSurface(player, modifier)
         } else FixedSizeSurface(player, buffer, cover, modifier, playback)
         return
@@ -2214,7 +2281,7 @@ fun ProgramSurface(
                     }
                     override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
                         // the player releases the surface before it is destroyed
-                        surface?.first?.let { s -> runCatching { current.value.clearVideoSurface(s) }; s.release() }
+                        surface?.first?.let { s -> playback?.monitorDetached(s); runCatching { current.value.clearVideoSurface(s) }; s.release() }
                         surface = null
                         return true
                     }
@@ -2235,10 +2302,15 @@ fun ProgramSurface(
         if (s.second != sz) surface = s.first to sz
     }
     MonitorLoop(playback, surface?.first)
-    DisposableEffect(comp, surface) {
+    DisposableEffect(comp, surface, playback) {
         val s = surface
-        if (s != null) { comp.setVideoSurface(s.first, s.second); playback?.surfaceHeld = false }
-        onDispose { if (s != null && surface?.first !== s.first) runCatching { comp.clearVideoSurface(s.first) } }
+        if (s != null) { comp.setVideoSurface(s.first, s.second); playback?.monitorAttached(s.first) }
+        onDispose {
+            if (s != null) {
+                playback?.monitorDetached(s.first)
+                if (surface?.first !== s.first) runCatching { comp.clearVideoSurface(s.first) }
+            }
+        }
     }
 }
 
@@ -2295,12 +2367,12 @@ private fun FixedSizeSurface(player: Player, buffer: androidx.compose.ui.unit.In
         // a surface made again (the app away and back) holds nothing until the player draws on it
         DisposableEffect(v, playback) {
             val cb = object : android.view.SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: android.view.SurfaceHolder) { playback?.surfaceHeld = false }
+                override fun surfaceCreated(holder: android.view.SurfaceHolder) { playback?.monitorAttached(v) }
                 override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
-                override fun surfaceDestroyed(holder: android.view.SurfaceHolder) { playback?.surfaceHeld = false }
+                override fun surfaceDestroyed(holder: android.view.SurfaceHolder) { playback?.monitorDetached(v) }
             }
             v.holder.addCallback(cb)
-            onDispose { v.holder.removeCallback(cb) }
+            onDispose { v.holder.removeCallback(cb); playback?.monitorDetached(v) }
         }
         LaunchedEffect(v, player) {
             v.attached?.let { prev ->
@@ -2309,7 +2381,7 @@ private fun FixedSizeSurface(player: Player, buffer: androidx.compose.ui.unit.In
             if (player.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE)) {
                 player.setVideoSurfaceView(v)
                 v.attached = player
-                playback?.surfaceHeld = false
+                if (v.holder.surface.isValid) playback?.monitorAttached(v)
             }
         }
     }

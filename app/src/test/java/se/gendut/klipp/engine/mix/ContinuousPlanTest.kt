@@ -404,4 +404,143 @@ class ContinuousPlanTest {
             assertTrue("in steps, not per block: ${seen.size}", seen.size in 50..101)
         } finally { dir.deleteRecursively() }
     }
+
+    private val delay = AfxSnap(1, "delay", true, emptyMap())
+
+    private fun bare(clip: List<AfxSnap> = emptyList(), track: List<AfxSnap> = emptyList()): Snapshot {
+        val s = snap()
+        val q = s.sequence!!
+        return s.copy(sequence = q.copy(audio = q.audio.map { t ->
+            t.copy(afx = track, clips = t.clips.map { it.copy(afx = clip, trackAfx = null) })
+        }))
+    }
+
+    private fun planned(
+        s: Snapshot, boost: Float = 0f, opened: () -> Unit = {},
+        chain: (List<AfxSnap>, TrackFormat) -> Dsp? = { _, _ -> null },
+    ): ContinuousOrder = ContinuousPlanner.plan(
+        s, rate, 1f, md = { 10.0 },
+        resolve = { CompositionBuilder.playedPick(it, uriOf, strict = true) },
+        source = { _, _, _, _, fmt ->
+            opened()
+            object : PcmSource {
+                override fun read(at: Long, frames: Int, dest: FloatArray) {
+                    java.util.Arrays.fill(dest, 0, frames * fmt.channels, 0.4f)
+                }
+            }
+        },
+        chain = chain, boostDb = boost,
+    )
+
+    private fun inDir(block: (File) -> Unit) {
+        val dir = File(System.getProperty("java.io.tmpdir"), "k90ar-${System.nanoTime()}").apply { mkdirs() }
+        try { block(dir) } finally { dir.deleteRecursively() }
+    }
+
+    private fun render(dir: File, order: ContinuousOrder) = kotlinx.coroutines.runBlocking {
+        ContinuousExport.renderPlanned(dir, rate, {}, {}) { order }
+    }
+
+    private fun refused(s: Snapshot, boost: Float, message: String) = inDir { dir ->
+        var asked = 0
+        var part: File? = null
+        val order = planned(s, boost) { _, _ ->
+            asked++
+            part = dir.listFiles()!!.single { it.name.endsWith(".part") }
+            assertTrue(MixFiles.claimed(part!!))
+            null
+        }
+        try {
+            render(dir, order)
+            fail("rendered without its chain")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message, message == e.message)
+        }
+        assertEquals(1, asked)
+        assertTrue(!MixFiles.claimed(requireNotNull(part)))
+        assertEquals(emptyList<String>(), dir.list().orEmpty().toList())
+    }
+
+    @Test fun aRefusedClipChainFailsAndLeavesNoFile() =
+        refused(bare(clip = listOf(delay)), 0f, "clip 11: its effects made no chain")
+
+    @Test fun aRefusedTrackChainFailsAndLeavesNoFile() =
+        refused(bare(track = listOf(delay)), 0f, "track 5: its effects made no chain")
+
+    @Test fun aRefusedLimiterFailsAndLeavesNoFile() =
+        refused(bare(), 12f, "the mix's limiter made no chain")
+
+    private fun sampleAt(dir: File, order: ContinuousOrder): Float {
+        val mix = requireNotNull(render(dir, order))
+        try {
+            return RandomAccessFile(requireNotNull(mix.file), "r").use { wav ->
+                wav.seek(44L + rate * 2 * 4)
+                Float.fromBits(Integer.reverseBytes(wav.readInt()))
+            }
+        } finally {
+            ContinuousExport.discard(mix)
+        }
+    }
+
+    @Test fun theBoostedSumOfTheTracksGoesThroughOneLimiter() = inDir { dir ->
+        val one = bare()
+        val q = one.sequence!!
+        val t = q.audio.first().copy(transitions = emptyList())
+        val copy = t.copy(id = t.id + 100, clips = t.clips.map { it.copy(id = it.id + 100) })
+        val two = one.copy(sequence = q.copy(audio = listOf(t, copy)))
+
+        val single = sampleAt(dir, planned(one))
+        val before = sampleAt(dir, planned(two))
+        assertEquals(0.4f, single, 1e-5f)
+        assertEquals(2 * single, before, 1e-4f)
+
+        val ceiling = CompositionBuilder.dbToGain(ContinuousPlanner.LIMIT_CEILING_DB).toFloat()
+        var made = 0
+        var position = 0L
+        var input = Float.NaN
+        val order = planned(two, 12f) { effects, _ ->
+            assertEquals(listOf(ContinuousPlanner.LIMITER), effects)
+            made++
+            object : Dsp {
+                override fun process(samples: FloatArray, frames: Int) {
+                    val k = rate - position
+                    if (k >= 0 && k < frames) input = samples[k.toInt() * 2]
+                    position += frames
+                    for (i in 0 until frames * 2) samples[i] = samples[i].coerceIn(-ceiling, ceiling)
+                }
+            }
+        }
+        val after = sampleAt(dir, order)
+
+        assertEquals(1, made)
+        assertEquals(before * CompositionBuilder.dbToGain(12.0).toFloat(), input, 1e-3f)
+        assertTrue("the boost must reach past the ceiling", input > ceiling)
+        assertEquals(ceiling, after, 1e-4f)
+    }
+
+    @Test fun emptySilentAndUnsupportedMakeNoOutputAndOpenNothing() = inDir { dir ->
+        var opened = 0
+        val s = bare()
+        val q = s.sequence!!
+
+        val full = ready(planned(s, opened = { opened++ }))
+        assertTrue(full.tracks.isNotEmpty())
+        val empty = MixPlan(TrackFormat(rate, 2), 0, full.tracks)
+
+        val quiet = s.copy(sequence = q.copy(audio = q.audio.map { it.copy(clips = emptyList(), transitions = emptyList()) }))
+        val silent = ready(planned(quiet, opened = { opened++ }))
+        assertTrue(silent.tracks.isEmpty())
+        assertEquals(6L * rate, silent.totalFrames)
+
+        for (p in listOf(empty, silent)) {
+            val mix = render(dir, ContinuousOrder.Ready(p))
+            assertTrue(mix != null && mix.file == null)
+        }
+        val unsupported = planned(s.copy(sequence = null), opened = { opened++ })
+        assertTrue(unsupported is ContinuousOrder.Unsupported)
+        assertTrue(render(dir, unsupported) == null)
+
+        assertEquals(0, opened)
+        assertEquals(emptyList<String>(), dir.list().orEmpty().toList())
+    }
 }

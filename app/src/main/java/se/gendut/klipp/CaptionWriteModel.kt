@@ -177,6 +177,9 @@ internal class CaptionWriteState {
         return part
     }
 
+    // A project may have been closed and reopened while a text save was pending.
+    var projectVisit = 0L
+        private set
     var project: Any? = null
         private set
     fun savedElsewhere(state: EditorState, owner: Any?, original: String) {
@@ -193,6 +196,7 @@ internal class CaptionWriteState {
         project = id
         rename = null
         if (old == null) return false
+        projectVisit++
         // (the track chosen was the other project's: its id can be another track here)
         state.captionTrack = null
         if (state.captionDraft.isNotBlank()) drafts[old] = state.captionDraft
@@ -613,11 +617,27 @@ internal fun holdCaption(state: EditorState, id: Long, saved: Boolean = false) {
 /** The playhead stands in [c] with at least a frame on each side of it, as a clip's cut asks. */
 internal fun captionHolds(c: UiCaption, at: Float): Boolean = snapFrame(at).let { it - c.start > FRAME / 2 && c.end - it > FRAME / 2 }
 
+/** A delayed Write action belongs to this visit, even if another project has identical captions. */
+internal fun EditorState.captionEditGuard(backend: PropsBackend): () -> Boolean {
+    val visit = captionWrite.projectVisit
+    val controller = backend as? se.gendut.klipp.engine.ProjectController
+    val epoch = controller?.snapshotEpoch
+    return { props === backend && captionWrite.projectVisit == visit && controller?.projectEpoch == epoch }
+}
+
+/** A late swap answer counts only if both captions are still where they were; texts may differ. */
+internal fun EditorState.captionSwapGuard(backend: PropsBackend, from: UiCaption, to: UiCaption): () -> Boolean {
+    val sameVisit = captionEditGuard(backend)
+    fun unmoved(c: UiCaption) =
+        captions.any { it.id == c.id && it.track == c.track && it.start == c.start && it.end == c.end }
+    return { sameVisit() && unmoved(from) && unmoved(to) }
+}
+
 /** Cuts [c] at [at]; when it is the one shown, the picture stays on its first part. */
 internal fun splitInWrite(state: EditorState, backend: PropsBackend, c: UiCaption, at: Float) {
-    val project = state.captionWrite.project
+    val sameProject = state.captionEditGuard(backend)
     backend.splitCaption(c.id, at)
-    backend.afterCaptionEdits { if (state.captionWrite.project == project) finishCaptionSplit(state, c, at) }
+    backend.afterCaptionEdits { if (sameProject()) finishCaptionSplit(state, c, at) }
 }
 
 /** Shows [c] with the playhead left where it is. */
@@ -632,13 +652,12 @@ private fun showInPlace(state: EditorState, c: UiCaption) {
  * goes away under it – and back, when they weren't joined.
  */
 internal fun mergeInWrite(state: EditorState, backend: PropsBackend, first: UiCaption, second: UiCaption) {
-    val w = state.captionWrite
-    val project = w.project
+    val sameProject = state.captionEditGuard(backend)
     val moved = state.selectedCaption == second.id
     if (moved) showInPlace(state, first)
     backend.mergeCaptions(first.id, second.id)
     if (moved) backend.afterCaptionEdits {
-        if (w.project == project && state.captionWriteShown && state.selectedCaption == first.id)
+        if (sameProject() && state.captionWriteShown && state.selectedCaption == first.id)
             state.captions.firstOrNull { it.id == second.id }?.let { showInPlace(state, it) }
     }
 }

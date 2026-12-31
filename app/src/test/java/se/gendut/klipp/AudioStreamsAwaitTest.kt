@@ -5,8 +5,11 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -22,6 +25,8 @@ import se.gendut.klipp.engine.AudioStreams
 import se.gendut.klipp.engine.Snapshot
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -157,5 +162,102 @@ class AudioStreamsAwaitTest {
         val line = src.lines().single { "AudioStreams.await(" in it }
         assertTrue(line, line.trim().endsWith(".onFailure { return Result.failure(it) }"))
         assertTrue(line, "settings.audio" in line)
+    }
+
+    @Test fun oneFailingStreamIsNamedAndTheOtherIsKept() {
+        AudioStreams.putForTest(cam, listOf(2, 1, 1))
+        val o = snapJson()
+        a1(o).getJSONArray("clips").getJSONObject(1).put("audioStream", 2)
+        AudioStreams.decodeForTest = { _, _, stream, out ->
+            if (stream == 2) throw IOException("codec error")
+            out.writeBytes(ByteArray(100))
+        }
+        val r = runBlocking { runCatching { AudioStreams.await(ctx, Snapshot.parse(o), uriOf) } }
+        val expected = Str.t(R.string.audio_streams_missing, Str.t(R.string.audio_stream_missing_item, 3, "klipp_a.mp4", "codec error"))
+        assertEquals(expected, r.exceptionOrNull()?.message)
+        val kept = requireNotNull(AudioStreams.standIn(cam, 1))
+        assertEquals(kept, AudioChannels.resolve(cam, cam, 1, emptyList())?.uri)
+        assertNull(AudioStreams.standIn(cam, 2))
+    }
+
+    @Test fun anUnnamedItemIsCalledByItsFileName() {
+        val o = snapJson()
+        o.getJSONArray("media").getJSONObject(0).put("name", "")
+        assertEquals(listOf(AudioStreams.Need(cam, 1, "cam.mp4")), AudioStreams.needed(Snapshot.parse(o), uriOf))
+        o.put("media", org.json.JSONArray())
+        val pathless = Uri.parse("content://recorder")
+        val s = Snapshot.parse(o)
+        assertEquals(listOf(AudioStreams.Need(pathless, 1, pathless.toString())), AudioStreams.needed(s, { pathless }))
+        assertTrue(AudioStreams.needed(s, { null }).isEmpty())
+    }
+
+    @Test fun placeholdersNeverRequestAStreamFromTheMediaLibrary() {
+        val o = snapJson()
+        o.put("media", org.json.JSONArray())
+        val clips = a1(o).getJSONArray("clips")
+        for (i in 0 until clips.length()) clips.getJSONObject(i).put("item", -1).put("audioStream", i)
+        val s = Snapshot.parse(o)
+        val requested = mutableListOf<Long>()
+        AudioStreams.ensure(ctx, s) { requested += it; null }
+        assertTrue(AudioStreams.needed(s, { requested += it; null }).isEmpty())
+        assertEquals(emptyList<Long>(), requested)
+    }
+
+    @Test fun aCancelledExportsStandInIsAwaitedByTheNext() {
+        AudioStreams.putForTest(cam, listOf(2, 1))
+        val calls = AtomicInteger()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        AudioStreams.decodeForTest = { _, _, _, out ->
+            calls.incrementAndGet()
+            entered.countDown()
+            check(release.await(15, TimeUnit.SECONDS))
+            out.writeBytes(ByteArray(100))
+        }
+        val s = Snapshot.parse(snapJson())
+        runBlocking {
+            val resolving = CountDownLatch(1)
+            val first = async(Dispatchers.IO) { AudioStreams.await(ctx, s, uriOf) }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                withTimeout(5000) { first.cancelAndJoin() }
+                val next = async(Dispatchers.IO) {
+                    AudioStreams.await(ctx, s, { resolving.countDown(); cam })
+                    true
+                }
+                assertTrue(resolving.await(5, TimeUnit.SECONDS))
+                assertNull("export finished before decoding", withTimeoutOrNull(300) { next.await() })
+                release.countDown()
+                withTimeout(5000) { next.await() }
+            } finally {
+                release.countDown()
+            }
+        }
+        assertEquals(1, calls.get())
+        assertNotNull(AudioStreams.standIn(cam, 1))
+    }
+
+    @Test fun onlyACompleteStandInIsReusedAndAClearedOneIsMadeAgain() {
+        AudioStreams.putForTest(cam, listOf(2, 1))
+        val calls = AtomicInteger()
+        AudioStreams.decodeForTest = { _, _, _, out ->
+            if (calls.incrementAndGet() == 1) {
+                out.writeBytes(ByteArray(60))
+                throw IOException("decoder stopped")
+            }
+            out.writeBytes(ByteArray(100))
+        }
+        val s = Snapshot.parse(snapJson())
+        fun export() = runBlocking { AudioStreams.await(ctx, s, uriOf) }
+        assertTrue(runCatching { export() }.isFailure)
+        export()
+        export()
+        assertEquals(2, calls.get())
+        val file = File(AudioStreams.standIn(cam, 1)!!.path!!)
+        assertEquals(100L, file.length())
+        assertTrue(file.delete()) // the system cleared the cache
+        export()
+        assertEquals(3, calls.get())
+        assertTrue(file.isFile)
     }
 }

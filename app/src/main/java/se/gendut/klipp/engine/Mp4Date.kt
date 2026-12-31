@@ -11,32 +11,58 @@ internal object Mp4Date {
     /** Seconds from 1904-01-01 (the MP4 epoch) to 1970-01-01. */
     private const val EPOCH_1904 = 2_082_844_800L
 
+    private const val UINT_MAX = 0xffff_ffffL
+
     fun set(file: File, ms: Long) {
+        if (ms < -EPOCH_1904 * 1000) return
         val t = ms / 1000 + EPOCH_1904
         RandomAccessFile(file, "rw").use { f -> walk(f, 0, f.length(), t, 0) }
     }
 
-    /** The boxes in [start, end): the time fields of mvhd / tkhd / mdhd, and down into moov, trak and mdia. */
+    private class Box(val type: String, val body: Long, val end: Long)
+
+    /** Check sizes against the enclosing box before adding offsets, even for 64-bit sizes. */
+    private fun header(f: RandomAccessFile, pos: Long, end: Long): Box? {
+        val remaining = end - pos
+        if (remaining < 8) return null
+        f.seek(pos)
+        val short = f.readInt().toLong() and UINT_MAX
+        val type = ByteArray(4).also { f.readFully(it) }.toString(Charsets.US_ASCII)
+        val size = when (short) {
+            0L -> remaining
+            1L -> if (remaining >= 16) f.readLong() else return null
+            else -> short
+        }
+        val body = f.filePointer
+        if (size < body - pos || size > remaining) return null
+        return Box(type, body, pos + size)
+    }
+
+    /** Position at creation time only if both timestamps fit. Null for unknown or incomplete layouts. */
+    private fun wideTimes(f: RandomAccessFile, box: Box): Boolean? {
+        val bytes = box.end - box.body
+        if (bytes < 12) return null
+        f.seek(box.body)
+        return when (f.readInt() ushr 24) { // version and flags
+            0 -> false
+            1 -> if (bytes >= 20) true else null
+            else -> null
+        }
+    }
+
     private fun walk(f: RandomAccessFile, start: Long, end: Long, t: Long, depth: Int) {
         var pos = start
-        while (pos + 8 <= end) {
-            f.seek(pos)
-            var size = f.readInt().toLong() and 0xffffffffL
-            val type = ByteArray(4).also { f.readFully(it) }.toString(Charsets.US_ASCII)
-            var header = 8L
-            if (size == 1L) { size = f.readLong(); header = 16 }
-            else if (size == 0L) size = end - pos
-            if (size < header || pos + size > end) return
-            when (type) {
-                "moov", "trak", "mdia" -> if (depth < 4) walk(f, pos + header, pos + size, t, depth + 1)
-                "mvhd", "tkhd", "mdhd" -> {
-                    f.seek(pos + header)
-                    val version = f.readUnsignedByte()
-                    f.skipBytes(3)
-                    if (version == 1) { f.writeLong(t); f.writeLong(t) } else { f.writeInt(t.toInt()); f.writeInt(t.toInt()) }
+        while (pos < end) {
+            val box = header(f, pos, end) ?: return
+            pos = box.end
+            when (box.type) {
+                "moov", "trak", "mdia" -> if (depth < 4) walk(f, box.body, box.end, t, depth + 1)
+                "mvhd", "tkhd", "mdhd" -> when (wideTimes(f, box)) {
+                    true -> { f.writeLong(t); f.writeLong(t) }
+                    false -> if (t <= UINT_MAX) { f.writeInt(t.toInt()); f.writeInt(t.toInt()) }
+                    null -> continue
                 }
             }
-            pos += size
         }
     }
 
@@ -47,25 +73,18 @@ internal object Mp4Date {
 
     private fun find(f: RandomAccessFile, start: Long, end: Long, depth: Int): Long? {
         var pos = start
-        while (pos + 8 <= end) {
-            f.seek(pos)
-            var size = f.readInt().toLong() and 0xffffffffL
-            val type = ByteArray(4).also { f.readFully(it) }.toString(Charsets.US_ASCII)
-            var header = 8L
-            if (size == 1L) { size = f.readLong(); header = 16 }
-            else if (size == 0L) size = end - pos
-            if (size < header || pos + size > end) return null
-            when (type) {
-                "moov" -> if (depth < 2) return find(f, pos + header, pos + size, depth + 1)
+        while (pos < end) {
+            val box = header(f, pos, end) ?: return null
+            pos = box.end
+            when (box.type) {
+                "moov" -> if (depth < 2) return find(f, box.body, box.end, depth + 1)
                 "mvhd" -> {
-                    f.seek(pos + header)
-                    val version = f.readUnsignedByte()
-                    f.skipBytes(3)
-                    val t = if (version == 1) f.readLong() else f.readInt().toLong() and 0xffffffffL
-                    return if (t <= EPOCH_1904) null else (t - EPOCH_1904) * 1000
+                    val wide = wideTimes(f, box) ?: continue
+                    val t = if (wide) f.readLong() else f.readInt().toLong() and UINT_MAX
+                    if (t <= EPOCH_1904 || t > Long.MAX_VALUE / 1000 + EPOCH_1904) return null
+                    return (t - EPOCH_1904) * 1000
                 }
             }
-            pos += size
         }
         return null
     }

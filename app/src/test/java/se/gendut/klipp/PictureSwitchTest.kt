@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import se.gendut.klipp.engine.*
@@ -274,5 +275,87 @@ class PictureSwitchTest {
         assertEquals("another start", null, LayerKeep.index(short, listOf(0L), 0, listOf(seg(1, 11.0, 5.0)), listOf(0L)))
         assertEquals("another lead", null, LayerKeep.index(short, listOf(0L), 0, whole, listOf(80L)))
         assertEquals("nothing on the surface", null, LayerKeep.index(short, listOf(0L), -1, whole, listOf(0L)))
+    }
+
+    private fun chunk() = seg(0, Long.MIN_VALUE, 1.0, 2.0).copy(clip = null)
+
+    @Test fun renderedAgainstLiveDependsOnUpperLayer() {
+        val rendered = flat.copy(layers = listOf(Layer("V1", listOf(chunk()))))
+        val bottom = Layer("V1", listOf(seg(1, 1, 0.0, 4.0)))
+        for ((start, expected) in listOf(1.0 to true, 3.0 to false)) {
+            val live = flat.copy(layers = listOf(Layer("V2", listOf(seg(2, 2, start, 1.0))), bottom))
+            assertEquals(expected, PictureSwitch.needed(rendered, live, 1.5, false))
+            assertEquals(expected, PictureSwitch.needed(live, rendered, 1.5, false))
+        }
+    }
+
+    @Test fun overlayUsesShownLimits() {
+        val item = OverlayItem(1.0, 3.0, Overlay.Title(TextSnap("A", 32.0, null, null)),
+            flat.layers.single().segs.single().clip, shownFrom = 1.5, shownTo = 2.5)
+        val titled = flat.copy(layers = listOf(layer(1)), overlays = listOf(item))
+        val from = item.shownFrom - OverlayItem.MARGIN
+        val to = item.shownTo - OverlayItem.MARGIN
+        for ((at, expected) in listOf(Math.nextDown(from) to false, from to true,
+                                      Math.nextDown(to) to true, to to false)) {
+            assertEquals("$at", expected, PictureSwitch.needed(flat, titled, at, false))
+            assertEquals("$at", expected, PictureSwitch.needed(titled, flat, at, false))
+        }
+    }
+
+    @Test fun blankAndEmptyHaveNoMovedClip() {
+        val empty = flat.copy(layers = emptyList())
+        val blank = flat.copy(layers = listOf(Layer("V1", listOf(chunk().copy(src = SegSrc.Media(7, 0.0, 1.0))))))
+        assertFalse(PictureSwitch.needed(flat, null, 1.5, true))
+        assertFalse(PictureSwitch.opaque(16, 0) { _, _ -> error("no pixels") })
+        for (plan in listOf(empty, blank)) {
+            assertFalse(PictureSwitch.needed(plan, stack, 1.5, false))
+            assertFalse(PictureSwitch.needed(stack, plan, 1.5, false))
+            assertFalse(same(plan, 1.2, 1.8))
+        }
+    }
+
+    @Test fun splitPhotoRequiresBothPiecesToCover() {
+        val first = seg(101, 2, 1.0, 1.0)
+        val next = seg(101, 2, 2.0, 1.0).copy(src = SegSrc.Media(2, 1.0, 1.0))
+        fun plan(second: Seg) = photos().let {
+            it.copy(layers = listOf(Layer("V2", listOf(first, second)), it.layers.last()))
+        }
+        assertTrue(same(plan(next), 1.5, 2.5))
+        assertFalse(same(plan(next.copy(src = SegSrc.Media(3, 0.0, 1.0))), 1.5, 2.5))
+        assertFalse(same(plan(next.copy(clip = null)), 1.5, 2.5))
+        val one = flat.copy(layers = listOf(Layer("V1", listOf(first))))
+        assertFalse(same(one, 1.5, 2.5))
+        assertFalse(same(one, 2.5, 1.5))
+        val small = seg(101, 2, 2.0, 1.0, scale = 50.0).copy(src = next.src)
+        assertFalse(same(plan(small), 1.5, 2.5))
+    }
+
+    @Test fun nullAndExplicitNormalBlend() {
+        val normal = LayerFx(blend = BlendMode.NORMAL)
+        val grade = mapOf(101L to ClipGrade(layer = normal))
+        assertFalse(PictureSwitch.firstBlend(101L, emptyMap(), grade, emptySet()))
+        assertFalse(PictureSwitch.routeChanged(normal, null))
+        assertNull(PictureSwitch.drawnBlend(null, null, false))
+        assertFalse(PictureSwitch.routeChanged(null, normal))
+        assertNull(PictureSwitch.drawnBlend(normal, null, true))
+    }
+
+    @Test fun settleAsksAgainAfterFalse() {
+        var calls = 0
+        val end = runBlocking {
+            PictureSwitch.settle({ false }, { false }, apply = { error("apply") },
+                shown = { ++calls == 2 })
+        }
+        assertEquals(PictureSwitch.End.READY, end)
+        assertEquals(2, calls)
+    }
+
+    @Test fun photoShownAsksLayersOnlyWhenNeeded() {
+        val unused = { error("layersDrawn") }
+        for (still in listOf(true, false))
+            assertEquals(still, PictureSwitch.photoShown(photos(), 1.5, still, false, unused))
+        // The upper layer has a gap here.
+        val gap = photos(seg(101, 2, 1.0, 0.25))
+        assertTrue(PictureSwitch.photoShown(gap, 1.5, null, true, unused))
     }
 }

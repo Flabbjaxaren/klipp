@@ -8,6 +8,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
@@ -202,6 +208,138 @@ class K75AppScreensTest {
     }
 
     // ---------------------------------------------------------------- the small parts
+
+    private fun <T> delegate(owner: Any, name: String): androidx.compose.runtime.MutableState<T> =
+        org.robolectric.util.ReflectionHelpers.getStaticField(owner.javaClass, "$name\$delegate")
+
+    // A focused field inside AlertDialog keeps Robolectric busy at phone width (see LayoutReachTest).
+    @Config(qualifiers = "w800dp-h1280dp-mdpi")
+    @Test fun invalidTimeNeverSeeksAndRelativeTimeUsesTheCurrentFrame() {
+        val rate = projectFps
+        try {
+            projectFps = 25.0
+            val went = mutableListOf<Float>()
+            var dismissed = false
+            rule.mainClock.autoAdvance = false
+            rule.setContent { KlippTheme { TimecodeDialog(10f, { dismissed = true }, { went += it }) } }
+            rule.mainClock.advanceTimeBy(400)
+            val field = rule.onNodeWithTag("timecodeField")
+            fun enter(text: String) {
+                field.performTextReplacement(text)
+                rule.mainClock.advanceTimeBy(160)
+            }
+            val go = rule.onNodeWithText(Str.t(R.string.app_go))
+            go.assertIsNotEnabled()
+            enter("112")
+            rule.onNodeWithText("→ 00:00:01:12").assertExists()
+            field.performImeAction()
+            rule.runOnIdle { assertEquals(listOf(1.48f), went) }
+            for (bad in listOf("+", "1::2", " ")) {
+                enter(bad)
+                rule.onNodeWithText(Str.t(R.string.app_timecode_hint)).assertExists()
+                go.assertIsNotEnabled()
+                field.performImeAction()
+                rule.runOnIdle { assertEquals(listOf(1.48f), went) }
+            }
+            enter("+12")
+            rule.onNodeWithText("→ 00:00:10:12").assertExists()
+            go.assertIsEnabled().performClick()
+            enter("-2000")
+            rule.onNodeWithText(Str.t(R.string.app_cancel)).performClick()
+            rule.runOnIdle {
+                assertEquals(listOf(1.48f, 10.48f), went)
+                assertTrue(dismissed)
+            }
+        } finally {
+            projectFps = rate
+        }
+    }
+
+    @Test fun chipBoundaryAndCancel() {
+        val rc = RenderCache
+        val proxy = delegate<Boolean>(rc, "waitingForProxy")
+        val develop = delegate<Boolean>(rc, "waitingForDevelop")
+        val oldProgress = rc.progress
+        val oldProxy = proxy.value
+        val oldDevelop = develop.value
+        val states = rc.states
+        val all = rc.renderAll
+        val range = rc.renderRange
+        val halted = rc.halted
+        var selection by mutableStateOf(1.0..2.0)
+        try {
+            rule.runOnUiThread {
+                rc.progress = null; proxy.value = false; develop.value = false
+                rc.renderAll = false; rc.renderRange = null
+                rc.states = listOf(RenderCache.ChunkState(2.0, 3.0, ready = false, heavy = true))
+            }
+            rule.setContent { KlippTheme { RenderChip(Modifier, selection) } }
+            val chip = rule.onNodeWithTag("renderChip")
+            listOf(
+                (1.0..2.0) to false, (1.0..2.0000005) to false, (1.0..2.000002) to true,
+                (3.0..4.0) to false, (2.9999995..4.0) to false, (2.999998..4.0) to true,
+            ).forEach { (s, hit) ->
+                rule.runOnUiThread { selection = s }
+                app.settle()
+                chip.assertTextEquals(Str.t(if (hit) R.string.app_render_selection else R.string.app_render))
+            }
+            app.click("renderChip")
+            assertEquals(selection, rc.renderRange)
+            rule.runOnUiThread { rc.progress = 0.42f }
+            app.settle()
+            chip.assertTextEquals(ctx.getString(R.string.app_rendering_progress, 42))
+            rule.runOnUiThread { proxy.value = true }
+            app.settle()
+            chip.assertTextEquals(Str.t(R.string.app_waiting_proxies))
+            rule.runOnUiThread { develop.value = true }
+            app.settle()
+            chip.assertTextEquals(Str.t(R.string.mcraw_waiting_develops))
+            app.click("renderChip")
+            assertFalse(rc.renderAll)
+            assertNull(rc.renderRange)
+            assertTrue(rc.halted)
+        } finally {
+            rule.runOnUiThread {
+                rc.progress = oldProgress
+                proxy.value = oldProxy
+                develop.value = oldDevelop
+                rc.states = states; rc.renderAll = all; rc.renderRange = range; rc.halted = halted
+            }
+        }
+    }
+
+    @Test fun backgroundProgressIncludesQueuedWorkAndCannotBeCancelledAsARender() {
+        val proxies = se.gendut.klipp.engine.Proxies.progress
+        val busy = delegate<Int>(se.gendut.klipp.engine.HoldVideos, "busy")
+        val before = busy.value
+        val old = proxies.toMap()
+        val states = RenderCache.states
+        val progress = RenderCache.progress
+        val all = RenderCache.renderAll
+        try {
+            rule.runOnUiThread {
+                proxies.clear()
+                proxies["test"] = 50
+                busy.value = 1
+                RenderCache.progress = null
+                RenderCache.states = emptyList()
+                RenderCache.renderAll = false
+            }
+            rule.setContent { KlippTheme { RenderChip(Modifier) } }
+            app.settle()
+            rule.onNodeWithTag("renderChip").assertHasNoClickAction()
+            rule.onNodeWithText(Str.p(R.plurals.app_preparing, 2, 2, 25)).assertExists()
+        } finally {
+            rule.runOnUiThread {
+                proxies.clear()
+                proxies.putAll(old)
+                busy.value = before
+                RenderCache.progress = progress
+                RenderCache.states = states
+                RenderCache.renderAll = all
+            }
+        }
+    }
 
     @Test fun theRenderChipAsksForTheSelectionOrAllAndStops() {
         var selection by mutableStateOf<ClosedFloatingPointRange<Double>?>(1.0..2.0)

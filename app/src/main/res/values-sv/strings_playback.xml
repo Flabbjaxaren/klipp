@@ -18,6 +18,8 @@
 
     <!-- AudioStreams.kt -->
     <string name="audio_streams_missing">Exporten behöver ljud som inte gick att förbereda – %1$s. Frigör utrymme eller kontrollera filen och exportera igen.</string>
+    <string name="speech_stream_timeout">det tog mer än fem minuter att förbereda ljudet</string>
+    <string name="speech_missing_source">Ljudet för ”%1$s” saknas. Länka om filen i Media och försök igen.</string>
     <string name="audio_stream_missing_item">ljudström %1$d i %2$s (%3$s)</string>
     <string name="audio_timing_preparing">Ljudet i ”%1$s” börjar sent eller har luckor – det förbereds så att det hamnar rätt i tid. Till dess är klippet tyst.</string>
     <string name="audio_timing_failed">Tiderna i ljudet i ”%1$s” kunde inte kontrolleras (%2$s) – klippet spelas utan ljud.</string>

@@ -239,4 +239,225 @@ class K75RealPlaybackTest {
         assertSame(player, p.player)
         assertTrue(p.handoffView.phase.final)
     }
+
+    private fun playbackField(name: String) =
+        ProgramPlayback::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+    private fun ProgramPlayback.task() = playbackField("deferredPlay").get(this) as Runnable?
+
+    private fun ProgramPlayback.pendingTask(): Runnable {
+        assertTrue(startPending)
+        assertFalse(player.playWhenReady)
+        return task()!!
+    }
+
+    private fun ProgramPlayback.assertStopped() {
+        assertFalse(startPending)
+        assertFalse(wantsPlayback)
+        assertFalse(player.playWhenReady)
+        assertNull(task())
+    }
+
+    private fun ProgramPlayback.assertStarted() {
+        assertFalse(startPending)
+        assertTrue(player.playWhenReady)
+        assertNull(task())
+    }
+
+    private fun ProgramPlayback.preparedTime() = playbackField("preparedAt").getLong(this)
+
+    private fun ProgramPlayback.atAge(ms: Long) {
+        val delta = preparedTime() + ms - android.os.SystemClock.elapsedRealtime()
+        assertTrue(delta >= 0)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(delta))
+        assertEquals(ms, android.os.SystemClock.elapsedRealtime() - preparedTime())
+    }
+
+    private fun ProgramPlayback.assertStallInputs() {
+        assertTrue(hasContent)
+        assertTrue(preparedTime() > 0L)
+        assertFalse(player.playWhenReady)
+        assertFalse(playbackField("renderedFirstFrame").getBoolean(this))
+        assertFalse(frameShown)
+        assertEquals(androidx.media3.common.Player.STATE_BUFFERING, player.playbackState)
+        assertFalse(player.isLoading)
+        assertFalse(se.gendut.klipp.engine.mix.MixPreview.anyWaiting)
+    }
+
+    @Test fun staleStartReplacesOnlyAtTheDeadline() {
+        val p = withFiles(0.5)
+        val original = p.player
+        val prepared = p.preparedTime()
+
+        p.atAge(1499)
+        p.assertStallInputs()
+        assertNull(p.start(1.0))
+        assertSame(original, p.player)
+        assertEquals(prepared, p.preparedTime())
+        val old = p.pendingTask()
+        val listener = playbackField("listener").get(p) as androidx.media3.common.Player.Listener
+
+        p.atAge(1500)
+        p.assertStallInputs()
+        assertNull(p.start(1.25))
+        val replacement = p.player
+        val replacementPrepared = p.preparedTime()
+        assertNotSame(original, replacement)
+        assertEquals(android.os.SystemClock.elapsedRealtime(), replacementPrepared)
+        assertEquals(1.25, p.positionSec, 0.002)
+        val current = p.pendingTask()
+
+        old.run()
+        listener.onRenderedFirstFrame()
+        assertFalse(p.frameShown)
+        assertSame(current, p.pendingTask())
+
+        assertNull(p.start(1.0))
+        assertSame(replacement, p.player)
+        assertEquals(replacementPrepared, p.preparedTime())
+        p.pendingTask().run()
+        p.assertStarted()
+    }
+
+    @Test fun aShownFramePreventsTheRebuild() {
+        val p = withFiles()
+        val original = p.player
+        p.atAge(1500)
+        p.assertStallInputs()
+        val prepared = p.preparedTime()
+        (playbackField("listener").get(p) as androidx.media3.common.Player.Listener).onRenderedFirstFrame()
+        assertTrue(p.frameShown)
+
+        assertNull(p.start(1.0))
+
+        assertSame(original, p.player)
+        assertEquals(prepared, p.preparedTime())
+        p.assertStarted()
+    }
+
+    @Test fun theDeferredStartPlays() {
+        val p = withFiles()
+        assertNull(p.start(1.0))
+        p.pendingTask().run()
+        p.assertStarted()
+    }
+
+    @Test fun pauseMakesTheOldStartHarmless() {
+        val p = withFiles()
+        assertNull(p.start(1.0))
+        val old = p.pendingTask()
+        p.pause(1.0)
+        old.run()
+        p.assertStopped()
+    }
+
+    @Test fun aReplacedStartCannotTouchTheNewOne() {
+        val p = withFiles()
+        assertNull(p.start(1.0))
+        val old = p.pendingTask()
+        p.pause(1.0)
+        assertNull(p.start(1.0))
+        val current = p.pendingTask()
+        assertNotSame(old, current)
+
+        old.run()
+        assertSame(current, p.pendingTask())
+
+        current.run()
+        p.assertStarted()
+    }
+
+    @Test fun reloadReplacesThePendingStart() {
+        val p = withFiles()
+        assertNull(p.start(1.0))
+        val old = p.pendingTask()
+        assertNull(p.reload(1.0))
+        val current = p.pendingTask()
+        assertNotSame(old, current)
+
+        old.run()
+        assertSame(current, p.pendingTask())
+
+        current.run()
+        p.assertStarted()
+    }
+
+    @Test fun aStartCallbackAfterReleaseDoesNothing() {
+        fix.k75Open("film", fix.k75Files())
+        val p = ProgramPlayback(fix.context)
+        assertNull(p.show(1.0))
+        assertNull(p.start(1.0))
+        val old = p.pendingTask()
+        p.release()
+        old.run()
+        p.assertStopped()
+    }
+
+    @Test fun anAlreadyRenderedFrameStartsAtOnce() {
+        val p = withFiles()
+        playbackField("renderedFirstFrame").setBoolean(p, true)
+        assertNull(p.start(1.0))
+        p.assertStarted()
+    }
+
+    @Test fun noExpectedVideoStartsAtOnce() {
+        val p = withFiles()
+        playbackField("videoExpected").setBoolean(p, false)
+        assertNull(p.start(1.0))
+        p.assertStarted()
+    }
+
+    private fun releasedPlayback(): ProgramPlayback {
+        fix.k75Open("film", fix.k75Files())
+        val p = ProgramPlayback(fix.context)
+        try { assertNull(p.show(1.0)) } finally { p.release() }
+        return p
+    }
+
+    private fun afterRelease(action: (ProgramPlayback) -> Unit) {
+        val p = releasedPlayback()
+        val cover = se.gendut.klipp.engine.Occlusion
+        // A replacement player may already have hidden the same numbered clip.
+        cover.hide(100L, 1000L)
+        try {
+            action(p)
+            assertTrue("late action cleared the new player's cover", cover.hidden(100L, 1001L))
+            p.assertStopped()
+        } finally { cover.clear() }
+    }
+
+    @Test fun lateStartKeepsTheNextPlayersCover() = afterRelease { it.start(1.0) }
+    @Test fun lateSeekKeepsTheNextPlayersCover() = afterRelease { it.seek(1.5) }
+    @Test fun latePauseKeepsTheNextPlayersCover() = afterRelease { it.pause(1.0) }
+
+    @Test fun lateReloadDoesNotBuildAnotherComposition() {
+        val p = releasedPlayback()
+        val generation = playbackField("compositionGen")
+        val before = generation.getInt(p)
+        assertNull(p.reload(1.0))
+        assertEquals(before, generation.getInt(p))
+    }
+
+    @Test fun lateUpdateDoesNotResolveProjectFiles() {
+        val p = releasedPlayback()
+        assertNull(p.update(fix.controller.snapshot, { error("released player asked for $it") }, 1.0, force = true))
+    }
+
+    @Test fun lateScrubCannotWaitForAnotherFrame() = afterRelease { p ->
+        val before = p.handoffView
+        assertEquals(before.request, p.scrubSeek(2.0))
+        assertEquals(before, p.handoffView)
+        assertTrue(p.handoffView.phase.final)
+    }
+
+    @Test fun repeatedReleaseAndLateSurfaceLeaveThePlayerClosed() = afterRelease { p ->
+        val generation = playbackField("compositionGen")
+        val before = generation.getInt(p)
+        p.release()
+        p.onSurfaceAttached(1.0)
+        p.onSurfaceAttached(1.0)
+        p.endDrag()
+        p.redraw()
+        assertEquals(before, generation.getInt(p))
+    }
 }

@@ -1,7 +1,14 @@
 package se.gendut.klipp
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.media3.common.MimeTypes
+import se.gendut.klipp.engine.ExportSettings
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -44,6 +51,161 @@ class K75AppSettingsTest {
         app.show(state)
         app.click("appSettings")
         app.click("set:cat:$name")
+    }
+
+
+    @Test fun startupAppliesStoredPreferencesAndSurvivesRemovedOptions() {
+        val prefs = ctx.getSharedPreferences("klipp", 0)
+        prefs.edit().remove("base").remove("accent").remove("waveDetail").apply()
+        AppPrefs.apply(ctx)
+        assertEquals(Base.DARK, K.base)
+        assertEquals(Accent.LIME, K.accent)
+        assertEquals(WaveDetail.NORMAL, WaveDetail.current)
+        val scale = UiLook.SCALES.last()
+        prefs.edit().putString("base", "GRAPHITE").putString("accent", "CYAN").putString("waveDetail", "MAX")
+            .putFloat("uiScale", scale).putBoolean("immersive", true).putBoolean("haptics", false)
+            .putInt("accentSeed", 0x00123456).apply()
+        AppPrefs.apply(ctx)
+        assertEquals(Base.GRAPHITE, K.base)
+        assertEquals(Accent.CYAN, K.accent)
+        assertEquals(WaveDetail.MAX, WaveDetail.current)
+        assertEquals(0xFF123456.toInt(), K.customSeed)
+        assertEquals(scale, UiLook.scale, 0f)
+        assertTrue(UiLook.immersive)
+        assertFalse(Haptics.enabled)
+        prefs.edit().putString("base", "gone").putString("accent", "gone").putString("waveDetail", "gone").apply()
+        AppPrefs.apply(ctx)
+        assertEquals(Base.DARK, K.base)
+        assertEquals(Accent.LIME, K.accent)
+        assertEquals(WaveDetail.NORMAL, WaveDetail.current)
+        assertEquals(scale, UiLook.scale, 0f)
+    }
+
+    @Test fun trackerPreferencesAreReadIndependentlyOfTransientWindowSettings() {
+        val tracker = se.gendut.klipp.engine.WindowTracker
+        val oldDensity = tracker.density
+        val oldFaces = tracker.faces
+        val oldSize = tracker.followSize
+        try {
+            assertEquals(1f, AppPrefs.trackDensity(ctx), 0f)
+            assertFalse(AppPrefs.trackFaces(ctx))
+            assertTrue(AppPrefs.trackFollowSize(ctx))
+            AppPrefs.setTrackDensity(ctx, 1.5f)
+            AppPrefs.setTrackFaces(ctx, true)
+            AppPrefs.setTrackFollowSize(ctx, false)
+            assertEquals(1.5f, tracker.density, 0f)
+            assertTrue(tracker.faces)
+            assertFalse(tracker.followSize)
+            tracker.faces = false
+            tracker.followSize = true
+            tracker.density = 1f
+            assertEquals(1.5f, AppPrefs.trackDensity(ctx), 0f)
+            assertTrue(AppPrefs.trackFaces(ctx))
+            assertFalse(AppPrefs.trackFollowSize(ctx))
+        } finally {
+            tracker.density = oldDensity
+            tracker.faces = oldFaces
+            tracker.followSize = oldSize
+        }
+    }
+
+    private fun faceSettings(block: () -> Unit) {
+        val prefs = ctx.getSharedPreferences("klipp", 0)
+        val mode = prefs.getString("faceCompute", null)
+        val failure = prefs.getString("faceGpuFailed", null)
+        val last = org.robolectric.util.ReflectionHelpers.getStaticField<androidx.compose.runtime.MutableState<FaceCompute.Report?>>(
+            FaceCompute::class.java, "last\$delegate")
+        val previous = last.value
+        try {
+            FaceCompute.setMode(ctx, FaceCompute.Mode.AUTO)
+            last.value = null
+            page("pipeline")
+            block()
+        } finally {
+            last.value = previous
+            prefs.edit().putString("faceCompute", mode).putString("faceGpuFailed", failure).apply()
+            FaceCompute.init(ctx)
+        }
+    }
+
+    @Test fun faceDiagnosticsGiveTimePerFrameAndNeverReuseAnEarlierSuccess() = faceSettings {
+        val info = rule.onNodeWithTag("set:faceInfo")
+        fun report(path: FaceCompute.Path, outcome: String = "done", frames: Int = 4, calls: Int = 8, fallback: String? = null) {
+            val stats = FaceCompute.Run(path)
+            stats.frames.set(frames)
+            stats.calls.set(calls)
+            if (calls > 0) stats.callNs.set(18_000_000L)
+            rule.runOnIdle { FaceCompute.report(stats, fallback, System.nanoTime(), outcome) }
+            app.settle()
+        }
+        fun check(path: Int, ms: Int) {
+            info.assertTextContains(ctx.getString(R.string.settings_face_last, ctx.getString(path), 4, ms), substring = true)
+        }
+        report(FaceCompute.Path.GPU)
+        check(R.string.settings_face_path_gpu, 5)
+        report(FaceCompute.Path.CPU, fallback = "delegate")
+        check(R.string.settings_face_path_cpu_fallback, 5)
+        report(FaceCompute.Path.YUNET, calls = 0)
+        check(R.string.settings_face_path_yunet, 0)
+        report(FaceCompute.Path.CPU)
+        check(R.string.settings_face_path_cpu, 5)
+        report(FaceCompute.Path.CPU, outcome = "cancelled")
+        info.assertTextEquals(ctx.getString(R.string.settings_face_note))
+        report(FaceCompute.Path.GPU)
+        check(R.string.settings_face_path_gpu, 5)
+        report(FaceCompute.Path.GPU, frames = 0, calls = 0)
+        info.assertTextEquals(ctx.getString(R.string.settings_face_note))
+    }
+
+    @Test fun retryClearsRememberedGpuFailureAndEnablesAutomaticAnalysis() = faceSettings {
+        rule.runOnIdle {
+            FaceCompute.gpuFailed(ctx, FaceCompute.GpuFailure("run", IllegalStateException("gpu unavailable")))
+            FaceCompute.init(ctx)
+        }
+        app.settle()
+        assertFalse(FaceCompute.gpuFirst())
+        val why = checkNotNull(FaceCompute.gpuFailure)
+        rule.onNodeWithTag("set:faceInfo").assertTextContains(ctx.getString(R.string.settings_face_gpu_off, why), substring = true)
+        app.reach("set:faceRetry")
+        FaceCompute.init(ctx)
+        assertTrue(FaceCompute.gpuFirst())
+        assertFalse(app.shown("set:faceRetry"))
+        app.choose("set:faceCompute", "faceCpu")
+        FaceCompute.init(ctx)
+        assertEquals(FaceCompute.Mode.CPU, FaceCompute.mode)
+        assertFalse(FaceCompute.gpuFirst())
+        assertFalse(app.shown("set:faceRetry"))
+    }
+
+    @Test fun guideTabsReplaceTheirSectionsInSettings() {
+        page("grading")
+        val titles = listOf(R.string.guide_step1_title, R.string.guide_film1_title, R.string.guide_lut1_title, R.string.guide_tip1_title)
+        for ((index, count) in listOf(5, 2, 2, 3).withIndex()) {
+            if (index != 0) app.reach("guide:tab$index")
+            rule.onAllNodesWithTag("guide:item").assertCountEquals(count)
+            rule.onNodeWithText(ctx.getString(titles[index])).assertExists()
+            if (index > 0) rule.onNodeWithText(ctx.getString(titles[index - 1])).assertDoesNotExist()
+        }
+    }
+
+    @Test fun draggingTheHueSavesTheReleasedPosition() {
+        page("appearance")
+        app.reach("accent:CUSTOM")
+        val hue = rule.onNodeWithTag("accent:hue").performScrollTo()
+        hue.performTouchInput { click(percentOffset(0.75f, 0.5f)) }
+        app.settle()
+        val atEnd = AppPrefs.customSeed(ctx)
+        hue.performTouchInput { click(percentOffset(0.1f, 0.5f)) }
+        app.settle()
+        assertNotEquals(atEnd, AppPrefs.customSeed(ctx))
+        hue.performTouchInput {
+            down(percentOffset(0.1f, 0.5f))
+            moveTo(percentOffset(0.75f, 0.5f))
+            up()
+        }
+        app.settle()
+        assertEquals(atEnd, AppPrefs.customSeed(ctx))
+        assertEquals(atEnd, K.customSeed)
     }
 
     @Test fun timelineDefaultsApplyAtOnceAndAreKept() {
@@ -186,5 +348,29 @@ class K75AppSettingsTest {
         app.reach("set:showTips")
         assertFalse(AppPrefs.tipSeen(ctx, TIPS.first().first))
         assertTrue(app.shown("set:tipsBack"))
+    }
+
+    private fun seed(): ExportSettings {
+        ExportSettings.save(ctx, null, ExportSettings().copy(codec = MimeTypes.VIDEO_H264,
+            hdr = false, hlg = false, cbr = false, highProfile = true))
+        return ExportSettings.load(ctx, null)
+    }
+
+    private fun press(vararg tags: String) {
+        val actions = tags.map { tag ->
+            checkNotNull(rule.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        }
+        rule.runOnUiThread { actions.forEach { check(it()) } }
+        rule.waitForIdle()
+    }
+
+    @Test fun exportDefaultsKeepBothChoicesAndRevert() {
+        val base = seed()
+        page("export")
+        app.reach("expTab:1")
+        press("exp:cbr", "exp:baseline")
+        assertEquals(base.copy(cbr = true, highProfile = false), ExportSettings.load(ctx, null))
+        press("exp:vbr", "exp:high")
+        assertEquals(base, ExportSettings.load(ctx, null))
     }
 }

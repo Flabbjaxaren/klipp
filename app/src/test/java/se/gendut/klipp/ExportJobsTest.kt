@@ -5,7 +5,9 @@ import android.os.Looper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +21,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.ExportAttempts
+import se.gendut.klipp.engine.ExportSettings
+import se.gendut.klipp.engine.SdEncoder
 import se.gendut.klipp.engine.BackgroundWork
 import se.gendut.klipp.engine.ExportGuard
 import se.gendut.klipp.engine.ExportJobs
@@ -413,6 +418,387 @@ class ExportJobsTest {
             assertFalse("once", tp.takeFailure(7))
         } finally {
             latch.enabled = false
+        }
+    }
+
+    private fun idle() = Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+    private fun stages(film: (Int?) -> Unit) {
+        ExportJobs.checking(42)
+        ExportJobs.mixing(77)
+        film(88)
+        idle()
+    }
+
+    @Test fun repeatedStagesKeepTheLatestValues() {
+        startAndRun("Upprepa", { _, _ -> awaitCancellation() })
+        val film = ExportJobs.filmProgress()
+        repeat(2) { ExportJobs.checking(42); ExportJobs.mixing(77) }
+        idle()
+        assertEquals(42, ExportJobs.status?.checking)
+        assertEquals(77, ExportJobs.status?.mixing)
+        repeat(2) { film(88) }
+        assertEquals(88, ExportJobs.status?.film)
+        assertNull(ExportJobs.status?.checking)
+        assertNull(ExportJobs.status?.mixing)
+    }
+
+    @Test fun aDeniedJobsStagesCannotReachTheNext() {
+        assertTrue(ExportJobs.start(c, "Nekad") { _, _ -> Result.success(file) })
+        ExportJobs.denied(asked.last(), SecurityException("nej"))
+        val film = ExportJobs.filmProgress()
+        ExportJobs.checking(42)
+        ExportJobs.mixing(77)
+        startAndRun("Nästa", { _, _ -> awaitCancellation() })
+        val next = ExportJobs.status
+        film(88)
+        idle()
+        assertEquals(next, ExportJobs.status)
+    }
+
+    @Test fun stagesDuringACancelAndAfterItChangeNothing() {
+        val cleanup = CompletableDeferred<Unit>()
+        lateinit var progress: (Int) -> Unit
+        startAndRun("Stoppas", { _, p ->
+            progress = p
+            try { awaitCancellation() }
+            finally { withContext(NonCancellable) { cleanup.await() } }
+        })
+        val film = ExportJobs.filmProgress()
+        try {
+            ExportJobs.cancel(ExportJobs.Reason.USER)
+            val stopping = ExportJobs.status
+            assertEquals(Phase.RUNNING, stopping?.phase)
+            ExportJobs.cancel(ExportJobs.Reason.TIMEOUT)
+            progress(90)
+            stages(film)
+            assertEquals(stopping, ExportJobs.status)
+        } finally {
+            cleanup.complete(Unit)
+        }
+        val end = ExportJobs.status
+        assertEquals(Phase.CANCELLED, end?.phase)
+        assertEquals(ExportJobs.Reason.USER, end?.reason)
+        stages(film)
+        assertEquals(end, ExportJobs.status)
+    }
+
+    @Test fun delayedStagesCannotReviveAnUnwatchedEnd() {
+        ExportJobs.watching = false
+        val gate = CompletableDeferred<Unit>()
+        startAndRun("Osedd", { _, _ -> gate.await(); Result.success(file) })
+        val film = ExportJobs.filmProgress()
+        ExportJobs.checking(42)
+        ExportJobs.mixing(77)
+        gate.complete(Unit)
+        assertNull(ExportJobs.status)
+        val last = ExportJobs.last
+        val notice = ExportGuard.notice
+        assertEquals(Phase.SAVED, last?.phase)
+        assertEquals(file, notice?.fileUri)
+        film(88)
+        idle()
+        assertNull(ExportJobs.status)
+        assertEquals(last, ExportJobs.last)
+        assertEquals(notice, ExportGuard.notice)
+    }
+
+    @Test fun anUnwatchedCancelBeforeServiceStaysCleared() {
+        ExportJobs.watching = false
+        assertTrue(ExportJobs.start(c, "Tidigt") { _, _ -> Result.success(file) })
+        val id = asked.last()
+        val film = ExportJobs.filmProgress()
+        ExportJobs.checking(42)
+        ExportJobs.mixing(77)
+        ExportJobs.cancel(ExportJobs.Reason.USER)
+        film(88)
+        idle()
+        assertNull(ExportJobs.status)
+        assertEquals(id, ExportJobs.last?.id)
+        assertEquals(Phase.CANCELLED, ExportJobs.last?.phase)
+        assertFalse(ExportJobs.run(c, id, scope) {})
+    }
+
+    @Test fun lateServiceRepliesAndAcknowledgementsDoNotConsumeAnotherStart() {
+        val early = ExportJobs.filmProgress()
+        ExportJobs.checking(10)
+        ExportJobs.mixing(20)
+        ExportJobs.ack(0)
+        assertTrue(ExportJobs.start(c, "Första") { _, _ -> awaitCancellation() })
+        val first = asked.last()
+        ExportJobs.cancel(ExportJobs.Reason.USER)
+        ExportJobs.denied(first, SecurityException("late"))
+        assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+        assertTrue(ExportJobs.start(c, "Andra") { _, _ -> Result.success(file) })
+        val second = asked.last()
+        ExportJobs.denied(first, SecurityException("late"))
+        ExportJobs.ack(first)
+        ExportJobs.ack(second)
+        assertEquals(Phase.STARTING, ExportJobs.status?.phase)
+        assertEquals(second, ExportJobs.status?.id)
+        assertTrue(ExportJobs.run(c, second, scope) {})
+        early(88)
+        idle()
+        assertEquals(Phase.SAVED, ExportJobs.status?.phase)
+        assertNull(ExportJobs.status?.film)
+        ExportJobs.ack(second)
+        assertNull(ExportJobs.status)
+    }
+
+    private val main = CoroutineScope(Dispatchers.Main.immediate)
+
+    private fun go(
+        work: se.gendut.klipp.engine.ExportWork,
+        mime: String? = null,
+        s: CoroutineScope = main,
+        onEnd: () -> Unit = {},
+    ) {
+        assertTrue(ExportJobs.start(c, "x", mime, work))
+        assertTrue(ExportJobs.run(c, asked.last(), s, onEnd))
+    }
+
+    @Test fun cancelledScopeEndsWithoutWork() {
+        var ran = false
+        var ends = 0
+        val dead = CoroutineScope(Dispatchers.Main.immediate + kotlinx.coroutines.Job().apply { cancel() })
+        go({ _, _ -> ran = true; Result.success(file) }, s = dead) { ends++ }
+        idle()
+        assertFalse(ran)
+        assertEquals(1, ends)
+        assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+        assertEquals(ExportJobs.Reason.SERVICE_STOPPED, ExportJobs.status?.reason)
+        assertFalse(BackgroundWork.exporting)
+        assertNull(peekMark())
+        go({ _, _ -> Result.success(file) })
+        assertEquals(Phase.SAVED, ExportJobs.status?.phase)
+    }
+
+    @Test fun cancelBeforeFirstSuspensionIsKept() {
+        val gate = CompletableDeferred<Unit>()
+        try {
+            go({ _, _ ->
+                ExportJobs.cancel(ExportJobs.Reason.USER)
+                gate.await()
+                Result.success(file)
+            })
+            assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+            assertEquals(ExportJobs.Reason.USER, ExportJobs.status?.reason)
+        } finally {
+            gate.complete(Unit)
+        }
+    }
+
+    @Test fun jobStartedFromOnEndStaysCancellable() {
+        val gate = CompletableDeferred<Unit>()
+        var started = false
+        try {
+            go({ _, _ -> Result.success(file) }) {
+                started = ExportJobs.start(c, "b") { _, _ -> gate.await(); Result.success(file) } &&
+                    ExportJobs.run(c, asked.last(), main) {}
+            }
+            idle()
+            assertTrue(started)
+            assertEquals(Phase.RUNNING, ExportJobs.status?.phase)
+            ExportJobs.cancel(ExportJobs.Reason.USER)
+            idle()
+            assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+        } finally {
+            gate.complete(Unit)
+            idle()
+        }
+    }
+
+    @Test fun progressAfterImmediateCancelIsIgnored() {
+        var seen: Int? = null
+        go({ _, progress ->
+            ExportJobs.cancel(ExportJobs.Reason.USER)
+            progress(70)
+            seen = ExportJobs.status?.percent
+            Result.failure(kotlinx.coroutines.CancellationException())
+        })
+        assertEquals(0, seen)
+        assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+        assertEquals(ExportJobs.Reason.USER, ExportJobs.status?.reason)
+    }
+
+    @Test fun aPublishedBackgroundTakeKeepsItsMimeAndAddressEvenAfterCancel() {
+        ExportJobs.watching = false
+        go({ ctx, _ ->
+            ExportGuard.writing(ctx, file)
+            ExportGuard.published(ctx)
+            awaitCancellation()
+        }, mime = "audio/mp4")
+        ExportJobs.cancel(ExportJobs.Reason.USER)
+        idle()
+        assertNull(ExportJobs.status)
+        assertEquals(true, ExportGuard.notice?.saved)
+        assertEquals("audio/mp4", ExportGuard.notice?.fileMime)
+        assertEquals(file, ExportGuard.notice?.fileUri)
+    }
+
+    @Test fun repeatedProgressEndsMixEvenWhenVideoPercentHasNotMoved() {
+        lateinit var send: (Int) -> Unit
+        go({ _, p -> send = p; p(22); awaitCancellation() })
+        ExportJobs.mixing(76)
+        idle()
+        assertEquals(76, ExportJobs.status?.mixing)
+        send(22)
+        assertNull(ExportJobs.status?.mixing)
+        val advanced = ExportJobs.status
+        send(22)
+        assertTrue(advanced === ExportJobs.status)
+        ExportJobs.cancel(ExportJobs.Reason.USER)
+        idle()
+        val ended = ExportJobs.status
+        send(98)
+        assertTrue(ended === ExportJobs.status)
+    }
+
+    @Test fun thrownErrorWithCauseFailsOnce() {
+        var ends = 0
+        go({ _, _ -> throw IllegalStateException("outer", java.io.IOException("inner")) }) { ends++ }
+        assertEquals(Phase.FAILED, ExportJobs.status?.phase)
+        assertTrue(ExportJobs.status?.message != null)
+        assertEquals(1, ends)
+    }
+
+    private val type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+
+    private fun serve(name: String, work: se.gendut.klipp.engine.ExportWork): org.robolectric.android.controller.ServiceController<ExportService> {
+        ExportJobs.startService = realStart
+        assertTrue(ExportJobs.start(c, name, work))
+        val i = Shadows.shadowOf(c).nextStartedService
+        return Robolectric.buildService(ExportService::class.java, i).create()
+            .also { it.get().onStartCommand(i, 0, 1); idle() }
+    }
+
+    @Test fun lateTimeoutsLeaveTheWaitingExport() {
+        val a = serve("A") { _, _ -> Result.success(file) }
+        try {
+            ExportJobs.ack(ExportJobs.status!!.id)
+            assertTrue(ExportJobs.start(c, "B") { _, _ -> awaitCancellation() })
+            repeat(2) { a.get().onTimeout(1, type); idle() }
+            assertEquals("B", ExportJobs.status?.name)
+            assertEquals(Phase.STARTING, ExportJobs.status?.phase)
+        } finally { a.destroy() }
+    }
+
+    @Test fun onlyTheActiveServiceActsOnTimeout() {
+        val a = serve("A") { _, _ -> Result.success(file) }
+        ExportJobs.ack(ExportJobs.status!!.id)
+        val b = serve("B") { _, _ -> awaitCancellation() }
+        try {
+            repeat(2) { a.get().onTimeout(1, type); idle() }
+            assertEquals(Phase.RUNNING, ExportJobs.status?.phase)
+            b.get().onTimeout(99, type); idle()
+            assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+            assertEquals(ExportJobs.Reason.TIMEOUT, ExportJobs.status?.reason)
+        } finally { a.destroy(); b.destroy() }
+    }
+
+    @Test fun timeoutWaitsForCleanupBeforeTheNextExportCanRun() {
+        val gate = CompletableDeferred<Unit>()
+        val s = serve("A") { _, _ ->
+            try { awaitCancellation() }
+            finally { withContext(NonCancellable) { gate.await() } }
+        }
+        try {
+            s.get().onTimeout(1, type); idle()
+            assertFalse(ExportJobs.start(c, "early") { _, _ -> awaitCancellation() })
+            gate.complete(Unit); idle()
+            assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+            ExportJobs.ack(ExportJobs.status!!.id)
+            assertTrue(ExportJobs.start(c, "B") { _, _ -> awaitCancellation() })
+            s.get().onStartCommand(Shadows.shadowOf(c).nextStartedService, 0, 2); idle()
+            assertEquals(Phase.RUNNING, ExportJobs.status?.phase)
+            s.get().onTimeout(2, type); idle()
+            assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+        } finally { gate.complete(Unit); s.destroy() }
+    }
+
+    @Test fun timeoutHookCancelsOnlyTheRunningExport() {
+        val latch = se.gendut.klipp.engine.ExportLatch
+        val old = latch.enabled
+        val service = serve("Timeout") { _, _ -> awaitCancellation() }
+        try {
+            assertEquals(Phase.RUNNING, ExportJobs.status?.phase)
+            latch.enabled = true
+            se.gendut.klipp.engine.ExportTestPoints.timeout()
+            idle()
+            assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+            assertEquals(ExportJobs.Reason.TIMEOUT, ExportJobs.status?.reason)
+        } finally {
+            latch.enabled = old
+            service.destroy()
+        }
+    }
+
+    @Test fun noRetryOnFullDiskEvenWhenTheEncoderWrapsTheCause() {
+        val error = K75ExportingEncoder.codecError(androidx.media3.transformer.ExportException.ERROR_CODE_ENCODING_FAILED,
+            IllegalStateException("muxer", java.io.IOException("write failed: ENOSPC")))
+        assertTrue(ExportAttempts.videoFailed(error))
+        assertFalse(SdEncoder.retryOrdinary(error))
+        var attempts = 0
+        val result = kotlinx.coroutines.runBlocking {
+            ExportAttempts.run(ExportSettings(), tenBit = true, anyHdr = true) {
+                attempts++
+                Result.failure<Uri>(error)
+            }
+        }
+        assertEquals(1, attempts)
+        assertFalse(result.eightBit)
+        assertFalse(result.usedAlternateTone)
+        assertEquals(error, result.result.exceptionOrNull())
+        go({ _, _ -> Result.failure(error) })
+        assertEquals(Phase.FAILED, ExportJobs.status?.phase)
+        assertEquals(Str.t(R.string.projectcontroller_out_of_space), ExportJobs.status?.message)
+        assertFalse(ExportAttempts.videoFailed(K75ExportingEncoder.readError()))
+    }
+
+    @Test fun failureWithNoMessageCannotReuseThePreviousFailure() {
+        ExportJobs.watching = false
+        go({ _, _ -> Result.failure(java.io.IOException("previous")) })
+        assertEquals("previous", ExportGuard.notice?.failure)
+        go({ _, _ -> Result.failure(java.io.IOException()) })
+        assertEquals(Phase.FAILED, ExportJobs.last?.phase)
+        assertEquals(asked.last(), ExportJobs.last?.id)
+        assertEquals("", ExportGuard.notice?.failure)
+        assertEquals(ExportGuard.Notice("x", false, failure = ""), ExportGuard.interrupted(c))
+        assertEquals("", ExportAttempts.failureText(null))
+    }
+
+    @Test fun returnedCancellationWithoutAnExplicitReasonIsAServiceStop() {
+        go({ _, _ -> Result.failure(kotlinx.coroutines.CancellationException("service stopped")) })
+        assertEquals(Phase.CANCELLED, ExportJobs.status?.phase)
+        assertEquals(ExportJobs.Reason.SERVICE_STOPPED, ExportJobs.status?.reason)
+        assertNull(ExportJobs.status?.uri)
+        assertFalse(BackgroundWork.exporting)
+    }
+
+    @Test fun lateErrorAfterPublicationKeepsTheActualMovieAddressAndDetail() {
+        val address = Uri.parse("content://media/external/video/media/712")
+        val owner = se.gendut.klipp.engine.Exporter::class.java
+        val old = se.gendut.klipp.engine.Exporter.lastResult
+        ExportJobs.watching = false
+        try {
+            org.robolectric.util.ReflectionHelpers.setStaticField(owner, "lastResult", "published on card")
+            go({ ctx, _ ->
+                ExportGuard.writing(ctx, address)
+                ExportGuard.published(ctx)
+                Result.failure(java.io.IOException("late failure"))
+            })
+            assertEquals(Phase.SAVED, ExportJobs.last?.phase)
+            assertEquals(asked.last(), ExportJobs.last?.id)
+            assertEquals(address, ExportJobs.last?.uri)
+            assertNull(ExportJobs.status)
+            val notice = ExportGuard.interrupted(c)
+            assertEquals(true, notice?.saved)
+            assertEquals(address, notice?.fileUri)
+            assertEquals("video/mp4", notice?.fileMime)
+            assertEquals("published on card", notice?.detail)
+            assertNull(notice?.failure)
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setStaticField(owner, "lastResult", old)
         }
     }
 }

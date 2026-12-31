@@ -1,5 +1,8 @@
 package se.gendut.klipp.engine.mix
 
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -96,5 +99,85 @@ class NativeDspTest {
         d.close(); d.close()
         assertEquals(1, f.calls.count { it == "free" })
         try { d.process(FloatArray(2), 1); fail("used after close") } catch (e: IllegalStateException) {}
+    }
+
+    @Test fun latencyBounds() {
+        for (n in listOf(-1, 0, 480_000, 480_001)) {
+            val f = Fake()
+            val x = object : NativeFx by f { override fun latency(fx: Long, rate: Int) = n }
+            if (n in 0..480_000) NativeDsp.of(echo, st, x)!!.use { assertEquals(n, it.latency) }
+            else assertThrows(IllegalStateException::class.java) { NativeDsp.of(echo, st, x) }
+            assertEquals(1, f.calls.count { it == "free" })
+        }
+    }
+
+    @Test fun channelCounts() {
+        for (c in 1..2) NativeDsp.of(echo, TrackFormat(48000, c), Fake())!!.close()
+        for (c in listOf(3, 8)) {
+            val f = Fake()
+            assertThrows(IllegalArgumentException::class.java) { NativeDsp.of(echo, TrackFormat(48000, c), f) }
+            assertTrue(f.calls.isEmpty())
+        }
+    }
+
+    @Test fun cleanupKeepsPrimaryError() {
+        val first = IllegalStateException("latency")
+        val second = IllegalStateException("free")
+        val x = object : NativeFx by Fake() {
+            override fun latency(fx: Long, rate: Int): Int = throw first
+            override fun free(fx: Long): Unit = throw second
+        }
+        val e = assertThrows(IllegalStateException::class.java) { NativeDsp.of(echo, st, x) }
+        assertSame(first, e)
+        assertSame(second, e.suppressed.single())
+    }
+
+    @Test fun failedFreeIsNotRepeatedAndClosedRejectsSet() {
+        var frees = 0
+        var access = 0
+        val x = object : NativeFx by Fake() {
+            override fun free(fx: Long) { frees++; error("free") }
+            override fun get(fx: Long, index: Int, param: String): Double { access++; return 50.0 }
+            override fun set(fx: Long, index: Int, param: String, value: Double): Boolean { access++; return true }
+        }
+        val d = NativeDsp.of(echo, st, x)!!
+        assertThrows(IllegalStateException::class.java) { d.close() }
+        d.close()
+        assertThrows(IllegalStateException::class.java) { d.setParam(2, "feedback", 1f) }
+        assertEquals(1, frees)
+        assertEquals(0, access)
+    }
+
+    @Test fun rejectedOrFailedSetLeavesAudio() {
+        for (throws in listOf(false, true)) {
+            val f = Fake()
+            val x = object : NativeFx by f {
+                override fun set(fx: Long, index: Int, param: String, value: Double): Boolean =
+                    if (throws) error("set") else false
+                override fun process(fx: Long, buf: ByteBuffer, frames: Int, channels: Int, rate: Int): Boolean {
+                    val b = buf.asFloatBuffer()
+                    val g = f.params.getValue(2 to "feedback").toFloat() / 25f
+                    for (i in 0 until frames * channels) b.put(i, b.get(i) * g)
+                    return true
+                }
+            }
+            NativeDsp.of(echo, st, x)!!.use { d ->
+                if (throws) assertThrows(IllegalStateException::class.java) { d.setParam(2, "feedback", 1f) }
+                else assertNull(d.setParam(2, "feedback", 1f))
+                val a = floatArrayOf(1f, 2f)
+                d.process(a, 1)
+                assertArrayEquals(floatArrayOf(2f, 4f), a, 0f)
+            }
+        }
+    }
+
+    @Test fun emptyBlockDoesNotStartChain() {
+        val f = Fake()
+        NativeDsp.of(echo, st, f)!!.use { d ->
+            d.process(FloatArray(0), 0)
+            assertTrue("reset" !in f.calls)
+            d.process(FloatArray(2), 1)
+            assertEquals(listOf("reset", "process 1×2@48000"), f.calls.takeLast(2))
+        }
     }
 }

@@ -175,11 +175,12 @@ internal object Rraw : RawLib {
     }
 
     override fun audio(h: Long): Pair<ShortArray, Long>? {
+        val source = open[h] ?: return null
         val t0 = LongArray(1)
         val pcm = runCatching { nativeAudio(h, t0) }.getOrNull() ?: return null
         if (pcm.isEmpty()) return null
         // the AUDI blocks where their times put them (a block the recorder dropped leaves its silence, A15-F18)
-        val info = open[h]?.info?.let { JSONObject(it) } ?: return pcm to t0[0]
+        val info = JSONObject(source.info)
         val blocks = runCatching { nativeAudioBlocks(h) }.getOrNull() ?: return pcm to t0[0]
         return RawSound.place(pcm, blocks, info.optInt("audioRate"), info.optInt("audioChannels")) to t0[0]
     }

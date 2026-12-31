@@ -37,7 +37,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -68,6 +67,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import se.gendut.klipp.engine.Overlay
 import se.gendut.klipp.engine.OverlayItem
@@ -229,19 +229,22 @@ private fun TemplateRow(t: TitleTemplate, anim: TitleAnim, selected: Boolean, mo
     }
 }
 
+/** The two visible fields edit only their own lines. The renderer also uses the rest,
+ * for instance when changing from free text to a lower third. */
+private fun List<String>.withLine(i: Int, text: String): List<String> =
+    if (i == 1 && text.isEmpty() && size <= 2) take(1)
+    else List(maxOf(size, i + 1)) { if (it == i) text else getOrElse(it) { "" } }
+
 /** Text fields for the title's lines, by template. */
 @Composable
 private fun TitleFields(template: TitleTemplate, lines: List<String>, placeholders: List<String> = emptyList(), onChange: (List<String>) -> Unit) {
     fun at(i: Int) = lines.getOrElse(i) { "" }
     fun ph(i: Int) = placeholders.getOrNull(i)
     when (template) {
-        TitleTemplate.LOWER_THIRD -> {
-            TextInput(stringResource(R.string.titleui_field_name), at(0), Modifier.testTag("titleField:0"), placeholder = ph(0)) { onChange(listOf(it, at(1))) }
-            TextInput(stringResource(R.string.titleui_field_role), at(1), Modifier.testTag("titleField:1"), placeholder = ph(1)) { onChange(listOf(at(0), it)) }
-        }
-        TitleTemplate.CHAPTER -> {
-            TextInput(stringResource(R.string.titleui_field_heading), at(0), Modifier.testTag("titleField:0"), placeholder = ph(0)) { onChange(listOf(it, at(1))) }
-            TextInput(stringResource(R.string.titleui_field_sub), at(1), Modifier.testTag("titleField:1"), placeholder = ph(1)) { onChange(listOf(at(0), it)) }
+        TitleTemplate.LOWER_THIRD, TitleTemplate.CHAPTER -> {
+            val name = template == TitleTemplate.LOWER_THIRD
+            TextInput(stringResource(if (name) R.string.titleui_field_name else R.string.titleui_field_heading), at(0), Modifier.testTag("titleField:0"), placeholder = ph(0)) { onChange(lines.withLine(0, it)) }
+            TextInput(stringResource(if (name) R.string.titleui_field_role else R.string.titleui_field_sub), at(1), Modifier.testTag("titleField:1"), placeholder = ph(1)) { onChange(lines.withLine(1, it)) }
         }
         TitleTemplate.ROLL, TitleTemplate.FREE -> {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
@@ -311,20 +314,54 @@ internal fun TitleNew(state: EditorState, timing: Boolean = false) {
     }
 }
 
+/** A touch started on the previous film must not be handed to the new film's buttons. */
+@Composable
+private fun TitleProjectScope(state: EditorState, backend: PropsBackend?, content: @Composable (() -> Boolean) -> Unit) {
+    val controller = backend as? se.gendut.klipp.engine.ProjectController
+    val epoch = controller?.snapshotEpoch
+    key(controller, epoch) {
+        content {
+            controller == null || (state.props === controller && controller.projectEpoch == epoch && controller.switching == 0)
+        }
+    }
+}
+
+@Composable
+internal fun TitleAddAction(state: EditorState, backend: PropsBackend, simple: Boolean, onDone: () -> Unit,
+    button: @Composable (() -> Unit) -> Unit,
+) {
+    TitleProjectScope(state, backend) { current ->
+        val haptics = rememberHaptics()
+        val panel = androidx.compose.runtime.rememberCoroutineScope()
+        button add@{
+            if (!current()) return@add
+            haptics.confirm()
+            val d = state.titleDraft
+            val lines = d.lines
+            val at = state.playhead
+            val length = if (simple) d.simpleLength else null
+            val span = length?.span(state, at)
+            val text = if (simple) lines.joinToString("\n").trim('\n').ifBlank { Str.t(R.string.titleui_title) } else d.shownText()
+            fun draftLook() = if (simple) d.simpleStyle.look else newTitleLook(d.template, d.anim)
+            val look = draftLook()
+            backend.addTitle(text, span?.first ?: at, look.encode(), span?.second) {
+                // The engine can finish after the next draft has already been started.
+                if (panel.isActive && current() && d.lines == lines && look == draftLook() &&
+                    (length == null || length == d.simpleLength)) {
+                    d.lines = emptyList()
+                    onDone()
+                }
+            }
+        }
+    }
+}
+
 /** Add the title being made at the playhead – below the sheet's content, always in view. */
 @Composable
 internal fun TitleAddButton(state: EditorState, backend: PropsBackend, onEdit: () -> Unit) {
-    val haptics = rememberHaptics()
     Row(Modifier.fillMaxWidth().background(K.Surface).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        AddAtPlayhead(state, Modifier.fillMaxWidth().testTag("title:add")) {
-            haptics.confirm()
-            val d = state.titleDraft
-            // the draft and the sheet stay until the title is on the timeline: without a place for it, the reason shows
-            // in the sheet and nothing typed is lost
-            backend.addTitle(d.shownText(), state.playhead, newTitleLook(d.template, d.anim).encode()) {
-                d.lines = emptyList()
-                onEdit()
-            }
+        TitleAddAction(state, backend, simple = false, onDone = onEdit) { add ->
+            AddAtPlayhead(state, Modifier.fillMaxWidth().testTag("title:add"), onClick = add)
         }
     }
 }
@@ -332,16 +369,22 @@ internal fun TitleAddButton(state: EditorState, backend: PropsBackend, onEdit: (
 /** The titles already on the timeline: a row opens the title's properties. */
 @Composable
 internal fun TitlesOnTimeline(state: EditorState, onEdit: () -> Unit) {
-    val haptics = rememberHaptics()
-    val titles = state.clips.filter { it.kind == ClipKind.TITLE }.sortedBy { it.start }
-    for (t in titles) ListRow(formatTc(t.start), t.name, "title:row:${t.id}") {
-        haptics.tick()
-        state.playing = false
-        state.playhead = t.start
-        state.selected = t.id
-        state.inspectGroup = 0
-        state.inspecting = true
-        onEdit()
+    TitleProjectScope(state, state.props) { current ->
+        val haptics = rememberHaptics()
+        val titles = state.clips.filter { it.kind == ClipKind.TITLE }.sortedBy { it.start }
+        for (t in titles) key(t.id) {
+            ListRow(formatTc(t.start), t.name, "title:row:${t.id}") {
+                if (!current()) return@ListRow
+                val title = state.clipsById[t.id]?.takeIf { it.kind == ClipKind.TITLE } ?: return@ListRow
+                haptics.tick()
+                state.playing = false
+                state.playhead = title.start
+                state.selected = title.id
+                state.inspectGroup = 0
+                state.inspecting = true
+                onEdit()
+            }
+        }
     }
 }
 
@@ -389,7 +432,9 @@ internal fun firstCaptionsPart(state: EditorState) = if (state.captions.isNotEmp
 internal fun CaptionsPartContent(state: EditorState, backend: PropsBackend, part: CaptionsPart, onPart: (CaptionsPart) -> Unit, onEdit: () -> Unit) {
     when (part) {
         CaptionsPart.SPEECH -> {
-            (backend as? se.gendut.klipp.engine.ProjectController)?.let { AutoCaptionsCard(state, it) }
+            (backend as? se.gendut.klipp.engine.ProjectController)?.let { controller ->
+                key(controller, controller.snapshotEpoch) { AutoCaptionsCard(state, controller) }
+            }
                 ?: Text(stringResource(R.string.titleui_caps_speech_needs_project), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
             CaptionReviewRow(state, backend, CaptionsPart.SPEECH, onEdit)
             // made: the captions are shown (the generation ends with them on the timeline) – also when they replaced as
@@ -492,15 +537,40 @@ private fun AddAtPlayhead(state: EditorState, modifier: Modifier = Modifier, ena
 /** The title's part of Properties: template, animation, text, size and color – changes show in the picture immediately. */
 @Composable
 fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: Int) {
-    val scope = rememberCoroutineScope()
+    val controller = backend as? se.gendut.klipp.engine.ProjectController
+    val epoch = controller?.snapshotEpoch
+    key(backend, epoch, p.id) { TitleContent(state, p, backend, tab, controller, epoch) }
+}
+
+@Composable
+private fun TitleContent(
+    state: EditorState, p: ClipProps, backend: PropsBackend, tab: Int,
+    controller: se.gendut.klipp.engine.ProjectController?, epoch: Long?,
+) {
+    fun same() = controller?.projectEpoch == epoch
+    fun editable() = same() && (controller?.switching ?: 0) == 0
     val look = TitleLook.parse(p.titleLook)
-    fun live(l: TitleLook) = state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(titleLook = l.encode()))
-    fun commit(l: TitleLook) { backend.setTitle(p.id, look = l.encode()); state.endLiveSoon() }
+    fun preview(change: (ClipProps) -> ClipProps) {
+        if (editable()) state.setLive(change(state.live?.takeIf { it.id == p.id } ?: p))
+    }
+    val live: (TitleLook) -> Unit = { l -> preview { it.copy(titleLook = l.encode()) } }
+    val commit: ((TitleLook) -> TitleLook) -> Unit = { change ->
+        if (editable()) {
+            if (controller != null) controller.editTitleLook(p.id, change)
+            else backend.setTitle(p.id, look = change(look).encode())
+            state.endLiveSoon()
+        }
+    }
     var lines by remember(p.id) { mutableStateOf((p.title ?: "").split('\n')) }
     // text that has been typed but not yet sent to the engine
     val pending = remember(p.id) { mutableStateOf<String?>(null) }
     // (the typing on this title in this panel: its saves make one undo step together)
-    val typing = remember(p.id) { Any() }
+    val typing = remember { Any() }
+    fun flush(text: String) {
+        if (controller != null) controller.flushTitle(typing)
+        else backend.setTitle(p.id, text = text, session = typing)
+        pending.value = null
+    }
     // undo etc. from outside: follow the engine's text when nothing of our own is pending
     LaunchedEffect(p.id, p.title) {
         if (pending.value == null && lines.joinToString("\n") != (p.title ?: "")) lines = (p.title ?: "").split('\n')
@@ -509,27 +579,25 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
     LaunchedEffect(pending.value) {
         val text = pending.value ?: return@LaunchedEffect
         delay(600)
-        backend.setTitle(p.id, text = text, session = typing)
-        pending.value = null // restarts this effect – endLive gets its own coroutine
-        state.endLiveSoon()
+        flush(text)
+        if (same()) state.endLiveSoon()
     }
-    // switching clips or closing the panel before then: send what is pending instead of losing it
-    DisposableEffect(p.id) {
-        val id = p.id
+    DisposableEffect(typing) {
         onDispose {
-            pending.value?.let { text -> pending.value = null; backend.setTitle(id, text = text, session = typing) }
-            // endLive has no time to run when the panel closes – drop the live picture here
-            if (state.live?.id == id) state.live = null
+            pending.value?.let { flush(it) }
+            if (same() && state.live?.id == p.id) state.live = null
         }
     }
     when (tab) {
         0 -> {
             PanelCard(Modifier.padding(top = 10.dp)) {
             TitleFields(look.template, lines) {
+                if (!editable()) return@TitleFields
                 lines = it
                 val text = it.joinToString("\n")
                 pending.value = if (text == p.title) null else text
-                state.setLive((state.live?.takeIf { l -> l.id == p.id } ?: p).copy(title = text))
+                if (epoch != null) controller?.stageTitle(typing, p.id, epoch, pending.value)
+                preview { it.copy(title = text) }
                 if (pending.value == null) state.endLiveSoon()
             }
             }
@@ -538,7 +606,7 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
             PanelCard(Modifier.padding(top = 10.dp)) {
             SectionLabel(stringResource(R.string.titleui_template))
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (t in TitleTemplate.entries) SpringChip(t.label, look.template == t, { backend.setTitle(p.id, look = look.copy(template = t).encode()) })
+                for (t in TitleTemplate.entries) SpringChip(t.label, look.template == t, { commit { it.copy(template = t) } })
             }
             }
             // the text's look: size, color, its own opacity, font, weight, spacing
@@ -547,51 +615,35 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
                 stringResource(R.string.titleui_size), p.textSize, 8f, titleSizeMax(p.seqH),
                 // (reset: the size a new title gets – by the shorter side, or it ran off both sides of a portrait frame)
                 se.gendut.klipp.engine.titleSize(look.template, p.seqW.toDouble(), p.seqH.toDouble()).roundToInt().toFloat(), { "%.0f px".format(it) }, "size", curve = 2f,
-                onLive = { v -> state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(textSize = v)) },
-            ) { backend.setTitle(p.id, size = it); state.endLiveSoon() }
+                onLive = { v -> preview { it.copy(textSize = v) } },
+            ) { if (editable()) { backend.setTitle(p.id, size = it); state.endLiveSoon() } }
             SectionLabel(stringResource(R.string.titleui_text_color))
             ColorPicker(p.textColor and 0xFFFFFF, "titleColor",
-                onLive = { c -> state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(textColor = c)) },
-            ) { c -> backend.setTitle(p.id, color = c); state.endLiveSoon() }
+                onLive = { c -> preview { it.copy(textColor = c) } },
+            ) { c -> if (editable()) { backend.setTitle(p.id, color = c); state.endLiveSoon() } }
             // (simple mode: the template, size, color and font – the rest of the look stays as the template or advanced mode made it)
-            if (state.simple) { TitleFontRow(look.font) { commit(look.copy(font = it)) }; return@PanelCard }
-            PropSlider(stringResource(R.string.titleui_text_opacity), look.opacity * 100f, 0f, 100f, 100f, { "%.0f %%".format(it) }, "titleOpacity", lane = false,
-                onLive = { live(look.copy(opacity = it / 100f)) }) { commit(look.copy(opacity = it / 100f)) }
-            TitleFontRow(look.font) { commit(look.copy(font = it)) }
-            // bold, italic, all capitals
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SpringChip(stringResource(R.string.titleui_bold), look.bold, { commit(look.copy(bold = !look.bold)) }, Modifier.testTag("title:bold"))
-                SpringChip(stringResource(R.string.titleui_italic), look.italic, { commit(look.copy(italic = !look.italic)) }, Modifier.testTag("title:italic"))
-                SpringChip(stringResource(R.string.titleui_caps), look.caps, { commit(look.copy(caps = !look.caps)) }, Modifier.testTag("title:caps"))
-            }
-            PropSlider(stringResource(R.string.titleui_tracking), look.tracking * 100f, -10f, 60f, 0f, { "%.0f".format(it) }, "titleTracking", lane = false,
-                onLive = { live(look.copy(tracking = it / 100f)) }) { commit(look.copy(tracking = it / 100f)) }
-            PropSlider(stringResource(R.string.titleui_leading), look.leading * 100f, 50f, 300f, 100f, { "%.0f %%".format(it) }, "titleLeading", lane = false,
-                onLive = { live(look.copy(leading = it / 100f)) }) { commit(look.copy(leading = it / 100f)) }
-            if (look.template == TitleTemplate.FREE) Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((k, l) in listOf("l" to stringResource(R.string.captionui_left), "c" to stringResource(R.string.captionui_center), "r" to stringResource(R.string.captionui_right)))
-                    SpringChip(l, look.align == k, { commit(look.copy(align = k)) }, Modifier.testTag("title:align:$k"))
-            }
+            if (state.simple) { TitleFontRow(look.font) { value -> commit { it.copy(font = value) } }; return@PanelCard }
+            TitleTypography(look, live, commit)
             }
             if (state.simple) return
-            if (look.template != TitleTemplate.ROLL) PanelCard(Modifier.padding(top = 10.dp)) { TitlePlateSection(look, ::live, ::commit) }
+            if (look.template != TitleTemplate.ROLL) PanelCard(Modifier.padding(top = 10.dp)) { TitlePlateSection(look, live, commit) }
             PanelCard(Modifier.padding(top = 10.dp)) {
             Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { SectionLabel(stringResource(R.string.captionui_outline)) }
                 SpringChip(stringResource(if (look.stroke > 0f) R.string.titleui_on else R.string.titleui_off), look.stroke > 0f,
-                    { commit(look.copy(stroke = if (look.stroke > 0f) 0f else 0.04f)) }, Modifier.testTag("title:stroke"))
+                    { commit { it.copy(stroke = if (it.stroke > 0f) 0f else 0.04f) } }, Modifier.testTag("title:stroke"))
             }
             if (look.stroke > 0f) {
                 PropSlider(stringResource(R.string.titleui_width), look.stroke * 100f, 0.5f, 20f, 4f, { "%.1f".format(it) }, "titleStroke", lane = false,
-                    onLive = { live(look.copy(stroke = it / 100f)) }) { commit(look.copy(stroke = it / 100f)) }
-                ColorPicker(look.strokeColor, "titleStrokeColor", onLive = { live(look.copy(strokeColor = it)) }) { commit(look.copy(strokeColor = it)) }
+                    onLive = { live(look.copy(stroke = it / 100f)) }) { value -> commit { it.copy(stroke = value / 100f) } }
+                ColorPicker(look.strokeColor, "titleStrokeColor", onLive = { live(look.copy(strokeColor = it)) }) { value -> commit { it.copy(strokeColor = value) } }
             }
             }
-            PanelCard(Modifier.padding(top = 10.dp)) { TitleShadowSection(state, p, look, backend) }
+            PanelCard(Modifier.padding(top = 10.dp)) { TitleShadowSection(look, live, commit) }
         }
         3 -> PanelCard(Modifier.padding(top = 10.dp)) {
             SectionLabel(stringResource(R.string.titleui_entrance))
-            AnimChips(look.template, look.anim) { backend.setTitle(p.id, look = look.copy(anim = it).encode()) }
+            AnimChips(look.template, look.anim) { anim -> commit { it.copy(anim = anim) } }
             if (look.template == TitleTemplate.ROLL) Text(stringResource(R.string.titleui_roll_no_anim), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
         }
         // (simple mode places the title by hand only: following and pinning are advanced mode's – a badge when set)
@@ -600,64 +652,84 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
     }
 }
 
+@Composable
+private fun TitleTypography(look: TitleLook, live: (TitleLook) -> Unit, commit: ((TitleLook) -> TitleLook) -> Unit) {
+    PropSlider(stringResource(R.string.titleui_text_opacity), look.opacity * 100f, 0f, 100f, 100f, { "%.0f %%".format(it) }, "titleOpacity", lane = false,
+        onLive = { live(look.copy(opacity = it / 100f)) }) { value -> commit { it.copy(opacity = value / 100f) } }
+    TitleFontRow(look.font) { value -> commit { it.copy(font = value) } }
+    // bold, italic, all capitals
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SpringChip(stringResource(R.string.titleui_bold), look.bold, { commit { it.copy(bold = !it.bold) } }, Modifier.testTag("title:bold"))
+        SpringChip(stringResource(R.string.titleui_italic), look.italic, { commit { it.copy(italic = !it.italic) } }, Modifier.testTag("title:italic"))
+        SpringChip(stringResource(R.string.titleui_caps), look.caps, { commit { it.copy(caps = !it.caps) } }, Modifier.testTag("title:caps"))
+    }
+    PropSlider(stringResource(R.string.titleui_tracking), look.tracking * 100f, -10f, 60f, 0f, { "%.0f".format(it) }, "titleTracking", lane = false,
+        onLive = { live(look.copy(tracking = it / 100f)) }) { value -> commit { it.copy(tracking = value / 100f) } }
+    PropSlider(stringResource(R.string.titleui_leading), look.leading * 100f, 50f, 300f, 100f, { "%.0f %%".format(it) }, "titleLeading", lane = false,
+        onLive = { live(look.copy(leading = it / 100f)) }) { value -> commit { it.copy(leading = value / 100f) } }
+    if (look.template == TitleTemplate.FREE) Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((k, l) in listOf("l" to stringResource(R.string.captionui_left), "c" to stringResource(R.string.captionui_center), "r" to stringResource(R.string.captionui_right)))
+            SpringChip(l, look.align == k, { commit { it.copy(align = k) } }, Modifier.testTag("title:align:$k"))
+    }
+}
+
 /** The plate behind the text: on/off, color, opacity, corners, padding and the accent. */
 @Composable
-private fun TitlePlateSection(look: TitleLook, live: (TitleLook) -> Unit, commit: (TitleLook) -> Unit) {
+private fun TitlePlateSection(look: TitleLook, live: (TitleLook) -> Unit, commit: ((TitleLook) -> TitleLook) -> Unit) {
     val pl = look.plateOrDefault
     fun l(n: TitlePlate) = live(look.copy(plate = n))
-    fun c(n: TitlePlate) = commit(look.copy(plate = n))
+    fun savePlate(change: (TitlePlate) -> TitlePlate) = commit { it.copy(plate = change(it.plateOrDefault)) }
     Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { SectionLabel(stringResource(R.string.titleui_plate)) }
-        SpringChip(stringResource(if (pl.on) R.string.titleui_on else R.string.titleui_off), pl.on, { c(pl.copy(on = !pl.on)) }, Modifier.testTag("title:plate"))
+        SpringChip(stringResource(if (pl.on) R.string.titleui_on else R.string.titleui_off), pl.on, { savePlate { it.copy(on = !it.on) } }, Modifier.testTag("title:plate"))
     }
     if (pl.on) {
         PropSlider(stringResource(R.string.titleui_opacity), pl.opacity * 100f, 0f, 100f, TitlePlate.default(look.template).opacity * 100f, { "%.0f %%".format(it) }, "plateOpacity", lane = false,
-            onLive = { l(pl.copy(opacity = it / 100f)) }) { c(pl.copy(opacity = it / 100f)) }
+            onLive = { l(pl.copy(opacity = it / 100f)) }) { value -> savePlate { it.copy(opacity = value / 100f) } }
         if (look.template != TitleTemplate.CHAPTER) {
             PropSlider(stringResource(R.string.titleui_corners), pl.radius * 100f, 0f, 100f, 16f, { "%.0f".format(it) }, "plateRadius", lane = false,
-                onLive = { l(pl.copy(radius = it / 100f)) }) { c(pl.copy(radius = it / 100f)) }
+                onLive = { l(pl.copy(radius = it / 100f)) }) { value -> savePlate { it.copy(radius = value / 100f) } }
             PropSlider(stringResource(R.string.titleui_padding), pl.padding * 100f, 0f, 150f, 38f, { "%.0f".format(it) }, "platePadding", lane = false,
-                onLive = { l(pl.copy(padding = it / 100f)) }) { c(pl.copy(padding = it / 100f)) }
+                onLive = { l(pl.copy(padding = it / 100f)) }) { value -> savePlate { it.copy(padding = value / 100f) } }
         }
         SectionLabel(stringResource(R.string.titleui_plate_color))
-        ColorPicker(pl.color, "plateColor", onLive = { l(pl.copy(color = it)) }) { c(pl.copy(color = it)) }
+        ColorPicker(pl.color, "plateColor", onLive = { l(pl.copy(color = it)) }) { value -> savePlate { it.copy(color = value) } }
     }
     if (look.template == TitleTemplate.LOWER_THIRD || look.template == TitleTemplate.CHAPTER) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { SectionLabel(stringResource(R.string.titleui_accent)) }
-            SpringChip(stringResource(if (pl.accentOn) R.string.titleui_on else R.string.titleui_off), pl.accentOn, { c(pl.copy(accentOn = !pl.accentOn)) }, Modifier.testTag("title:accent"))
+            SpringChip(stringResource(if (pl.accentOn) R.string.titleui_on else R.string.titleui_off), pl.accentOn, { savePlate { it.copy(accentOn = !it.accentOn) } }, Modifier.testTag("title:accent"))
         }
-        if (pl.accentOn) ColorPicker(pl.accent, "accentColor", onLive = { l(pl.copy(accent = it)) }) { c(pl.copy(accent = it)) }
+        if (pl.accentOn) ColorPicker(pl.accent, "accentColor", onLive = { l(pl.copy(accent = it)) }) { value -> savePlate { it.copy(accent = value) } }
     }
 }
 
 /** The drop shadow: on/off, color, opacity, angle, distance, softness and size – live in the picture while dragging. */
 @Composable
-private fun TitleShadowSection(state: EditorState, p: ClipProps, look: TitleLook, backend: PropsBackend) {
-    val scope = rememberCoroutineScope()
+private fun TitleShadowSection(look: TitleLook, live: (TitleLook) -> Unit, commit: ((TitleLook) -> TitleLook) -> Unit) {
     val sh = look.shadowOrDefault
-    fun live(n: TitleShadow) = state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(titleLook = look.copy(shadow = n).encode()))
-    fun commit(n: TitleShadow) { backend.setTitle(p.id, look = look.copy(shadow = n).encode()); state.endLiveSoon() }
+    fun previewShadow(n: TitleShadow) = live(look.copy(shadow = n))
+    fun saveShadow(change: (TitleShadow) -> TitleShadow) = commit { it.copy(shadow = change(it.shadowOrDefault)) }
     Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { SectionLabel(stringResource(R.string.titleui_shadow)) }
         SpringChip(stringResource(if (sh.on) R.string.titleui_on else R.string.titleui_off), sh.on,
-            { commit(if (sh.on) TitleShadow.OFF else TitleShadow()) },
+            { saveShadow { if (it.on) TitleShadow.OFF else TitleShadow() } },
             Modifier.testTag("title:shadow"))
     }
     if (!sh.on) return
     val d = TitleShadow()
     PropSlider(stringResource(R.string.titleui_opacity), sh.opacity * 100f, 0f, 100f, d.opacity * 100f, { "%.0f %%".format(it) }, "shOpacity", lane = false,
-        onLive = { live(sh.copy(opacity = it / 100f)) }) { commit(sh.copy(opacity = it / 100f)) }
+        onLive = { previewShadow(sh.copy(opacity = it / 100f)) }) { value -> saveShadow { it.copy(opacity = value / 100f) } }
     PropSlider(stringResource(R.string.titleui_angle), sh.angle, -180f, 180f, d.angle, { "%.0f°".format(it) }, "shAngle", lane = false,
-        onLive = { live(sh.copy(angle = it)) }) { commit(sh.copy(angle = it)) }
+        onLive = { previewShadow(sh.copy(angle = it)) }) { value -> saveShadow { it.copy(angle = value) } }
     PropSlider(stringResource(R.string.titleui_distance), sh.distance * 100f, 0f, 50f, d.distance * 100f, { "%.1f".format(it) }, "shDistance", lane = false,
-        onLive = { live(sh.copy(distance = it / 100f)) }) { commit(sh.copy(distance = it / 100f)) }
+        onLive = { previewShadow(sh.copy(distance = it / 100f)) }) { value -> saveShadow { it.copy(distance = value / 100f) } }
     PropSlider(stringResource(R.string.titleui_softness), sh.blur * 100f, 0f, 50f, d.blur * 100f, { "%.1f".format(it) }, "shBlur", lane = false,
-        onLive = { live(sh.copy(blur = it / 100f)) }) { commit(sh.copy(blur = it / 100f)) }
+        onLive = { previewShadow(sh.copy(blur = it / 100f)) }) { value -> saveShadow { it.copy(blur = value / 100f) } }
     PropSlider(stringResource(R.string.titleui_spread), sh.spread * 100f, 0f, 20f, 0f, { "%.1f".format(it) }, "shSpread", lane = false,
-        onLive = { live(sh.copy(spread = it / 100f)) }) { commit(sh.copy(spread = it / 100f)) }
+        onLive = { previewShadow(sh.copy(spread = it / 100f)) }) { value -> saveShadow { it.copy(spread = value / 100f) } }
     SectionLabel(stringResource(R.string.titleui_shadow_color))
-    ColorPicker(sh.color, "shadowColor", onLive = { live(sh.copy(color = it)) }) { commit(sh.copy(color = it)) }
+    ColorPicker(sh.color, "shadowColor", onLive = { previewShadow(sh.copy(color = it)) }) { value -> saveShadow { it.copy(color = value) } }
 }
 
 @Composable
@@ -670,6 +742,29 @@ fun ListRow(time: String, text: String, tag: String? = null, onClick: () -> Unit
         Text(time, color = K.OnSurfaceVar, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 96.dp).padding(end = 10.dp))
         Text(text, color = K.OnSurface, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
+}
+
+@Composable
+private fun CaptionAudioPicker(tracks: List<se.gendut.klipp.engine.TrackSnap>, track: Int, choose: (Int) -> Unit) {
+    // which audio track the speech is on (the camera's sound, usually A1 – music or effects elsewhere don't become text)
+    SectionLabel(stringResource(R.string.titleui_speech_from_track))
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((i, t) in tracks.withIndex()) ToggleChip(if (t.clips.isEmpty()) stringResource(R.string.titleui_track_empty, i + 1) else "A${i + 1}", track == i, { choose(i) }, Modifier.testTag("asr:track$i"))
+    }
+}
+
+@Composable
+private fun CaptionDownload(
+    model: se.gendut.klipp.engine.SpeechModel, partial: Boolean, haptics: Haptics, selected: () -> se.gendut.klipp.engine.SpeechModel,
+) {
+    val ac = se.gendut.klipp.engine.AutoCaptions
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val panel = androidx.compose.runtime.rememberCoroutineScope()
+    PillButton(stringResource(if (partial) R.string.autocaps_model_resume else R.string.titleui_download_model, model.bytes / 1_000_000), {
+        if (!panel.isActive || selected() != model || ac.running) return@PillButton
+        haptics.confirm()
+        ac.download(ctx, model)
+    }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:download"), icon = Ic.Download, filled = false)
 }
 
 /**
@@ -695,13 +790,7 @@ private fun AutoCaptionsCard(state: EditorState, controller: se.gendut.klipp.eng
         var deleted by remember { mutableStateOf(0) }
         val ready = remember(model, ac.modelRevision, ac.running, deleted) { se.gendut.klipp.engine.SpeechModels.ready(ctx, model) }
         val partial = remember(model, ac.modelRevision, ac.running, deleted) { hasPartial(ctx, model) }
-        if (tracks.size > 1) {
-            // which audio track the speech is on (the camera's sound, usually A1 – music or effects elsewhere don't become text)
-            SectionLabel(stringResource(R.string.titleui_speech_from_track))
-            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((i, t) in tracks.withIndex()) ToggleChip(if (t.clips.isEmpty()) stringResource(R.string.titleui_track_empty, i + 1) else "A${i + 1}", track == i, { track = i }, Modifier.testTag("asr:track$i"))
-            }
-        }
+        if (tracks.size > 1) CaptionAudioPicker(tracks, track) { track = it }
         val autoName = stringResource(R.string.transcribe_track_name)
         val captionTracks = controller.captionTracks
         val target = autoCaptionTarget(state, captionTracks)
@@ -720,15 +809,23 @@ private fun AutoCaptionsCard(state: EditorState, controller: se.gendut.klipp.eng
         if (p != null) {
             Text(ac.phase, color = K.OnSurface, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
             androidx.compose.material3.LinearProgressIndicator(progress = { p }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), color = K.Primary)
-            PillButton(stringResource(R.string.titleui_cancel), { haptics.tick(); ac.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:cancel").bringIntoViewRequester(runShown), icon = Ic.Close, filled = false)
-        } else if (!ready) {
-            PillButton(stringResource(if (partial) R.string.autocaps_model_resume else R.string.titleui_download_model, model.bytes / 1_000_000), { haptics.confirm(); ac.download(ctx, model) },
-                Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:download"), icon = Ic.Download, filled = false)
-        } else {
+            SpeechCancelButton(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:cancel").bringIntoViewRequester(runShown), haptics)
+        } else if (!ready) key(model) {
+            CaptionDownload(model, partial, haptics) { choice.model }
+        } else key(model) {
             // a run replaces the lines on the track (edits included): asked before, about the track the run then gets
             var ask by remember { mutableStateOf<AutoReplace?>(null) }
-            fun start(on: Long?) = ac.start(ctx, controller, model, choice.language, track, choice.profile, target = on)
+            val panel = androidx.compose.runtime.rememberCoroutineScope()
+            val epoch = controller.snapshotEpoch
+            val project = state.captionWrite.project
+            fun canStart() = controller.projectEpoch == epoch && controller.snapshotEpoch == epoch &&
+                controller.switching == 0 && state.captionWrite.project == project && !ac.running
+            fun acceptsTap() = panel.isActive && choice.model == model && !controller.creatingAutoTrack && canStart()
+            fun start(on: Long?, options: AutoCaptionChoice = choice, audio: Int = track) {
+                if (canStart()) ac.start(ctx, controller, options.model, options.language, audio, options.profile, target = on)
+            }
             PillButton(stringResource(R.string.titleui_generate_captions), {
+                if (ask != null || !acceptsTap()) return@PillButton
                 haptics.confirm()
                 // (as the tracks are at the tap)
                 val on = autoCaptionTarget(state, controller.captionTracks)
@@ -737,16 +834,33 @@ private fun AutoCaptionsCard(state: EditorState, controller: se.gendut.klipp.eng
             }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:start"), icon = Ic.Subs, on = true)
             ask?.let { asked ->
                 val newName = newCaptionTrackName(captionTracks) { Str.t(R.string.captiontracks_new_name, it) }
-                AutoReplaceDialog(asked, { ask = null },
-                    onNew = if (state.simple) ({ ask = null; makeCaptionTrack(state, controller, newName) { start(it) } }) else null,
+                AutoReplaceDialog(asked, { if (ask === asked) ask = null },
+                    onNew = if (state.simple) ({
+                        if (ask === asked && acceptsTap()) {
+                            ask = null
+                            // The user can change audio or close this panel before the new track arrives.
+                            val options = choice
+                            val audio = track
+                            controller.newAutoCaptionTrack(newName) { start(it, options, audio) }
+                        }
+                    }) else null,
                 ) {
-                    if (autoReplaceStands(state, controller.captionTracks, asked) { ask = it }) { ask = null; start(asked.track) }
+                    if (ask === asked && acceptsTap() && autoReplaceStands(state, controller.captionTracks, asked) { ask = it }) {
+                        ask = null
+                        start(asked.track)
+                    }
                 }
             }
         }
         ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("asr:msg").bringIntoViewRequester(resultShown)) }
     }
 }
+
+/** The visible video used for both pinning and drawing a title's tracking window. */
+internal fun EditorState.topVideoAt(at: Float): Clip? = clips.asSequence().filter {
+    it.kind == ClipKind.VIDEO && it.enabled && trackStates.getOrNull(it.track)?.enabled != false &&
+        at >= it.start && at < it.end
+}.minByOrNull { it.track }
 
 /**
  * The title follows a tracked object: draw a box around it in the picture and it is tracked right here (a tracked
@@ -757,17 +871,23 @@ private fun AutoCaptionsCard(state: EditorState, controller: se.gendut.klipp.eng
 private fun FollowSection(state: EditorState, p: ClipProps, gs: GradeState) {
     val haptics = rememberHaptics()
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val title = state.clips.firstOrNull { it.id == p.id } ?: return
-    val t0 = title.start; val t1 = title.start + title.length
+    fun titleNow() = state.clipsById[p.id]?.takeIf { it.kind == ClipKind.TITLE }
+    val title = titleNow() ?: return
+    fun available(video: Clip, text: Clip) = video.kind == ClipKind.VIDEO && video.start < text.end && video.end > text.start
     // tracked windows on video clips that lie under the title at some point
-    val options = state.clips.filter { it.kind == ClipKind.VIDEO && it.start < t1 && it.start + it.length > t0 }.flatMap { c ->
+    val options = state.clips.filter { available(it, title) }.flatMap { c ->
         gs.grades[c.id]?.nodes.orEmpty().filter { it.win.on && it.win.track != null }.map { n ->
-            se.gendut.klipp.engine.Follow(c.id, n.id) to (if (n.label.isNotBlank()) "${c.name} · ${Str.name(n.label)}" else Str.t(R.string.titleui_follow_node, c.name, n.id))
+            Triple(se.gendut.klipp.engine.Follow(c.id, n.id), n.win.track,
+                (if (n.label.isNotBlank()) "${c.name} · ${Str.name(n.label)}" else Str.t(R.string.titleui_follow_node, c.name, n.id)))
         }
     }
     val cur = gs.follows[p.id]
-    // a window that only exists to be tracked (it grades nothing) can go; a graded node stays
-    fun removable(f: se.gendut.klipp.engine.Follow) = gs.grades[f.clip]?.nodes?.firstOrNull { it.id == f.node }?.let { it.enabled && it.isNeutral } == true
+    val shownSession = gs.session
+    // More than one action can arrive before the next composition.
+    fun currentTitle() = gs.session == shownSession && titleNow() != null
+    // only a plain window, named or tracked at most, can go; a node with anything else set stays
+    fun removable(f: se.gendut.klipp.engine.Follow) = gs.grades[f.clip]?.nodes?.firstOrNull { it.id == f.node }
+        ?.let { it == se.gendut.klipp.engine.GradeNode(it.id, it.label, win = it.win) } == true
     fun removeTrack(f: se.gendut.klipp.engine.Follow) {
         gs.follows.filter { it.value.clip == f.clip && it.value.node == f.node }.keys.toList().forEach { gs.setFollow(it, null) }
         val g = gs.of(f.clip)
@@ -776,29 +896,45 @@ private fun FollowSection(state: EditorState, p: ClipProps, gs: GradeState) {
     SectionLabel(stringResource(R.string.titleui_follow_object))
     val busy = TrackService.target?.let { (c, n) -> cur?.clip == c && cur.node == n } == true
     // the clip the box is drawn on: the topmost visible video under the title at the playhead (inside the title)
-    val at = state.playhead.coerceIn(t0, t1 - 0.001f)
-    val under = state.clips.filter { it.kind == ClipKind.VIDEO && it.enabled && state.trackStates.getOrNull(it.track)?.enabled != false && at >= it.start && at < it.start + it.length }.minByOrNull { it.track }
+    val shownAt = title.titleTime(state.playhead)
+    val shownUnder = state.topVideoAt(shownAt)
+    fun sameTitle() = titleNow()?.takeIf { it.start == title.start && it.length == title.length }
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         if (busy) {
-            PillButton(stringResource(R.string.titleui_cancel), { TrackService.cancel() }, Modifier.testTag("follow:cancel"), icon = Ic.Close, filled = false)
+            PillButton(stringResource(R.string.titleui_cancel), TrackService.cancelAction(), Modifier.testTag("follow:cancel"), icon = Ic.Close, filled = false)
         } else {
             PillButton(stringResource(if (state.boxPick != null) R.string.titleui_follow_drawing else R.string.titleui_follow_draw), {
+                // The tap may arrive after an edit or a project change. Playback alone may
+                // have advanced, in which case arm the box on the frame we are stopping on.
+                if (gs.session != shownSession || sameTitle() == null || state.topVideoAt(shownAt) != shownUnder) return@PillButton
+                val at = title.titleTime(state.playhead)
+                val under = if (at == shownAt) shownUnder else state.topVideoAt(at)
                 haptics.tick()
                 val c = under?.let { gs.clipInfo?.invoke(it.id) }
                 if (c == null || c.uri == null) { TrackService.message = Str.t(R.string.titleui_follow_no_clip); return@PillButton }
                 state.playing = false
                 state.playhead = at
-                state.boxPick = { fx, fy, frx, fry ->
+                val session = gs.session
+                state.boxPick = pick@{ fx, fy, frx, fry ->
+                    // Drawing can outlive the frame, the title or even the project it was for.
+                    // Check before removing a previous track or writing any grade.
+                    if (session != gs.session || playheadSec(state.playhead) != playheadSec(at)) return@pick
+                    val now = sameTitle() ?: return@pick
+                    if (state.topVideoAt(at) != under || gs.clipInfo?.invoke(c.id) != c) return@pick
                     haptics.confirm()
                     // drawn on the finished picture: back through the clip's own zoom/move to what the tracker sees
                     val (cx, cy, rx, ry) = se.gendut.klipp.engine.TitleFollow.toClip(c.id, at.toDouble(), fx, fy, frx, fry)?.toList()
                         ?: listOf(fx, fy, frx, fry)
-                    // tracking anew replaces this title's old track
-                    val old = cur?.takeIf { removable(it) }
+                    // tracking anew replaces this title's old track, unless another title is on it
+                    val old = gs.follows[p.id]?.takeIf { f ->
+                        removable(f) && gs.follows.none { (otherTitle, other) ->
+                            otherTitle != p.id && other.clip == f.clip && other.node == f.node
+                        }
+                    }
                     if (old != null) removeTrack(old)
                     val g = gs.of(c.id)
                     val id = (g.nodes.maxOfOrNull { it.id } ?: 0) + 1 + (old?.node ?: 0)
-                    val node = se.gendut.klipp.engine.GradeNode(id, Str.t(R.string.titleui_follow_node_label, title.name),
+                    val node = se.gendut.klipp.engine.GradeNode(id, Str.t(R.string.titleui_follow_node_label, now.name),
                         win = se.gendut.klipp.engine.Window(shape = 2, cx = cx, cy = cy, rx = rx, ry = ry, soft = 0f))
                     gs.set(c.id, g.copy(nodes = g.nodes + node))
                     gs.setFollow(p.id, se.gendut.klipp.engine.Follow(c.id, id))
@@ -818,13 +954,26 @@ private fun FollowSection(state: EditorState, p: ClipProps, gs: GradeState) {
         return
     }
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ToggleChip(stringResource(R.string.titleui_follow_none), cur == null, { haptics.tick(); gs.setFollow(p.id, null) }, Modifier.testTag("follow:none"))
+        ToggleChip(stringResource(R.string.titleui_follow_none), cur == null, { if (currentTitle()) { haptics.tick(); gs.setFollow(p.id, null) } }, Modifier.testTag("follow:none"))
         // the same window keeps the scale/turn choices when picked again
-        for ((f, label) in options) {
+        for ((f, shownTrack, label) in options) {
             val on = cur?.clip == f.clip && cur.node == f.node
+            fun stillOffered(): Boolean {
+                // Both clips can move before the next composition. A delete also affects other titles.
+                if (gs.session != shownSession || shownTrack == null) return false
+                val video = state.clipsById[f.clip] ?: return false
+                if (!available(video, titleNow() ?: return false)) return false
+                return gs.grades[f.clip]?.nodes?.any { it.id == f.node && it.win.on && it.win.track === shownTrack } == true
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ToggleChip(label, on, { haptics.tick(); gs.setFollow(p.id, if (on) cur else f.copy(scale = cur?.scale == true, rotate = cur?.rotate == true)) }, Modifier.testTag("follow:${f.clip}:${f.node}"))
-                if (removable(f)) Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).clickable { haptics.confirm(); removeTrack(f) }.testTag("follow:delete:${f.clip}:${f.node}"), contentAlignment = Alignment.Center) {
+                ToggleChip(label, on, {
+                    if (stillOffered()) {
+                        haptics.tick()
+                        val latest = gs.follows[p.id]
+                        gs.setFollow(p.id, f.copy(scale = latest?.scale == true, rotate = latest?.rotate == true))
+                    }
+                }, Modifier.testTag("follow:${f.clip}:${f.node}"))
+                if (removable(f)) Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).clickable { if (stillOffered() && removable(f)) { haptics.confirm(); removeTrack(f) } }.testTag("follow:delete:${f.clip}:${f.node}"), contentAlignment = Alignment.Center) {
                     androidx.compose.material3.Icon(Ic.Delete, stringResource(R.string.titleui_follow_delete), tint = K.OnSurfaceVar, modifier = Modifier.size(20.dp))
                 }
             }
@@ -832,8 +981,8 @@ private fun FollowSection(state: EditorState, p: ClipProps, gs: GradeState) {
     }
     // the title also grows/shrinks and turns as the object does
     if (cur != null) Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ToggleChip(stringResource(R.string.titleui_follow_scale), cur.scale, { haptics.tick(); gs.setFollow(p.id, cur.copy(scale = !cur.scale)) }, Modifier.testTag("follow:scale"))
-        ToggleChip(stringResource(R.string.titleui_follow_rotate), cur.rotate, { haptics.tick(); gs.setFollow(p.id, cur.copy(rotate = !cur.rotate)) }, Modifier.testTag("follow:rotate"))
+        ToggleChip(stringResource(R.string.titleui_follow_scale), cur.scale, { if (currentTitle()) gs.follows[p.id]?.let { haptics.tick(); gs.setFollow(p.id, it.copy(scale = !it.scale)) } }, Modifier.testTag("follow:scale"))
+        ToggleChip(stringResource(R.string.titleui_follow_rotate), cur.rotate, { if (currentTitle()) gs.follows[p.id]?.let { haptics.tick(); gs.setFollow(p.id, it.copy(rotate = !it.rotate)) } }, Modifier.testTag("follow:rotate"))
     }
 }
 

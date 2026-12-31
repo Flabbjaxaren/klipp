@@ -28,6 +28,7 @@ import se.gendut.klipp.PlaybackCoverageFixture.snap
 import se.gendut.klipp.PlaybackCoverageFixture.track
 import se.gendut.klipp.PlaybackCoverageFixture.uriOf
 import se.gendut.klipp.engine.*
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -371,5 +372,138 @@ class PlaybackCoverageCompositionTest {
         assertNotNull(planned.plan)
         assertEquals(planned.plan!!.layers, b.plan!!.layers)
         assertEquals(listOf(0.0..1.0), b.plan!!.rendered)
+    }
+
+    private val made = mutableListOf<File>()
+    private fun temp() = File.createTempFile("k90cz", ".m4a").apply { writeText("x"); made += this }
+
+    private fun isolated(block: () -> Unit) {
+        try { block() } finally {
+            AudioStreams.clearForTest(); ProRes.clearForTest()
+            made.forEach { it.delete() }; made.clear()
+        }
+    }
+
+    private fun piece(item: Long = 77, stream: Int = 0, channels: List<Int> = emptyList(), layout: Long = item) =
+        AudioPiece(0.0, 1.0, item, 0.0, 1.0, 0.0, stream = stream, channels = channels, layoutItem = layout)
+
+    private fun pick(p: AudioPiece, u: Uri, strict: Boolean = true) =
+        CompositionBuilder.playedPick(p, { u }, strict)
+
+    private fun gone(p: AudioPiece, of: (Long) -> Uri?) {
+        val e = assertThrows(AudioStreams.MissingStreamsException::class.java) {
+            CompositionBuilder.playedPick(p, of, strict = true)
+        }
+        assertEquals(p.stream, e.missing.single().second)
+        assertEquals(Str.t(R.string.audio_standin_gone), e.missing.single().third)
+    }
+
+    @Test fun standInDeletedAfterPreparationStopsExport() = isolated {
+        val src = Uri.fromFile(temp()); val stand = temp()
+        AudioStreams.putForTest(src, listOf(2, 2), mapOf(1 to stand))
+        assertEquals(Uri.fromFile(stand), pick(piece(stream = 1), src)!!.uri)
+        assertTrue(stand.delete())
+        assertNull(pick(piece(stream = 1), src, strict = false))
+        gone(piece(stream = 1)) { src }
+    }
+
+    @Test fun unpreparedSecondaryStreamStopsExport() = isolated {
+        val src = Uri.fromFile(temp())
+        AudioStreams.putForTest(src, listOf(2, 2))
+        assertNull(pick(piece(stream = 1), src, strict = false))
+        gone(piece(stream = 1)) { src }
+    }
+
+    @Test fun streamBeyondCountStopsExport() = isolated {
+        val src = Uri.fromFile(temp())
+        AudioStreams.putForTest(src, listOf(2))
+        assertNull(pick(piece(stream = 3), src, strict = false))
+        gone(piece(stream = 3)) { src }
+    }
+
+    @Test fun channelChoicesPlayFromStandIn() = isolated {
+        val src = Uri.fromFile(temp()); val stand = temp()
+        AudioStreams.putForTest(src, listOf(2, 6), mapOf(1 to stand))
+        for (ch in listOf(emptyList(), listOf(0), listOf(2, 3), listOf(5))) {
+            val resolved = pick(piece(stream = 1, channels = ch), src)!!
+            assertEquals(Uri.fromFile(stand), resolved.uri)
+            assertEquals(ch, resolved.picks)
+        }
+    }
+
+    @Test fun derivedFileNeedsNoStandIn() = isolated {
+        val play = Uri.fromFile(temp()); val src = Uri.fromFile(temp())
+        AudioStreams.putForTest(src, listOf(2, 2))
+        val p = piece(item = 5, stream = 1, layout = 6)
+        val got = CompositionBuilder.playedPick(p, { if (it == 5L) play else src }, strict = true)
+        assertEquals(play, got!!.uri)
+    }
+
+    @Test fun negativeItemSkipsTimingCheck() = isolated {
+        val u = Uri.fromFile(temp())
+        AudioStreams.timingForTest = { AudioStreams.Timing.UNCERTAIN }
+        assertEquals(u, pick(piece(item = -5), u)!!.uri)
+    }
+
+    @Test fun negativeLayoutIdSkipsTimingCheck() = isolated {
+        val u = Uri.fromFile(temp())
+        AudioStreams.timingForTest = { AudioStreams.Timing.UNCERTAIN }
+        assertEquals(u, pick(piece(item = 5, layout = -6), u)!!.uri)
+    }
+
+    @Test fun missingLayoutFallsBackToFile() = isolated {
+        val u = Uri.fromFile(temp())
+        val of: (Long) -> Uri? = { if (it == 77L) u else null }
+        AudioStreams.timingForTest = { AudioStreams.Timing.REGULAR }
+        assertEquals(u, CompositionBuilder.playedPick(piece(layout = 88), of, true)!!.uri)
+        AudioStreams.putForTest(u, listOf(2, 2))
+        gone(piece(stream = 1, layout = 88), of)
+    }
+
+    @Test fun missingFileIsNullEvenWhenStrict() = isolated {
+        assertNull(CompositionBuilder.playedPick(piece(stream = 1), { null }, strict = true))
+    }
+
+    @Test fun proResSecondarySlotPlaysIntermediate() = isolated {
+        val src = Uri.fromFile(temp()); val mid = temp()
+        ProRes.putForTest(src, mid, audio = listOf(ProResPlan.Slot(0, 2), ProResPlan.Slot(2, 2)))
+        val u = Uri.fromFile(mid)
+        val resolved = pick(piece(stream = 1, channels = listOf(0, 1)), u)!!
+        assertEquals(u, resolved.uri)
+        assertEquals(listOf(2, 3), resolved.picks)
+        AudioStreams.timingForTest = { error("Intermediate already prepared") }
+        assertEquals(listOf(1), pick(piece(channels = listOf(1)), u)!!.picks)
+    }
+
+    @Test fun proResDiscardedStreamNeverPlaysAnotherMicrophone() = isolated {
+        for (slots in listOf(emptyList(), listOf(ProResPlan.Slot(0, 2), null), listOf(ProResPlan.Slot(0, 2)))) {
+            val mid = temp()
+            ProRes.putForTest(Uri.fromFile(temp()), mid, audio = slots)
+            assertNull(pick(piece(stream = 1), Uri.fromFile(mid), strict = false))
+        }
+    }
+
+    @Test fun irregularFirstStreamNeedsItsTimedCopyEvenWithChannelSelection() = isolated {
+        val src = Uri.fromFile(temp())
+        val p = piece(channels = listOf(2))
+        AudioStreams.timingForTest = { AudioStreams.Timing.IRREGULAR }
+        AudioStreams.putForTest(src, listOf(6))
+        assertNull(pick(p, src, strict = false))
+        gone(p) { src }
+        val stand = temp()
+        AudioStreams.putForTest(src, listOf(6), mapOf(0 to stand))
+        val resolved = pick(p, src)!!
+        assertEquals(Uri.fromFile(stand), resolved.uri)
+        assertEquals(listOf(2), resolved.picks)
+    }
+
+    @Test fun failedSourceIsSilentOnlyInPreview() = isolated {
+        val src = Uri.fromFile(temp())
+        AudioStreams.timingForTest = { AudioStreams.Timing.FAILED }
+        assertNull(pick(piece(), src, strict = false))
+        assertNull(pick(piece(item = -5), src, strict = false))
+        assertNull(pick(piece(layout = -6), src, strict = false))
+        val error = assertThrows(AudioStreams.MissingStreamsException::class.java) { pick(piece(), src) }
+        assertEquals(-1, error.missing.single().second)
     }
 }

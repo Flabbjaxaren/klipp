@@ -114,6 +114,7 @@ object FollowPerson {
     /** The picture at the playhead and the persons in it (run when the sheet opens, and again from "Look again"). */
     fun look(ctx: Context, controller: ProjectController, clipId: Long, playhead: Float) {
         job?.cancel()
+        job = null
         message = null
         progress = null
         // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
@@ -143,10 +144,12 @@ object FollowPerson {
                 throw e
             } catch (e: Throwable) {
                 android.util.Log.w("FollowPerson", "looking for persons failed", e)
-                choice = null
-                message = Str.t(R.string.followperson_failed, e.message ?: e.javaClass.simpleName)
+                if (job === self) {
+                    choice = null
+                    message = Str.t(R.string.followperson_failed, e.message ?: e.javaClass.simpleName)
+                }
             } finally {
-                if (job === self || job == null) looking = false
+                if (job === self) { job = null; looking = false }
             }
         }
     }
@@ -174,12 +177,12 @@ object FollowPerson {
         job = scope.launch {
             // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
             val self = coroutineContext.job
-            fun ours() = job === self || job == null
+            fun ours() = job === self
             try {
                 val speed = abs(c.speed).coerceAtLeast(0.01)
                 val lo = c.sourceIn; val hi = c.sourceIn + c.duration * speed
                 val aspect = withContext(Dispatchers.IO) { StabService.aspectOf(ctx, uri) } ?: error(Str.t(R.string.reframe_no_picture))
-                val frames = withContext(Dispatchers.Default) { analyse(ctx, Proxies.videoUri(uri), lo, hi) { p -> scope.launch { if (progress != null) progress = p } } }
+                val frames = withContext(Dispatchers.Default) { analyse(ctx, Proxies.videoUri(uri), lo, hi) { p -> scope.launch { if (ours() && progress != null) progress = p } } }
                 // the chosen frame among the analysed ones, with everyone in it: who the others are is known from the start
                 val from = PersonFollow.Frame(ch.at, ch.boxes)
                 val all = (frames + from).sortedBy { it.t }
@@ -200,13 +203,12 @@ object FollowPerson {
                 message = if (covered > 0.9) Str.t(R.string.followperson_done, plan.keys.size)
                     else Str.t(R.string.followperson_done_part, (covered * 100).roundToInt())
             } catch (e: kotlinx.coroutines.CancellationException) {
-                if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 throw e
             } catch (e: Throwable) {
                 android.util.Log.w("FollowPerson", "following failed", e)
-                message = Str.t(R.string.followperson_failed, e.message ?: e.javaClass.simpleName)
+                if (ours()) message = Str.t(R.string.followperson_failed, e.message ?: e.javaClass.simpleName)
             } finally {
-                if (ours()) progress = null
+                if (ours()) { job = null; progress = null }
             }
         }
     }
@@ -234,23 +236,24 @@ object FollowPerson {
         return out
     }
 
-    fun cancel() { job?.cancel(); job = null; looking = false; progress = null }
+    fun cancel() {
+        val following = progress != null
+        job?.cancel(); job = null; looking = false; progress = null
+        if (following) message = Str.t(R.string.masktrack_canceled)
+    }
 
     /** The sheet closed: what was being chosen is let go (the clip's track stays, for the next time). */
     fun close() { cancel(); choice = null; message = null; blocked = null }
-
-    /** The following stopped by [leave] (its message says why). */
-    private var left: kotlinx.coroutines.Job? = null
 
     /**
      * The project is being left: what is being looked for or followed stops, and the choice and the followed persons
      * go – they are of this project's clip numbers, and a Follow pressed in the next project used this one's choice.
      */
     fun leave() {
-        val running = job?.isActive == true && progress != null
-        if (running) left = job
+        val following = progress != null
         close()
         tracks.clear()
+        if (following) message = Str.t(R.string.analysis_left_project)
     }
 
     /** For tests and previews: a choice as if it had been looked for. */

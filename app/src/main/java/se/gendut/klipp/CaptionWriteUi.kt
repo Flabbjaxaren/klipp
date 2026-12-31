@@ -148,11 +148,12 @@ fun CaptionInspector(state: EditorState) {
         // Never split the old text after a refused save, or let Cancel restore a pre-merge value.
         typing.commit = { action ->
             if (!typing.busy && c != null) {
+                val sameProject = state.captionEditGuard(backend)
                 val expected = typing.current()?.trim().orEmpty().ifBlank { c.text.trim() }
                 typing.busy = true
                 typing.end()
                 backend.afterCaptionEdits {
-                    if (state.editingCaption && state.selectedCaption == c.id &&
+                    if (sameProject() && state.editingCaption && state.selectedCaption == c.id &&
                         state.captions.any { it.id == c.id && it.text.trim() == expected && it.start == c.start && it.end == c.end }) {
                         action()
                         backend.afterCaptionEdits { typing.busy = false }
@@ -635,9 +636,13 @@ private fun CaptionMenu(state: EditorState, c: UiCaption, shown: UiCaption?, bac
         "captionMerge", next != null, infoTag = "captionMergeInfo") { next?.let { act { mergeInWrite(state, backend, c, it) } } }
     if (next != null && c.text != next.text) MenuRow(Ic.Loop, stringResource(R.string.caption_write_swap), next.text, "captionSwap") {
         act {
+            val sameContext = state.captionSwapGuard(backend, c, next)
+            val phSent = state.playhead
             backend.swapCaptionTexts(c, next) { ok ->
-                if (ok && state.editingCaption && state.selectedCaption == c.id)
-                    state.captions.firstOrNull { it.id == next.id }?.let { showCaptionInWrite(state, it) }
+                if (ok && sameContext() && !state.playing && state.playhead == phSent && state.editingCaption && state.selectedCaption == c.id) {
+                    state.captions.firstOrNull { it.id == next.id && it.track == c.track }
+                        ?.let { showCaptionInWrite(state, it) }
+                }
             }
         }
     }

@@ -97,7 +97,7 @@
     <string name="exportui_frame_rate">Frame rate</string>
     <string name="exportui_codec">Codec</string>
     <string name="exportui_bits_no_ten">the phone\'s encoder can\'t do 10-bit</string>
-    <string name="exportui_bits_h264_hevc">encoded as HEVC Main10 (phones have no 10-bit H.264)</string>
+    <string name="exportui_bits_h264_hevc">10-bit uses HEVC or AV1 Main10</string>
     <string name="exportui_bits_main10">Main10 · smoother gradients, holds up to more color correction</string>
     <string name="exportui_bit_depth">Bit depth</string>
     <string name="exportui_bits_auto_hint">10-bit if any clip is 10-bit</string>

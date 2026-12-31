@@ -410,11 +410,9 @@ internal fun CaptionsExisting(state: EditorState, backend: PropsBackend, onPart:
     }
     // empty tracks: removed on request (undo brings them back)
     val empty = tracks.filter { it.count == 0 }
-    val toaster = LocalToaster.current
     if (empty.isNotEmpty()) PillButton(pluralStringResource(R.plurals.captiontracks_remove_empty, empty.size, empty.size), {
         haptics.tick()
         backend.deleteCaptionTracks(empty.map { it.id })
-        toaster?.show(Str.p(R.plurals.captiontracks_removed, empty.size, empty.size))
     }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("capRemoveEmpty"), icon = Ic.Delete, filled = false)
     // all tracks at once (apart from the track above)
     if (tracks.size > 1) {

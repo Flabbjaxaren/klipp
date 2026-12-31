@@ -434,7 +434,7 @@ fun SettingsScreen(onClose: () -> Unit, onCenterDefault: (Boolean) -> Unit = {},
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             var exp by remember { mutableStateOf(ExportSettings.load(ctx, null)) }
             ExportOptions(exp.copy(hdr = false), 1920, 1080, 60.0, hdrPossible = false,
-                hdrBlocked = stringResource(R.string.settings_hdr_at_export)) { exp = it; ExportSettings.save(ctx, null, it) }
+                hdrBlocked = stringResource(R.string.settings_hdr_at_export), current = { exp.copy(hdr = false) }) { exp = it; ExportSettings.save(ctx, null, it) }
 
                 }
                 5 -> PanelCard(Modifier.padding(top = 8.dp)) {

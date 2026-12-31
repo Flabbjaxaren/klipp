@@ -335,4 +335,105 @@ class ScrubHandoffTest {
             assertEquals(Phase.CONFIRMED, h.phase)
         }
     }
+
+    @Test fun lateRepickNeedsNewGenerationAndComposition() {
+        val h = ScrubHandoff()
+        val r = h.seekPaused(a, 1)
+        assertTrue(h.tick(100_000))
+        h.pickStarted(2, a, 100_001, 2)
+        h.pickFound(1, a, 100_002)
+        assertFalse(h.released(r, 1, a, now, now))
+        assertFalse(h.released(r, 2, a, now, now))
+        assertEquals(Phase.UNCONFIRMED, h.phase)
+        h.pickFound(2, a, 100_003)
+        assertEquals(Phase.RELEASED, h.phase)
+    }
+
+    @Test fun lateFallbackIgnoresSubsequentPickResult() {
+        val h = ScrubHandoff()
+        val r = h.seekPaused(a, 1)
+        h.tick(100_000)
+        h.pickFailed(1, 100_001)
+        h.pickFound(1, b, 100_002)
+        assertFalse(h.released(r, 1, b, now, now))
+        assertTrue(h.released(r, 1, a, now, now))
+    }
+
+    @Test fun fourthLaterReleaseEvictsMatch() {
+        for (later in 3..4) {
+            val h = ScrubHandoff()
+            val r = h.seekPaused(a, 1)
+            h.released(r, 1, a, now, now)
+            repeat(later) { h.released(r, 1, b + it * frame, now, now) }
+            h.pickFound(1, a, 1)
+            assertEquals(if (later == 3) Phase.RELEASED else Phase.FOUND, h.phase)
+        }
+    }
+
+    @Test fun fourthLaterDrawEvictsMatch() {
+        for (later in 3..4) {
+            val h = ScrubHandoff()
+            val r = h.seekPaused(a, 1)
+            h.pickFound(1, a, 1)
+            h.drawn(r, 1, a, now, now)
+            repeat(later) { h.drawn(r, 1, b + it * frame, now, now) }
+            assertTrue(h.released(r, 1, a, now, now))
+            assertEquals(if (later == 3) Phase.CONFIRMED else Phase.RELEASED, h.phase)
+        }
+    }
+
+    @Test fun unknownPresentTimeStillRequiresMatchingFrame() {
+        for (present in listOf(0L, -1L)) {
+            val h = ScrubHandoff()
+            val r = h.seekPaused(a, 1)
+            h.pickFound(1, a, 1)
+            h.released(r, 1, a, now, now)
+            assertFalse(h.drawn(r, 1, b, present, now))
+            assertTrue(h.drawn(r, 1, a, present, now))
+            assertFalse(h.drawn(r, 1, a, present, now))
+        }
+    }
+
+    @Test fun cancelledTimeoutStaysCancelled() {
+        val h = ScrubHandoff()
+        val r = h.seekPaused(a, 1)
+        assertTrue(h.tick(100_000))
+        assertFalse(h.tick(100_001))
+        h.cancel(); h.cancel()
+        h.pickStarted(2, a, 100_002)
+        h.pickFound(2, a, 100_003)
+        assertFalse(h.released(r, 1, a, now, now))
+        assertFalse(h.tick(200_000))
+        assertEquals(Phase.CANCELLED, h.phase)
+    }
+
+    @Test fun fallbackWaitsForItsOwnDrawEvenWhenThePickHadTheSameTime() {
+        for (late in listOf(false, true)) {
+            val h = ScrubHandoff()
+            val r = h.seekPaused(a, 1)
+            if (late) assertTrue(h.tick(pickWait))
+            assertFalse(h.drawn(r, 1, a, 0, now))
+            h.pickFailed(1, pickWait + 1)
+            assertTrue(h.released(r, 1, a, now + 100, now + 50))
+            assertEquals(Phase.RELEASED, h.phase)
+            assertTrue(h.drawn(r, 1, a, now + 100, now + 200))
+            assertEquals(Phase.CONFIRMED, h.phase)
+        }
+    }
+
+    @Test fun onlyAnActivePickCanStartAFallback() {
+        for (found in listOf(false, true)) for (late in listOf(false, true)) {
+            val h = ScrubHandoff()
+            val r = h.seekPaused(a, 13)
+            if (found) h.pickFound(13, a, 1)
+            if (late) assertTrue(h.tick(checkNotNull(h.deadline())))
+            assertFalse(h.pickFailed(12, 10_000))
+            assertTrue(h.pickFailed(13, 10_001))
+            assertFalse(h.drawn(r, 1, a, 0, now))
+            assertFalse(h.pickFailed(13, 10_002))
+            assertTrue(h.released(r, 1, a, now, now))
+            assertEquals(Phase.CONFIRMED, h.phase)
+            assertFalse(h.pickFailed(13, 10_003))
+        }
+    }
 }

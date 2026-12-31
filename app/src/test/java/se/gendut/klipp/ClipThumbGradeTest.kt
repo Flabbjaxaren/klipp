@@ -1,9 +1,12 @@
 package se.gendut.klipp
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,9 +14,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -25,10 +33,24 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import se.gendut.klipp.engine.ClipGrade
 import se.gendut.klipp.engine.GradeNode
 import se.gendut.klipp.engine.Look
 import se.gendut.klipp.engine.Wheel
+
+@Implements(MediaMetadataRetriever::class)
+class K90HoldFrameShadow {
+    @Implementation fun setDataSource(context: Context, uri: Uri) {}
+    @Implementation fun setDataSource(path: String) {}
+    @Implementation fun getScaledFrameAtTime(timeUs: Long, option: Int, width: Int, height: Int): Bitmap =
+        Bitmap.createBitmap(240, 135, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(if (option == MediaMetadataRetriever.OPTION_CLOSEST) 0xFF00FF00.toInt() else 0xFFFF0000.toInt())
+        }
+    @Implementation fun extractMetadata(key: Int): String? = null
+    @Implementation fun release() {}
+}
 
 /**
  * The color page's small pictures of the clips show the clips as graded – the clip's grade and the timeline's look –
@@ -139,5 +161,171 @@ class ClipThumbGradeTest {
         }
         rule.runOnIdle { clip = clip.copy(srcIn = 35f) }
         rule.runOnIdle { assertEquals(listOf(25.0, 35.0), requested) }
+    }
+
+    @Test @Config(shadows = [K90HoldFrameShadow::class])
+    fun oneSecondNormalFreezeNormal() = toggle(1, false)
+
+    @Test @Config(shadows = [K90HoldFrameShadow::class])
+    fun oneSecondFreezeNormalFreeze() = toggle(1, true)
+
+    @Test @Config(shadows = [K90HoldFrameShadow::class])
+    fun overlappingNormalFreezeNormal() = toggle(4, false)
+
+    @Test @Config(shadows = [K90HoldFrameShadow::class])
+    fun overlappingFreezeNormalFreeze() = toggle(4, true)
+
+    private fun toggle(seconds: Int, startHold: Boolean) {
+        Thumbs.testSource = null
+        val file = java.io.File.createTempFile("k90-hold-", ".mp4", org.robolectric.RuntimeEnvironment.getApplication().cacheDir)
+        val film = Uri.fromFile(file)
+        var clip by mutableStateOf(
+            Clip(1, "a", ClipKind.VIDEO, 0, 0f, seconds.toFloat(), 0f, 100f, 0).copy(hold = startHold)
+        )
+        rule.setContent {
+            val c = clip
+            Filmstrip(c, film, { c.srcIn.toDouble() to (c.srcIn + c.length * c.speed).toDouble() },
+                { 192f }, Modifier.size((64 * seconds).dp, 36.dp).testTag("film"))
+        }
+        expect(seconds, startHold)
+        rule.runOnIdle { clip = clip.copy(hold = !startHold) }
+        expect(seconds, !startHold)
+        rule.runOnIdle { clip = clip.copy(hold = startHold) }
+        expect(seconds, startHold)
+    }
+
+    // Green for the exact frame, red for the nearest sync frame.
+    private fun expect(tiles: Int, hold: Boolean) {
+        val wanted = List(tiles) { if (hold) "grön" else "röd" }
+        var seen = emptyList<String>()
+        // The retriever runs on its own thread.
+        try {
+            rule.waitUntil(5_000) {
+                val image = rule.onNodeWithTag("film").captureToImage().asAndroidBitmap()
+                seen = List(tiles) { i ->
+                    val p = image.getPixel((2 * i + 1) * image.width / (2 * tiles), image.height / 2)
+                    val red = android.graphics.Color.red(p)
+                    val green = android.graphics.Color.green(p)
+                    when {
+                        green > red + 100 -> "grön"
+                        red > green + 100 -> "röd"
+                        else -> "tom/annan"
+                    }
+                }
+                seen == wanted
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("hold=$hold expected $wanted, saw $seen", e)
+        }
+    }
+
+    private val requests = java.util.concurrent.ConcurrentLinkedQueue<Pair<Uri, Double>>()
+    private fun record() { Thumbs.testSource = { u, at -> requests.add(u to at); gray } }
+    private fun u(name: String) = Uri.parse("file:///k90ci-$name.mp4")
+    private fun rev(uri: Uri, id: Long = 1) =
+        ColorClip(id, "r", 0f, 4f, uri, 10.0, 2).copy(speed = 2.0, reverse = true)
+    private fun gradedState(): GradeState = GradeState().apply { set(1, dark, record = false) }
+
+    private fun awaitTimes(uri: Uri, vararg wanted: Double) {
+        fun got() = requests.filter { it.first == uri }.map { it.second }.distinct().sorted()
+        rule.waitUntil(5_000) { got().size >= wanted.size }
+        assertEquals(wanted.size, got().size)
+        wanted.sorted().zip(got()).forEach { (w, g) -> assertEquals(w, g, 1e-4) }
+    }
+
+    @Test fun stripTimesForReverseAndHold() {
+        record()
+        var clip by mutableStateOf(rev(u("strip")))
+        val st = EditorState()
+        rule.setContent { KlippTheme { ClipScrubStrip(st, clip, null, Modifier.size(168.dp, 40.dp)) } }
+        awaitTimes(u("strip"), 18 - 4.0 / 3, 14.0, 18 - 20.0 / 3)
+        rule.runOnIdle { clip = clip.copy(uri = u("held"), hold = 12.345) }
+        rule.waitForIdle()
+        awaitTimes(u("held"), 12.345)
+    }
+
+    @Test fun unselectedThumbTimes() {
+        record()
+        val list = listOf(
+            ColorClip(1, "n", 0f, 4f, u("normal"), 20.0, 2),
+            rev(u("rev"), 2),
+            rev(u("short"), 3).copy(end = 0.1f),
+            rev(u("hold"), 4).copy(hold = 12.345),
+        )
+        val st = EditorState().apply { selected = 99L }
+        val gs = GradeState()
+        rule.setContent { KlippTheme { ClipStrip(list, 99L, gs, st) {} } }
+        awaitTimes(u("normal"), 20.2)
+        awaitTimes(u("rev"), 17.8)
+        awaitTimes(u("short"), 10.1)
+        awaitTimes(u("hold"), 12.345)
+    }
+
+    @Test fun trackIsMirroredAndHoldIsAllOrNothing() {
+        var clip by mutableStateOf(rev(u("track")))
+        val st = EditorState()
+        rule.setContent { KlippTheme { ClipScrubStrip(st, clip, 10.0..12.0, Modifier.size(100.dp, 40.dp)) } }
+        fun expectTrack(from: Float, to: Float) {
+            val s = rule.onNodeWithTag("scrub", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val t = rule.onNodeWithTag("scrub:track", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertEquals(from, (t.left - s.left).value, 0.5f)
+            assertEquals(to, (t.right - s.left).value, 0.5f)
+        }
+        expectTrack(75f, 100f)
+        rule.runOnIdle { clip = clip.copy(hold = 11.0) }
+        expectTrack(0f, 100f)
+        rule.runOnIdle { clip = clip.copy(hold = 15.0) }
+        rule.onNodeWithTag("scrub:track", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun markerStaysInsideNarrowStrip() {
+        var width by mutableStateOf(100.dp)
+        var mark = 0
+        val st = EditorState().apply { playhead = 0f }
+        rule.setContent { KlippTheme {
+            mark = K.Mark.toArgb()
+            ClipScrubStrip(st, rev(u("mark")), null, Modifier.size(width, 40.dp))
+        } }
+        for (w in listOf(100.dp, 10.dp, 2.dp)) for (p in listOf(0f, 2f, 4f)) {
+            rule.runOnIdle { width = w; st.playhead = p }
+            val img = rule.onNodeWithTag("scrub").captureToImage().asAndroidBitmap()
+            val xs = (0 until img.width).filter { img.getPixel(it, img.height / 2) == mark }
+            assertTrue("ingen markör vid $w, $p", xs.isNotEmpty())
+            val half = minOf(img.width, 9) / 2f // 3 dp = 9 px vid xxhdpi
+            val center = (img.width * p / 4f).coerceIn(half, img.width - half)
+            assertEquals(center, (xs.first() + xs.last() + 1) / 2f, 1.5f)
+        }
+        rule.runOnIdle { width = 0.dp }
+        rule.waitForIdle()
+        assertEquals(0, rule.onNodeWithTag("scrub").fetchSemanticsNode().size.width)
+    }
+
+    @Test @Config(shadows = [K90HoldFrameShadow::class])
+    fun exactToggleUngraded() = exactToggle(null)
+
+    @Test @Config(shadows = [K90HoldFrameShadow::class])
+    fun exactToggleGraded() = exactToggle(gradedState())
+
+    private fun exactToggle(gs: GradeState?) {
+        Thumbs.testSource = null
+        val file = java.io.File.createTempFile("k90ci-", ".mp4",
+            org.robolectric.RuntimeEnvironment.getApplication().cacheDir)
+        var exact by mutableStateOf(false)
+        val st = EditorState().apply { playhead = 0f }
+        rule.setContent { KlippTheme {
+            val c = ColorClip(1, "same", 0f, 2f, Uri.fromFile(file), 0.0, 2, hold = if (exact) 1.0 else null)
+            ClipScrubStrip(st, c, null, Modifier.size(168.dp, 40.dp), gs)
+        } }
+        for (e in listOf(false, true, false)) {
+            rule.runOnIdle { exact = e }
+            rule.waitUntil(5_000) {
+                val img = rule.onNodeWithTag("scrub").captureToImage().asAndroidBitmap()
+                val p = img.getPixel(img.width / 2, img.height / 2)
+                val r = android.graphics.Color.red(p)
+                val g = android.graphics.Color.green(p)
+                val color = if (e) g > r + 60 else r > g + 60
+                color && (gs == null || maxOf(r, g) < 230)
+            }
+        }
     }
 }

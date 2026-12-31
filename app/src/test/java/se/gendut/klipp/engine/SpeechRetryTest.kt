@@ -169,4 +169,95 @@ class SpeechRetryTest {
         }
         assertFalse(finished)
     }
+
+    private fun said(
+        heard: List<SpeechRetry.Heard>,
+        words: List<SpeechLine> = emptyList(),
+        regions: List<SpeechRetry.Span> = listOf(SpeechRetry.Span(0.0, 30.0)),
+        slice: SpeechRetry.Span = SpeechRetry.Span(0.0, 30.0),
+    ) = SpeechRetry.accept(heard, words, regions, slice, 30.0).map { p -> p.map { it.text } }
+
+    private fun pair(start: Double, end: Double) =
+        listOf(word(start, start + 0.35, "vi"), word(end - 0.35, end, "går"))
+
+    private val ok = listOf(listOf("vi", "går"))
+    private val none = emptyList<List<String>>()
+
+    @Test fun acceptHandlesFileAndSliceEdges() {
+        assertEquals(ok, said(pair(0.0, 0.8)))
+        assertEquals(ok, said(pair(29.2, 30.0)))
+        val slice = SpeechRetry.Span(2.0, 8.0)
+        assertEquals(none, said(pair(2.01, 2.81), slice = slice))
+        assertEquals(ok, said(pair(2.03, 2.83), slice = slice))
+        assertEquals(none, said(pair(7.19, 7.99), slice = slice))
+        assertEquals(ok, said(pair(7.17, 7.97), slice = slice))
+    }
+
+    @Test fun acceptNeverDropsOnlyTheNegative() {
+        val h = listOf(word(2.0, 2.3, "jag"), word(2.3, 2.7, "vill"),
+            word(2.7, 3.0, "inte"), word(3.0, 3.4, "gå"))
+        assertEquals(listOf(h.map { it.text }), said(h))
+        assertEquals(none, said(h.map { if (it.text == "inte") it.copy(p = 0.1) else it }))
+        assertEquals(none, said(h, words = listOf(SpeechLine(2.72, 3.0, "öh"))))
+    }
+
+    @Test fun acceptRejectsTooFastText() {
+        fun phrase(step: Double) = listOf("vi", "går", "hem", "nu").mapIndexed { i, t ->
+            word(2.0 + i * step, 2.0 + (i + 1) * step, t)
+        }
+        assertEquals(none, said(phrase(0.1)))
+        assertEquals(1, said(phrase(0.2)).size)
+    }
+
+    @Test fun acceptRequiresSupportForEveryWordAndTheWholePhrase() {
+        val h = listOf(word(2.0, 3.0, "vi"), word(3.0, 4.0, "går"))
+        fun span(a: Double, b: Double) = SpeechRetry.Span(a, b)
+        assertEquals(none, said(h, regions = listOf(span(2.0, 2.8))))
+        assertEquals(none, said(h, regions = listOf(span(2.2, 2.3), span(3.2, 3.3))))
+        assertEquals(ok, said(h, regions = listOf(span(2.0, 2.6), span(3.0, 3.6))))
+    }
+
+    @Test fun acceptTrimsRepeatsOnBothSides() {
+        val words = listOf(SpeechLine(1.0, 1.5, "Hej,"), SpeechLine(3.5, 4.0, "då."))
+        val h = listOf(word(1.55, 1.9, "hej"), word(1.9, 2.5, "vi"),
+            word(2.5, 3.1, "går"), word(3.15, 3.45, "då"))
+        assertEquals(ok, said(h, words))
+    }
+
+    @Test fun acceptTreatsDistantRepeatsByDistance() {
+        fun written(at: Double) =
+            listOf(SpeechLine(at, at + 0.3, "Vi"), SpeechLine(at + 0.3, at + 0.6, "går."))
+        assertEquals(none, said(pair(2.0, 2.8), written(7.0)))
+        assertEquals(ok, said(pair(2.0, 2.8), written(20.0)))
+        // Too far to be trimmed as an edge repeat.
+        val h = listOf(word(2.0, 2.3, "hej")) + pair(2.3, 3.1)
+        assertEquals(listOf(listOf("hej", "vi", "går")),
+            said(h, listOf(SpeechLine(0.5, 1.0, "Hej"))))
+    }
+
+    @Test fun acceptKeepsGoodPhrasesAroundARejectedOne() {
+        val bad = listOf(word(4.0, 4.4, "inte"), word(4.4, 4.8, "nu", p = 0.1))
+        val last = listOf(word(7.0, 7.4, "kom"), word(7.4, 7.8, "hit"))
+        assertEquals(ok + listOf(listOf("kom", "hit")), said(pair(1.0, 1.8) + bad + last))
+    }
+}
+
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [35])
+class SpeechRetryJsonTest {
+    @Test fun acceptKeepsPunctuationFromJson() {
+        val heard = SpeechRetry.parse("""[
+            {"text":"  "},
+            {"text":",","t0":1900,"t1":1900,"p":100},
+            {"text":" Vi","t0":2000,"t1":2400,"p":900},
+            {"text":",","t0":2400,"t1":2400,"p":100},
+            {"text":" går","t0":2500,"t1":2900,"p":900},
+            {"text":".","t0":2900,"t1":4500,"p":0}
+        ]""")
+        val all = SpeechRetry.Span(0.0, 30.0)
+        assertEquals(
+            listOf(listOf(SpeechLine(2.0, 2.4, "Vi,"), SpeechLine(2.5, 2.9, "går."))),
+            SpeechRetry.accept(heard, emptyList(), listOf(all), all, 30.0),
+        )
+    }
 }

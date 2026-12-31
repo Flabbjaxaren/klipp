@@ -405,6 +405,93 @@ class K75TimelineTracksSelectionTest : K75TimelineBase() {
 
     // ------------------------------------------------------------------ what is drawn
 
+    // Read every probe from the same frame while the finger is still down.
+    private fun gesturePixels(first: Offset, second: Offset): List<Int> {
+        val image = lanes.captureToImage().asAndroidBitmap()
+        return listOf(first, second).map { image.getPixel(it.x.toInt(), it.y.toInt()) }
+    }
+
+    private fun cancelledDrag(from: Offset, to: Offset, longPress: Boolean, during: () -> Unit) {
+        rule.mainClock.autoAdvance = false
+        try {
+            lanes.performTouchInput { down(from) }
+            try {
+                if (longPress) rule.mainClock.advanceTimeBy(900)
+                lanes.performTouchInput {
+                    for (i in 1..12) moveTo(from + (to - from) * (i / 12f))
+                }
+                rule.mainClock.advanceTimeBy(96)
+                rule.waitForIdle()
+                during()
+            } finally {
+                lanes.performTouchInput { cancel() }
+            }
+        } finally {
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+        }
+    }
+
+    private fun razorAcrossTracks(start: String, end: String) {
+        show(film(), Tool.RAZOR)
+        val original = st.clips
+        tap(at(6f))
+        assertEquals(1, st.undoCount)
+        val video = at(2f, "V1", part = 0.8f)
+        val audio = at(2f, "A1", part = 0.8f)
+        val red = 0xFFFF6B6B.toInt()
+        unchanged("cancelled razor") {
+            assertFalse(red in gesturePixels(video, audio))
+            cancelledDrag(at(2f, start), at(2f, end), longPress = false) {
+                assertEquals(listOf(red, red), gesturePixels(video, audio))
+            }
+            assertFalse(red in gesturePixels(video, audio))
+        }
+        assertOneStep(original)
+    }
+
+    @Test fun aRazorDraggedDownShowsRedUntilCancelled() = razorAcrossTracks("V1", "A1")
+
+    @Test fun aRazorDraggedUpShowsRedUntilCancelled() = razorAcrossTracks("A1", "V1")
+
+    private fun releaseRazor(start: String, end: String) {
+        show(film(), Tool.RAZOR)
+        val before = st.clips
+        drag(at(2f, start), 0f, y(end) - y(start))
+        assertPlace(1, 0f, 2f)
+        assertPlace(11, 0f, 2f)
+        assertEquals(5, st.clips.size)
+        assertEquals(setOf(V1, A1), st.clips.filter { kotlin.math.abs(it.start - 2f) < 0.01f }.map { it.track }.toSet())
+        assertOneStep(before)
+    }
+
+    @Test fun aDownwardCutIsOneUndoStep() = releaseRazor("V1", "A1")
+
+    @Test fun anUpwardCutIsOneUndoStep() = releaseRazor("A1", "V1")
+
+    @Test fun selectionBoxOverEmptyTrackShowsUntilCancelled() = checkBox(false)
+
+    @Test fun selectionBoxDraggedDownAndRightAlsoDisappears() = checkBox(true)
+
+    private fun checkBox(down: Boolean) {
+        show(film { selected = 11 })
+        val inside = at(11f, part = 0.5f)
+        val outside = at(9f, part = 0.5f)
+        unchanged("selection box") {
+            val before = gesturePixels(inside, outside)
+            val left = at(10f, part = 0.2f)
+            val right = at(12f, part = 0.8f)
+            cancelledDrag(if (down) left else right, if (down) right else left, longPress = true) {
+                val live = gesturePixels(inside, outside)
+                assertTrue("box fill", before[0] != live[0])
+                assertEquals("outside", before[1], live[1])
+            }
+            assertEquals(before, gesturePixels(inside, outside))
+            assertEquals(11L, st.selected)
+            assertTrue(st.multi.isEmpty())
+        }
+    }
+
     private fun picture(): IntArray {
         rule.waitForIdle()
         val b = lanes.captureToImage().asAndroidBitmap()

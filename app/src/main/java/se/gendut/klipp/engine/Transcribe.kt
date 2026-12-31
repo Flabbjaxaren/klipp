@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.inspector.MediaExtractorCompat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
@@ -221,8 +223,8 @@ object SpeechAudio {
             val byTime = byTime(context, uri)
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
+            val out = FloatArrayBuilder()
             val codec = MediaDecoder.audio(fmt.getString(MediaFormat.KEY_MIME)!!)
-            val out = FloatArrayBuilder(((to - from).coerceAtLeast(0.0) * target).toInt() + target)
             try {
                 codec.configure(fmt, null, null, 0)
                 codec.start()
@@ -266,13 +268,19 @@ object SpeechAudio {
                     if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         val f = codec.outputFormat
                         rate = runCatching { f.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(rate)
+                        val previousChannels = channels
                         channels = runCatching { f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(channels)
-                        mask = runCatching { f.getInteger(MediaFormat.KEY_CHANNEL_MASK) }.getOrDefault(0)
+                        mask = runCatching { f.getInteger(MediaFormat.KEY_CHANNEL_MASK) }
+                            .getOrDefault(if (channels == previousChannels) mask else 0)
                         said = runCatching { f.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull()
                         encoding = said ?: android.media.AudioFormat.ENCODING_PCM_16BIT
                     } else if (o >= 0) {
                         val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                         if (info.size > 0) {
+                            // A decoder may correct the input format before the first block. Never feed an invalid
+                            // rate to the resampler (a zero rate would keep emitting samples indefinitely).
+                            if (rate <= 0 || channels <= 0 || channels > Int.MAX_VALUE / 4)
+                                throw java.io.IOException("Invalid PCM format: $rate Hz, $channels channels")
                             val how = raw?.encodingOf(info.presentationTimeUs, info.size, channels, said) ?: PcmSamples.Raw(encoding, java.nio.ByteOrder.nativeOrder())
                             val b = codec.getOutputBuffer(o)!!.order(how.order)
                             b.position(info.offset); b.limit(info.offset + info.size)
@@ -357,14 +365,36 @@ object SpeechAudio {
         }
     }
 
-    class FloatArrayBuilder(cap: Int) {
-        private var a = FloatArray(cap.coerceAtLeast(1024))
+    /** Grow only with decoded samples. A requested end time need not be the end of the file. */
+    private const val PAGE_SAMPLES = 256 * 1024
+
+    class FloatArrayBuilder(cap: Int = 32 * 1024) {
+        private val full = ArrayList<FloatArray>()
+        private var page = FloatArray(cap.coerceIn(1024, PAGE_SAMPLES))
+        private var used = 0
         var size = 0; private set
+
         fun add(v: Float) {
-            if (size == a.size) a = a.copyOf(a.size * 2)
-            a[size++] = v
+            if (used == page.size) {
+                val next = FloatArray(PAGE_SAMPLES)
+                full.add(page)
+                page = next
+                used = 0
+            }
+            page[used++] = v
+            size++
         }
-        fun toArray() = a.copyOf(size)
+
+        fun toArray(): FloatArray {
+            val out = FloatArray(size)
+            var at = 0
+            for (p in full) {
+                p.copyInto(out, at)
+                at += p.size
+            }
+            page.copyInto(out, at, 0, used)
+            return out
+        }
     }
 }
 
@@ -616,7 +646,15 @@ object AutoCaptions {
     /** Running (read by the UI – e.g. animations pause so the phone can put everything into speech recognition). */
     var running by mutableStateOf(false)
         private set
-    private var job: Job? = null
+    private var job by mutableStateOf<Job?>(null)
+    /** A new job can have exactly the same progress and label as its predecessor. */
+    internal val cancelKey: Any? get() = job
+
+    internal fun cancelAction(): () -> Unit {
+        val shown = job
+        return { if (shown === job && shown?.isActive == true) cancel() }
+    }
+
     /** The job running is a model download (not a transcription of some clip). */
     var downloading by mutableStateOf(false)
         private set
@@ -624,14 +662,27 @@ object AutoCaptions {
     /** Downloads the model (a separate step, so you see the size before anything is downloaded). */
     fun download(context: Context, model: SpeechModel) {
         if (running) return
+        launchDownload(model.bytes) { report -> SpeechModels.download(context, model, report) }
+    }
+
+    /** A callback can already be queued on Main when the job ends or another one takes its place. */
+    private fun postProgress(owner: Job, update: () -> Unit) {
+        scope.launch { if (owner === job && owner.isActive) update() }
+    }
+
+    // ATOMIC enters the cleanup block even if Cancel wins before Main starts the coroutine.
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun launchDownload(bytes: Long, fetch: suspend ((Float) -> Unit) -> Unit) {
         message = null
         progress = 0f
-        phase = Str.t(R.string.transcribe_downloading, model.bytes / 1_000_000)
+        phase = Str.t(R.string.transcribe_downloading, bytes / 1_000_000)
         running = true
         downloading = true
-        job = scope.launch {
+        job = scope.launch(start = CoroutineStart.ATOMIC) {
             try {
-                SpeechModels.download(context, model) { p -> scope.launch { progress = p } }
+                ensureActive()
+                val owner = coroutineContext.job
+                fetch { p -> postProgress(owner) { progress = p } }
                 message = Str.t(R.string.transcribe_downloaded)
                 modelRevision++
             } catch (e: CancellationException) {
@@ -662,57 +713,17 @@ object AutoCaptions {
         val aligner = needsAligner(context, model, language)
         if (!aligner) { download(context, model); return }
         if (SpeechModels.ready(context, model)) { downloadAligner(context); return }
-        message = null
-        progress = 0f
         val total = model.bytes + WordAligner.BYTES
-        phase = Str.t(R.string.transcribe_downloading, total / 1_000_000)
-        running = true
-        downloading = true
-        job = scope.launch {
-            try {
-                SpeechModels.download(context, model) { p -> scope.launch { progress = p * model.bytes / total } }
-                WordAligner.download(context) { p -> scope.launch { progress = (model.bytes + p * WordAligner.BYTES) / total } }
-                message = Str.t(R.string.transcribe_downloaded)
-                modelRevision++
-            } catch (e: CancellationException) {
-                message = Str.t(R.string.transcribe_canceled)
-                throw e
-            } catch (e: Throwable) {
-                message = Str.t(R.string.transcribe_download_failed, Str.netError(e))
-            } finally {
-                progress = null
-                phase = ""
-                running = false
-                downloading = false
-            }
+        launchDownload(total) { report ->
+            SpeechModels.download(context, model) { p -> report(p * model.bytes / total) }
+            WordAligner.download(context) { p -> report((model.bytes + p * WordAligner.BYTES) / total) }
         }
     }
 
     /** Downloads the word-edge model ([WordAligner], Swedish). */
     fun downloadAligner(context: Context) {
         if (running) return
-        message = null
-        progress = 0f
-        phase = Str.t(R.string.transcribe_downloading, WordAligner.BYTES / 1_000_000)
-        running = true
-        downloading = true
-        job = scope.launch {
-            try {
-                WordAligner.download(context) { p -> scope.launch { progress = p } }
-                message = Str.t(R.string.transcribe_downloaded)
-                modelRevision++
-            } catch (e: CancellationException) {
-                message = Str.t(R.string.transcribe_canceled)
-                throw e
-            } catch (e: Throwable) {
-                message = Str.t(R.string.transcribe_download_failed, Str.netError(e))
-            } finally {
-                progress = null
-                phase = ""
-                running = false
-                downloading = false
-            }
-        }
+        launchDownload(WordAligner.BYTES) { report -> WordAligner.download(context, report) }
     }
 
     /** Increments when a model has been downloaded or deleted (the UI re-reads which ones exist). */
@@ -727,11 +738,21 @@ object AutoCaptions {
         private set
 
     /** A sound's content and how it is listened to, as looked up before a captions run: what its words are kept under. */
-    private class CaptionSlot(val file: Uri, val gen: Int, val key: CaptionKey)
+    private class CaptionSlot(val file: Uri, val gen: Int, val key: CaptionKey, val mix: CaptionMix?)
+
+    /** Only a whole multichannel stream is folded. A user choice overrides the decoder's mask, even
+     * when the assumed order has the same speakers. Recheck that particular stream, not a global revision. */
+    private class CaptionMix(val file: Uri, val stream: Int, val layout: ChannelLayout) {
+        val key = (if (layout.source == ChannelLayout.Source.USER) "U:" else "A:") + layout.code
+        fun current(): Boolean {
+            val now = ChannelLayouts.of(file, stream, layout.count) ?: return false
+            return now.sameOrder(layout) && (now.source == ChannelLayout.Source.USER) == (layout.source == ChannelLayout.Source.USER)
+        }
+    }
 
     /** Takes the words of a sound heard for captions (instead of the project's transcripts); [exact]: the word-edge model placed them all. False = not kept. */
     private fun interface CaptionSink {
-        suspend fun keep(src: Source, heard: HeardWords, exact: Boolean, gen: Int?): Boolean
+        suspend fun keep(src: Source, heard: HeardWords, exact: Boolean, gen: Int?, used: ChannelLayout?): Boolean
     }
 
     private var edgeFallback = false
@@ -766,13 +787,16 @@ object AutoCaptions {
         if (Whisper.rawDtw || src.layout != null) return null
         val file = controller.originalUriOf(src.item) ?: return null
         return withContext(Dispatchers.IO) {
+            // Populate the stream counts for playback even when hashing later fails.
+            val count = AudioStreams.probe(context, file)?.getOrNull(src.stream)
             val gen = SourceIds.verified(context, listOf(file))?.get(file) ?: return@withContext null
             val sha = SourceIds.record(file)?.takeIf { it.gen == gen }?.sha256 ?: return@withContext null
             // (more than two channels are folded down by their layout, which the user can choose)
-            val layout = AudioStreams.probe(context, file)?.getOrNull(src.stream)?.let { ChannelLayouts.of(file, src.stream, it) }?.code.orEmpty()
+            val mix = if (src.channels.isEmpty() && count != null)
+                ChannelLayouts.of(file, src.stream, count)?.let { CaptionMix(file, src.stream, it) } else null
             val vad = SpeechModels.vad(context)?.let { File(it) }?.let { "${it.name}:${it.length()}" }
             val aligner = if (align) WordAligner.PARTS.joinToString(",") { it.sha256 } else null
-            CaptionSlot(file, gen, CaptionKey(sha, src.stream, src.channels, layout, model.name, model.sha256, lang, model.condensed, model.dtw, vad, aligner))
+            CaptionSlot(file, gen, CaptionKey(sha, src.stream, src.channels, mix?.key.orEmpty(), model.name, model.sha256, lang, model.condensed, model.dtw, vad, aligner), mix)
         }
     }
 
@@ -823,6 +847,7 @@ object AutoCaptions {
             /** Each sound looked for (null: its words can't be kept), and the words found or heard. */
             private val slots = HashMap<SpeechSource, CaptionSlot?>()
             private val found = HashMap<SpeechSource, HeardWords>()
+            private val mixes = HashMap<SpeechSource, CaptionMix>()
             private var imported: Long? = null
 
             override fun sameLoad() = controller.projectEpoch == epoch
@@ -831,18 +856,53 @@ object AutoCaptions {
             override fun fps() = controller.snapshot.fps
             // (the chosen track keeps its look, as it is now: the lines are divided to fit it)
             override fun style() = into?.let { t -> controller.snapshot.sequence?.captionTracks?.firstOrNull { it.id == t.id } }?.style ?: CaptionStyle()
+            private fun missingAudio(clip: ClipSnap): java.io.IOException {
+                val name = controller.snapshot.media.firstOrNull { it.id == clip.item }?.name ?: clip.name
+                return java.io.IOException(Str.t(R.string.speech_missing_source, name))
+            }
+
+            // One set of words per sound. Never apply it to a different layout, even on a cache hit
+            // or when the track changed during recognition.
+            private val layouts = HashMap<SpeechSource, Long?>()
+            private fun checkLayouts(active: List<ClipSnap>) {
+                for (clip in active) {
+                    val sound = SpeechSource.of(clip)
+                    if (sound in layouts && layouts[sound] != clip.layoutItem) {
+                        val name = controller.snapshot.media.firstOrNull { it.id == clip.item }?.name ?: clip.name
+                        throw java.io.IOException(Str.t(R.string.audio_stream_missing_item,
+                            sound.stream + 1, name, Str.t(R.string.audio_stream_unreadable)))
+                    }
+                    layouts[sound] = clip.layoutItem
+                }
+            }
+
             override suspend fun heard(sound: SpeechSource): HeardWords? {
+                if (layouts.isEmpty()) checkLayouts(captionable(clips()))
                 found[sound]?.let { return it }
                 if (sound in slots) return null
                 val slot = captionSlot(context, controller, sourcesFor(controller, listOf(sound), trackId).first(), model, lang, align)
                 slots[sound] = slot
-                return slot?.let { withContext(Dispatchers.IO) { CaptionCache.load(dir, it.key) } }?.also { found[sound] = it }
+                if (slot == null) return null
+                return withContext(Dispatchers.IO) { CaptionCache.load(dir, slot.key) }?.also { words ->
+                    slot.mix?.let { mixes[sound] = it }
+                    found[sound] = words
+                }
             }
             override suspend fun import(srt: File) = importWords(srt, emptyList(), null)
             override fun revision() = controller.revision
             override suspend fun importWords(srt: File, lines: List<SpeechLine>, revision: Int?): Boolean {
                 // (a file replaced or relinked since its words were looked up: they are the old file's)
                 if (slots.any { (sound, slot) -> slot != null && (controller.originalUriOf(sound.item) != slot.file || controller.sourceGenOf(sound.item) != slot.gen) }) return false
+                // Silence is a valid result. A missing file has no result at all: never overwrite
+                // the chosen track with just the other clips' lines.
+                val active = captionable(clips())
+                checkLayouts(active)
+                val missing = active.firstOrNull { SpeechSource.of(it) !in found }
+                if (missing != null) {
+                    if (controller.uriOf(missing.item) != null) return false
+                    throw missingAudio(missing)
+                }
+                if (mixes.values.any { !it.current() }) return false
                 imported = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch, into, lines, revision)
                 return imported != null
             }
@@ -851,16 +911,32 @@ object AutoCaptions {
             override suspend fun transcribe(run: Run, sounds: List<SpeechSource>, then: suspend () -> String): String {
                 if (!Whisper.available) return Str.t(R.string.transcribe_unavailable)
                 val sources = sourcesFor(controller, sounds, trackId)
+                if (sources.any { it.uri == null }) {
+                    val active = captionable(clips())
+                    val available = { c: ClipSnap -> SpeechSource.of(c) in found || controller.uriOf(c.item) != null }
+                    val missing = active.firstOrNull { !available(it) }
+                    if (missing != null) throw missingAudio(missing)
+                }
                 return run.speech(context, model, language, words = true) { recognize ->
-                    transcribeWords(context, controller, model, language, sources, epoch, recognize, CaptionSink { src, words, exact, gen -> keep(src, words, exact, gen) }, align)
+                    transcribeWords(context, controller, model, language, sources, epoch, recognize, CaptionSink(::keep), align)
                     then()
                 }
             }
-            private suspend fun keep(src: Source, heard: HeardWords, exact: Boolean, gen: Int?): Boolean {
+            private suspend fun keep(src: Source, heard: HeardWords, exact: Boolean, gen: Int?, used: ChannelLayout?): Boolean {
                 if (!sameLoad() || !se.gendut.klipp.AnalysisGuard.sameFile(src.uri, controller.uriOf(src.item))) return false
                 val slot = slots[src.sound]
+                val mix = used?.let {
+                    val file = src.layout ?: src.uri ?: return false
+                    CaptionMix(ProRes.originalOf(file) ?: file, src.stream, it)
+                }
+                if (mix != null) {
+                    if (!mix.current()) return false
+                    mixes[src.sound] = mix
+                }
+                if (slot?.mix != null && slot.mix.key != mix?.key) return false
                 // (words the edge model was to place and didn't aren't what the key says: used now, not kept)
-                if (slot != null && exact == (slot.key.aligner != null) && sameContent(context, slot))
+                // Checking the source also detects replacements when alignment fell back and we skip caching.
+                if (slot != null && sameContent(context, slot) && slot.mix?.key == mix?.key && exact == (slot.key.aligner != null))
                     withContext(Dispatchers.IO) { CaptionCache.store(dir, slot.key, heard) }
                 if (!sameLoad() || !se.gendut.klipp.AnalysisGuard.sameContent(slot?.gen ?: gen, controller.sourceGenOf(src.item))) return false
                 found[src.sound] = heard
@@ -956,7 +1032,7 @@ object AutoCaptions {
      * play – the stream and channels ([layout]: the file whose streams the clip counts, if not [uri]). Its transcript is
      * stored for that sound ([sound]): each clip reads the transcript of the sound it plays.
      */
-    private class Source(val item: Long, val uri: android.net.Uri?, val duration: Double,
+    private class Source(val item: Long, val uri: android.net.Uri?, val duration: Double, val name: String?,
                          val layout: android.net.Uri? = null, val stream: Int = 0, val channels: List<Int> = emptyList()) {
         val sound get() = SpeechSource(item, stream, channels)
     }
@@ -984,26 +1060,35 @@ object AutoCaptions {
      */
     private fun sourcesFor(controller: ProjectController, sounds: List<SpeechSource>, track: Long? = null): List<Source> {
         val q = controller.snapshot.sequence
+        val tracks = q?.audio.orEmpty().sortedBy { if (it.id == track) 0 else 1 }
+        val candidates = tracks.flatMap { it.clips }
         return sounds.distinct().map { s ->
-            // (a clip that plays it, for the file whose streams it counts)
-            val c = q?.audio.orEmpty().sortedBy { if (it.id == track) 0 else 1 }.flatMap { it.clips }.firstOrNull { it.item == s.item && SpeechSource.of(it) == s }
-            Source(s.item, controller.uriOf(s.item), controller.snapshot.media.firstOrNull { it.id == s.item }?.duration ?: 0.0,
+            val matches = candidates.filter { it.item == s.item && SpeechSource.of(it) == s }
+            val c = matches.firstOrNull { it.enabled && it.duration > 0.2 }
+                ?: matches.firstOrNull { it.enabled } ?: matches.firstOrNull()
+            val media = controller.snapshot.media.firstOrNull { it.id == s.item }
+            Source(s.item, controller.uriOf(s.item), media?.duration ?: 0.0, media?.name,
                 c?.layoutItem?.let { controller.uriOf(it) }, s.stream, s.channels)
         }
     }
 
-    /**
-     * What [src]'s clip plays ([AudioChannels.played]); a stream's stand-in still being made is asked for and waited on
-     * (at most five minutes). null: not to be had.
-     */
-    private suspend fun pickOf(context: Context, src: Source, s: Snapshot, uriOf: (Long) -> android.net.Uri?): AudioChannels.Pick? {
-        val file = src.uri ?: return null
-        fun now() = AudioChannels.played(file, src.layout ?: file, src.stream, src.channels)
+    /** Resolve the exact stream or fail the run. A failed microphone is not a silent microphone. */
+    private suspend fun pickOf(context: Context, src: Source, file: Uri): AudioChannels.Pick {
+        val layout = src.layout ?: file
+        fun now() = AudioChannels.played(file, layout, src.stream, src.channels)
+        fun problem(reason: Int) = java.io.IOException(Str.t(R.string.audio_stream_missing_item,
+            src.stream + 1, src.name ?: AudioStreams.nameOf(layout), Str.t(reason)))
         now()?.let { return it }
-        AudioStreams.ensure(context, s, uriOf)
-        repeat(600) { kotlinx.coroutines.delay(500); now()?.let { return it } }
-        se.gendut.klipp.CrashReport.note("transcribe: no sound for item ${src.item} stream ${src.stream}")
-        return null
+        if (ProRes.audioSlots(layout) != null || layout != file) throw problem(R.string.audio_stream_unreadable)
+        return kotlinx.coroutines.withTimeoutOrNull(300_000L) {
+            if (src.stream == 0 && AudioStreams.timing(file) == AudioStreams.Timing.FAILED) {
+                if (AudioStreams.awaitTiming(context, file) == AudioStreams.Timing.FAILED)
+                    throw problem(R.string.audio_timing_unreadable)
+                now()?.let { return@withTimeoutOrNull it }
+            }
+            AudioStreams.awaitSpeech(context, file, src.stream, src.name)
+            now() ?: throw problem(R.string.audio_stream_unreadable)
+        } ?: throw problem(R.string.speech_stream_timeout)
     }
 
     /** A result could not be stored: the project or the item changed while the job ran (see [se.gendut.klipp.AnalysisGuard]). */
@@ -1085,9 +1170,17 @@ object AutoCaptions {
      */
     fun transcriptOf(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Long>, sounds: List<SpeechSource>? = null) {
         if (running || items.isEmpty() || model.condensed) return
-        item = items.singleOrNull()
         val epoch = controller.projectEpoch
         val sources = if (sounds != null) sourcesFor(controller, sounds) else sourcesOf(controller, items)
+        // A missing recording is not silence. Check the entire request before the first
+        // transcript can be replaced, or Whisper loaded for a file we cannot hear.
+        val offline = sources.firstOrNull { it.uri == null }
+        if (offline != null) {
+            message = offline.name?.let { Str.t(R.string.speech_missing_source, it) }
+                ?: Str.t(R.string.analysis_not_kept)
+            return
+        }
+        item = items.singleOrNull()
         launchJob(context, model, language, words = true) { recognize ->
             val count = transcribeWords(context, controller, model, language, sources, epoch, recognize)
             if (count == 0) Str.t(R.string.transcribe_no_speech) else Str.p(R.plurals.transcribe_words_done, count, count, seconds())
@@ -1116,15 +1209,14 @@ object AutoCaptions {
         var noEdges = skipsEdges(align) { canAlign(context) }
         if (noEdges && captions != null) edgeFallback = true
         try {
-        // (the snapshot and files the job was asked for, to make a stream's stand-in)
-        val asked = controller.snapshot
-        val askedUris = items.associate { it.item to it.uri }
-        // (and the generation of each file's content: words heard in a file replaced meanwhile aren't stored – F08)
+        // A replacement may arrive while the requested audio stream is being prepared.
         val askedGens = items.associate { it.item to controller.sourceGenOf(it.item) }
         for ((i, src) in items.withIndex()) {
             val item = src.item
             val uri = src.uri ?: continue
-            val pick = pickOf(context, src, asked) { askedUris[it] ?: controller.uriOf(it) } ?: continue
+            val pick = pickOf(context, src, uri)
+            if (controller.projectEpoch != epoch || controller.uriOf(item) != uri ||
+                !se.gendut.klipp.AnalysisGuard.sameContent(askedGens[item], controller.sourceGenOf(item))) throw NotKept()
             val len = src.duration
             val words = ArrayList<SpeechLine>()
             val uncertain = ArrayList<Double>()
@@ -1184,7 +1276,7 @@ object AutoCaptions {
             }
             // no speech found: an earlier transcript of the item (another language, model) must not stay behind
             // (stored for the sound it was heard in: the clips that play it read it)
-            val stored = if (captions != null) captions.keep(src, HeardWords(words, uncertain), align && !noEdges, askedGens[item])
+            val stored = if (captions != null) captions.keep(src, HeardWords(words, uncertain), align && !noEdges, askedGens[item], pick.layout)
                 else if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words, epoch, uri, src.sound, askedGens[item])
                 else controller.deleteTranscript(item, epoch, uri, src.sound, askedGens[item])
             if (!stored) throw NotKept()
@@ -1237,11 +1329,13 @@ object AutoCaptions {
      * The one job of a transcript or captions run: [running] and [job] from here until its finally; [work] returns the
      * message to show (a call-off, a result not kept or an error give theirs).
      */
+    @OptIn(DelicateCoroutinesApi::class)
     private fun launchRun(work: suspend Run.() -> String) {
         running = true
-        job = scope.launch {
+        job = scope.launch(start = CoroutineStart.ATOMIC) {
             val run = Run()
             try {
+                ensureActive()
                 message = run.work()
             } catch (e: CancellationException) {
                 message = run.kept ?: Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.transcribe_canceled)
@@ -1276,6 +1370,7 @@ object AutoCaptions {
         se.gendut.klipp.CrashReport.note("speech: start ${model.name}, language=$lang, vad=${vad != null}, dtw=${dtw != null}")
         val threads = (Runtime.getRuntime().availableProcessors() / 2 + 1).coerceIn(2, 6)
         // (the model is freed also when the job is called off while it loads – see NativeHandle)
+        val owner = currentCoroutineContext().job
         return NativeHandle.use(
             init = { Whisper.nativeInit(path, dtw?.heads) },
             free = { h ->
@@ -1290,7 +1385,7 @@ object AutoCaptions {
                 override suspend fun invoke(pcm: FloatArray, maxLen: Int, onPct: (Int) -> Unit): String {
                     val out = withContext(Dispatchers.Default) {
                         Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0, dtw?.startCharMs ?: 0, dtw?.endCharMs ?: 0,
-                            dtw != null && Whisper.rawDtw) { pct -> scope.launch { onPct(pct) } }
+                            dtw != null && Whisper.rawDtw) { pct -> postProgress(owner) { onPct(pct) } }
                     }
                     return out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
                 }

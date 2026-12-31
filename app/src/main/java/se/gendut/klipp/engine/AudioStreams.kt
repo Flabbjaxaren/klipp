@@ -718,6 +718,26 @@ object AudioStreams {
         @Synchronized fun clear() { lines = null }
     }
 
+    /** Speech waits only for the requested microphone. A previous failure is retryable on a new
+     * request. Cancellation or timeout stops this waiter, not the shared preview worker. */
+    internal suspend fun awaitSpeech(context: Context, uri: Uri, stream: Int, name: String?) {
+        val c = context.applicationContext
+        val k = withContext(Dispatchers.IO) {
+            if (stream > 0) revalidate(c, uri, now = true)
+            val id = key(uri, stream)
+            if (!pending.contains(id)) failed.remove(id)
+            start(c, uri, stream)
+            id
+        }
+        while (pending.contains(k)) delay(200)
+        withContext(Dispatchers.IO) {
+            if (standIn(uri, stream) == null) {
+                val why = failed[k] ?: Str.t(R.string.audio_stream_unreadable)
+                throw java.io.IOException(Str.t(R.string.audio_stream_missing_item, stream + 1, name ?: nameOf(uri), why))
+            }
+        }
+    }
+
     /** Makes stream [k]'s stand-in in the background, unless it is ready, failed or already being made. */
     private fun start(c: Context, u: Uri, k: Int) {
         val key = key(u, k)
@@ -929,6 +949,25 @@ object AudioStreams {
         android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
     }.getOrDefault(true)
 
+    internal fun checkedWavFrames(fileUs: Long, rate: Int, channels: Int, free: Long): Long {
+        // WAV stores blockAlign in 16 bits and byteRate in 32 bits (both unsigned).
+        if (rate <= 0 || channels !in 1..32767 || rate.toLong() * 2 * channels > 0xFFFF_FFFFL)
+            throw NoStream("unsupported PCM format: $rate Hz, $channels channels")
+
+        val frameBytes = 2L * channels
+        val maxFrames = PcmPlacer.MAX_DATA / frameBytes
+        val us = fileUs.coerceAtLeast(0L)
+        // Bound the duration before multiplying, even for broken container metadata.
+        val fits = us <= maxFrames * 1_000_000L / rate
+        val frames = if (fits) (us * rate + 999_999L) / 1_000_000L else 0L
+        val bytes = if (fits) frames * frameBytes else PcmPlacer.MAX_DATA + 1
+
+        room(bytes, free,
+            PcmPlacer.MAX_DATA / (2.0 * channels * rate * 3600))
+            ?.let { throw StandInException(it) }
+        return frames
+    }
+
     /** Audio track [stream] (counted among the audio tracks) decoded into a 16-bit WAV that starts at the file's time 0. */
     private fun decodeToWav(c: Context, uri: Uri, stream: Int, out: File, onProgress: (Int) -> Unit = {}) {
         // the first stream by the player's reading (Media3's: the times it plays the file by, F90/F91), the device's when
@@ -960,7 +999,8 @@ object AudioStreams {
                 ((MediaProbe.cached(uri) ?: MediaProbe.probe(c, uri))?.duration ?: 0.0).let { (it * 1_000_000).toLong() },
             )
             // too long for a WAV, or too little space: said before anything is written
-            room(fileUs * rate / 1_000_000L * 2 * channels, out.parentFile?.usableSpace ?: Long.MAX_VALUE, PcmPlacer.MAX_DATA / (2.0 * channels * rate * 3600))?.let { throw StandInException(it) }
+            fun checkedFrames(r: Int, ch: Int) = checkedWavFrames(fileUs, r, ch, out.parentFile?.usableSpace ?: Long.MAX_VALUE)
+            var targetFrames = checkedFrames(rate, channels)
             var lastPct = -1
             var float = false
             val info = MediaCodec.BufferInfo()
@@ -986,7 +1026,15 @@ object AudioStreams {
                     idle = 0
                     if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         val f = codec.outputFormat
-                        rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        val nextRate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        val nextChannels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        if (nextRate != rate || nextChannels != channels) {
+                            // One WAV header describes every frame, including silence already inserted.
+                            if (placer.written > 0) throw NoStream("the sound's format changes in the middle")
+                            targetFrames = checkedFrames(nextRate, nextChannels)
+                            rate = nextRate
+                            channels = nextChannels
+                        }
                         float = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT
                         said = if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) f.getInteger(MediaFormat.KEY_PCM_ENCODING) else null
                         continue
@@ -1014,7 +1062,7 @@ object AudioStreams {
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                 }
                 if (idle >= 1000) error("the decoder stopped")
-                placer.padTo(Math.floorDiv(fileUs * rate + 999_999L, 1_000_000L).coerceAtMost(PcmPlacer.MAX_DATA / (2 * channels)), 2 * channels)
+                placer.padTo(targetFrames, 2 * channels)
                 os.flush()
                 val h = placer.header(rate, channels)
                 raf.seek(0)

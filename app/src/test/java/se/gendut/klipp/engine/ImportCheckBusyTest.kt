@@ -186,4 +186,49 @@ class ImportCheckBusyTest {
         ImportCheckPhone.works()
         assertEquals("picked again, and it decodes", ImportCheck.Fine, check(f))
     }
+
+    @Test fun largeSilentPacketsAreRefusedAndOnlyRealSoundIsRemembered() {
+        val f = File(dir, "tone.flac")
+        javaClass.classLoader!!.getResourceAsStream("audio_timing/tone.flac")!!.use { from ->
+            f.outputStream().use { from.copyTo(it) }
+        }
+        val made = mutableListOf<SpeechCoverageDecoder>()
+        val sizes = mutableListOf<Int>()
+        fun decodeAs(output: (size: Int, packet: Int) -> ByteArray) {
+            sizes.clear()
+            SpeechCoverageNative.decoder = {
+                SpeechCoverageDecoder { b, _ ->
+                    sizes += b.size
+                    output(b.size, sizes.size)
+                }.also { made += it }
+            }
+        }
+
+        decodeAs { _, _ -> ByteArray(0) }
+        assertEquals("empty output is unknown", ImportCheck.Fine, check(f))
+        val total = sizes.size // packets really fed up to EOS, at most 120
+        assertTrue("needs a second packet, got $total", total in 2..120)
+        assertTrue("packets must be large: $sizes", sizes.take(12).average() > 256)
+        assertEquals(1, made.size)
+        assertEquals(1, made[0].released.get())
+
+        decodeAs { size, _ -> ByteArray(size) }
+        val silent = check(f)
+        assertTrue("only zeros must be refused, got $silent", silent is ImportCheck.Refused)
+        assertEquals("unknown was not cached", 2, made.size)
+        assertEquals(minOf(total, 12), sizes.size)
+        assertEquals(1, made[1].released.get())
+
+        decodeAs { size, packet -> ByteArray(size).also { if (packet == 2) it[it.lastIndex] = 1 } }
+        assertEquals("sound in the last byte of packet two", ImportCheck.Fine, check(f))
+        assertEquals("refusal was not cached", 3, made.size)
+        assertEquals(2, sizes.size)
+        assertEquals(1, made[2].released.get())
+
+        sizes.clear()
+        assertEquals("remembered", ImportCheck.Fine, check(f))
+        assertEquals("no new decoder", 3, made.size)
+        assertEquals(0, sizes.size)
+        assertEquals(listOf(1, 1, 1), made.map { it.released.get() })
+    }
 }

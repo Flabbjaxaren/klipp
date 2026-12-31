@@ -9,6 +9,10 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import se.gendut.klipp.CrashReport
 
@@ -121,14 +125,24 @@ object ExportJobs {
     @MainThread
     fun run(c: Context, id: Long, scope: CoroutineScope, onEnd: () -> Unit): Boolean {
         val p = pending?.takeIf { it.id == id } ?: return false
+        if (!scope.isActive) {
+            // No service left to own this start. Do not touch the previous recovery mark.
+            cancel(Reason.SERVICE_STOPPED)
+            onEnd()
+            return true
+        }
         pending = null
         reason = null
         status = Status(id, p.name, Phase.RUNNING)
-        val j = scope.launch {
+        // The service calls on main. Install the handle before work can call cancel or
+        // synchronously finish and hand over to another job in onEnd.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            job = coroutineContext.job
             CrashReport.note("export job $id start: ${p.name}")
             var result: Result<Uri>? = null
             try {
                 ExportGuard.begin(c, p.name, p.soundMime)
+                coroutineContext.ensureActive()
                 BackgroundWork.export(true)
                 result = p.work(c) { progress(c, id, it) }
             } catch (_: CancellationException) {
@@ -142,8 +156,6 @@ object ExportJobs {
                 finish(c, p, result, onEnd)
             }
         }
-        // (a job that ended at once has already cleared itself)
-        job = if (j.isCompleted) null else j
         return true
     }
 

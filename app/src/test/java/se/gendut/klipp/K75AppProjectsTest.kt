@@ -1,6 +1,7 @@
 package se.gendut.klipp
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -220,5 +221,74 @@ class K75AppProjectsTest {
         assertFalse(app.shown("applySettings"))
         assertTrue(app.shown("settings"))
         assertTrue(app.shown("set:cat:appearance"))
+    }
+
+    private fun second() = film.write("second", "Andra")
+
+    private fun switchTo(id: String) {
+        film.run { openProject(id) }
+        app.settle()
+        assertEquals(id, film.controller.currentId)
+    }
+
+    @Test fun switchClosesSettings() {
+        second(); open(); settings()
+        app.reach("fmtFill")
+        switchTo("second")
+        assertFalse(app.shown("applySettings"))
+        assertFalse(ProjectFit.fill)
+    }
+
+    @Test fun applyDuringSwitchWritesNothing() {
+        second(); open(); settings()
+        app.reach("fmtFill")
+        val apply = rule.onNodeWithTag("applySettings").fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action!!
+        rule.runOnUiThread {
+            film.controller.openProject("second")
+            apply() // switching != 0
+        }
+        app.settle()
+        assertEquals("second", film.controller.currentId)
+        assertFalse(ProjectFit.fill)
+        switchTo("film")
+        assertFalse(ProjectFit.fill) // inget sparades i A
+    }
+
+    @Test fun settingsWorkAfterSwitch() {
+        second(); open()
+        settings()
+        rule.onNodeWithText(Str.t(R.string.projectsscreen_cancel)).performClick()
+        app.settle()
+        switchTo("second")
+        settings()
+        app.reach("fmtFill")
+        app.click("applySettings")
+        assertTrue(ProjectFit.fill)
+    }
+
+    @Test fun reopeningSameProjectKeepsDialog() {
+        open(); settings()
+        switchTo("film")
+        assertTrue(app.shown("applySettings"))
+    }
+
+    @Test fun lateApplyBeforeRecompositionCannotChangeTheNewFilm() {
+        second(); open(); settings()
+        app.reach("fmtFill")
+        val apply = rule.onNodeWithTag("applySettings").fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action!!
+        rule.runOnUiThread {
+            film.run { openProject("second") }
+            assertEquals("second", film.controller.currentId)
+            assertEquals(0, film.controller.switching)
+            apply() // still attached until the next composition
+        }
+        app.settle()
+        assertFalse(app.shown("applySettings"))
+        settings()
+        assertTrue(app.shown("applySettings"))
+        assertEquals("Andra", film.controller.currentName)
+        assertFalse(ProjectFit.fill)
     }
 }

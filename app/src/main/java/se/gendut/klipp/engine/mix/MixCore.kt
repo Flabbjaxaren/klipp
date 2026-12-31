@@ -382,6 +382,7 @@ internal class ClipVoice(
             val lv = live.level(clipId)
             for (f in 0 until audible) {
                 val g = gain(startFrame + at + f) * lv
+                check(g.isFinite()) { "clip gain" }
                 for (c in 0 until ch) buf[f * ch + c] *= g
             }
             dsp?.process(buf, n)

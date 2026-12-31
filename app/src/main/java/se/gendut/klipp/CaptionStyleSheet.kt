@@ -321,28 +321,28 @@ internal object CaptionPlate {
 
 /**
  * The plate behind the text: none, half-transparent or solid, and its color – a ready one or any (the app's color picker
- * with its hex code). [set] gets the style's values once for each choice: one undo step.
+ * with its hex code). [edit] gets a change to apply on the latest style for each choice: one undo step.
  */
 @Composable
-internal fun CaptionPlatePart(st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
+internal fun CaptionPlatePart(st: CaptionStyle, edit: ((CaptionStyle) -> Map<String, Any>) -> Unit) {
     var picking by rememberSaveable { mutableStateOf(false) }
     val rgb = st.backgroundColor and 0xFFFFFF
     val solid = (st.backgroundColor ushr 24) >= PLATE_SOLID_FROM
     Text(stringResource(R.string.captionui_background), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
         overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp))
     Row(Modifier.sideScroll().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        PlateChip(stringResource(R.string.captionui_bg_none), !st.background, "capPlate:none") { set(mapOf("background" to false)) }
-        PlateChip(stringResource(R.string.captionui_bg_semi), st.background && !solid, "capPlate:semi") { set(CaptionPlate.solid(st, false)) }
-        PlateChip(stringResource(R.string.captionui_bg_solid), st.background && solid, "capPlate:solid") { set(CaptionPlate.solid(st, true)) }
+        PlateChip(stringResource(R.string.captionui_bg_none), !st.background, "capPlate:none") { edit { mapOf("background" to false) } }
+        PlateChip(stringResource(R.string.captionui_bg_semi), st.background && !solid, "capPlate:semi") { edit { CaptionPlate.solid(it, false) } }
+        PlateChip(stringResource(R.string.captionui_bg_solid), st.background && solid, "capPlate:solid") { edit { CaptionPlate.solid(it, true) } }
     }
     Row(Modifier.fillMaxWidth().sideScroll().padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (c in PLATE_COLORS) PlateSwatch(c, st.background && c == rgb, stringResource(R.string.caption_plate_color_value, "#" + Hsv.hex(c)), "capPlateColor:%06x".format(c)) { set(CaptionPlate.color(st, c)) }
+        for (c in PLATE_COLORS) PlateSwatch(c, st.background && c == rgb, stringResource(R.string.caption_plate_color_value, "#" + Hsv.hex(c)), "capPlateColor:%06x".format(c)) { edit { CaptionPlate.color(it, c) } }
         // the last one: the user's own color, shown in it when the plate has one
         val own = st.background && rgb !in PLATE_COLORS
         val label = stringResource(R.string.caption_plate_color_own)
         PlateSwatch(if (own) rgb else null, own, if (own) "$label: #${Hsv.hex(rgb)}" else label, "capPlateColor:own") { picking = true }
     }
-    if (picking) PlateColorDialog(rgb, { picking = false }) { picking = false; set(CaptionPlate.color(st, it)) }
+    if (picking) PlateColorDialog(rgb, { picking = false }) { value -> picking = false; edit { CaptionPlate.color(it, value) } }
 }
 
 @Composable

@@ -122,6 +122,80 @@ class K75ExportingTransformTest {
         assertEquals(android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, encoder.attempts.single().video.profile)
     }
 
+    private fun pendingExport() = K75Exporting.begin {
+        Exporter.transform(K75Exporting.ctx, composition(), out, silent, false) {}
+    }.also { job ->
+        K75Exporting.drive(job) { encoder.attempts.isNotEmpty() || job.isCompleted }
+        assertFalse(job.isCompleted)
+    }
+
+    private fun cancelFromWorker(job: kotlinx.coroutines.Deferred<*>) {
+        val task = java.util.concurrent.FutureTask<Unit> { job.cancel() }
+        Thread(task).start()
+        task.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        K75Exporting.drive(job)
+        assertTrue(job.isCancelled)
+        assertTrue(job.isCompleted)
+        assertEquals(1, encoder.attempts.size)
+    }
+
+    @Test fun workerCancellationStopsTheEncoderOnItsApplicationThread() {
+        encoder.plan = {}
+        cancelFromWorker(pendingExport())
+        assertEquals(listOf(android.os.Looper.getMainLooper()), encoder.cancelLoopers)
+    }
+
+    @Test fun cancellingWithCompletionQueuedDoesNotChangeTheExportReceipt() {
+        encoder.plan = {}
+        val before = Exporter.lastResult
+        val job = pendingExport()
+        encoder.attempts.single().finish(640, 360, 1_234_000)
+        cancelFromWorker(job)
+        assertEquals(before, Exporter.lastResult)
+        // The completion message was already ahead of cancellation in the main queue.
+        assertTrue(encoder.cancelLoopers.isEmpty())
+    }
+
+    @Test fun aSynchronousStartFailureCleansUpThePartialAttempt() {
+        encoder.plan = { error("start failed") }
+        val error = org.junit.Assert.assertThrows(IllegalStateException::class.java) { transform() }
+        assertEquals("start failed", error.message)
+        assertEquals(listOf(android.os.Looper.getMainLooper()), encoder.cancelLoopers)
+    }
+
+    @Test fun throwingCancelStillEndsTheJobOnMain() {
+        encoder.plan = {}
+        encoder.cancelThrows = true
+        cancelFromWorker(pendingExport())
+        assertEquals(listOf(android.os.Looper.getMainLooper()), encoder.cancelLoopers)
+    }
+
+    @Test fun progressFailureStopsTheEncoderAndReachesTheCaller() {
+        encoder.plan = {}
+        encoder.percent = 40
+        val failure = IllegalStateException("progress")
+        val result = K75Exporting.run {
+            Exporter.transform(K75Exporting.ctx, composition(), out, silent, false) { throw failure }
+        }
+        assertSame(failure, result.exceptionOrNull())
+        assertEquals(1, encoder.attempts.size)
+        assertEquals(listOf(android.os.Looper.getMainLooper()), encoder.cancelLoopers)
+    }
+
+    @Test fun progressCancellationIsNotAnEncoderFailure() {
+        encoder.plan = {}
+        encoder.percent = 60
+        val job = K75Exporting.begin {
+            Exporter.transform(K75Exporting.ctx, composition(), out, silent, false) {
+                throw kotlinx.coroutines.CancellationException("stop")
+            }
+        }
+        K75Exporting.drive(job)
+        assertTrue(job.isCancelled)
+        assertEquals(1, encoder.attempts.size)
+        assertEquals(listOf(android.os.Looper.getMainLooper()), encoder.cancelLoopers)
+    }
+
     @Test fun aCancelledRenderIsNotTriedAgain() {
         encoder.plan = {}
         val comp = composition()

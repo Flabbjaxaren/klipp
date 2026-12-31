@@ -346,4 +346,124 @@ class K75TitlesCaptionTracksTest {
         assertEquals("Text 3", newCaptionTrackName(listOf(a, b.copy(name = "Text 4"))) { "Text $it" })
         assertEquals("a name that is taken is passed over", "Text 4", newCaptionTrackName(listOf(a, b.copy(name = "Text 3"))) { "Text $it" })
     }
+
+    private val sheetToast = Toaster()
+    private fun listWithToast() = ui.show {
+        androidx.compose.runtime.CompositionLocalProvider(LocalToaster provides sheetToast) {
+            CaptionsExisting(f.state, f.controller, { parts += it }, { edits++ }) { styles += it }
+        }
+    }
+
+    private fun refuseSecond() {
+        f.engine.refuse("captions.setTrack", "no") { it.getLong("track") == 41L }
+    }
+
+    private fun emptyLocked() = openTwo { q ->
+        q.getJSONArray("captionTracks").put(JSONObject().put("id", 42L).put("name", "Tom").put("enabled", true).put("locked", true))
+    }
+    private val removedOne get() = Str.p(R.plurals.captiontracks_removed, 1, 1)
+
+    @Test fun removingEmptyConfirmsOnceViaOnMessageNeverOptimistically() {
+        f.openFilm(); listWithToast()
+        ui.tap("capTrackNew"); f.messages.clear()
+        ui.tap("capRemoveEmpty")
+        assertEquals(listOf(removedOne), f.messages.toList())
+        assertTrue("the sheet itself says nothing", sheetToast.message == null)
+        assertEquals(listOf(40L), tracks.map { it.id })
+    }
+
+    @Test fun aLockedEmptyTrackIsRefusedWithoutAnySuccessMessage() {
+        emptyLocked(); listWithToast()
+        val had = f.controller.snapshot.undoIds
+        ui.tap("capRemoveEmpty")
+        assertEquals(listOf(Str.t(R.string.projectcontroller_track_locked)), f.messages.toList())
+        assertTrue(sheetToast.message == null)
+        assertTrue(tracks.any { it.id == 42L })
+        assertEquals(had, f.controller.snapshot.undoIds)
+    }
+
+    @Test fun aTrackThatIsNotEmptyIsNeverDeletedOrConfirmed() {
+        openTwo(); listWithToast()
+        f.run { deleteCaptionTracks(listOf(41L)) }
+        assertEquals(listOf(Str.t(R.string.capfind_changed)), f.messages.toList())
+        assertTrue(sheetToast.message == null && tracks.any { it.id == 41L })
+    }
+
+    @Test fun hidingAllTracksIsOneUndoStepAndRedoable() {
+        openTwo()
+        f.oneStep { setCaptionsVisible(false) }
+        assertTrue(tracks.none { it.enabled })
+        f.oneStep { setCaptionsVisible(true) }
+        assertTrue(tracks.all { it.enabled })
+        assertTrue(f.messages.isEmpty())
+    }
+
+    @Test fun settingTheValueAlreadyThereWritesNothing() {
+        openTwo()
+        val had = f.steps
+        f.run { setCaptionsVisible(true) }
+        assertEquals(had, f.steps)
+        assertTrue(f.engine.calls("captions.setTrack").isEmpty())
+        assertTrue(tracks.all { it.enabled } && f.messages.isEmpty())
+    }
+
+    @Test fun aMixedStateOnlyWritesTheOddTrackAndUndoRestoresTheMix() {
+        openTwo { q -> q.getJSONArray("captionTracks").getJSONObject(1).put("enabled", false) }
+        val mixed = tracks.associate { it.id to it.enabled }
+        f.oneStep { setCaptionsVisible(true) }
+        assertTrue(tracks.all { it.enabled })
+        assertEquals(listOf(41L), f.engine.calls("captions.setTrack").map { it.getLong("track") })
+        f.run { undo() }
+        assertEquals(mixed, tracks.associate { it.id to it.enabled })
+    }
+
+    @Test fun aRefusedGroupWriteRollsBackAndSaysNothingGood() {
+        openTwo(); refuseSecond()
+        f.refused("no") { setCaptionsVisible(false) }
+        assertTrue(tracks.all { it.enabled })
+    }
+
+    @Test fun theChipNeverToastsAndKeepsTheEditedTrackWhenRefused() {
+        openTwo(); f.state.captionTrack = 41L; refuseSecond(); listWithToast()
+        ui.tap("capAllVisible")
+        assertTrue(sheetToast.message == null)
+        assertEquals("the edited track is untouched by a refusal", 41L, f.state.captionTrack)
+        assertTrue(tracks.all { it.enabled })
+    }
+
+    @Test fun theSingleEyeStaysItsOwnStepAndLeavesTheOtherTrack() {
+        openTwo(); listWithToast()
+        val had = f.steps
+        ui.tap("capTrackEye:41")
+        assertEquals(had + 1, f.steps)
+        assertEquals(mapOf(40L to true, 41L to false), tracks.associate { it.id to it.enabled })
+        assertTrue(sheetToast.message == null)
+    }
+
+    @Test fun allTracksWaitForRecoveryAfterReadFailure() {
+        openTwo()
+        f.engine.snapshotError = "lost"
+        try {
+            f.call { refresh() }
+            f.run { setCaptionsVisible(false) }
+        } finally { f.engine.snapshotError = null }
+        f.call { refresh() }
+        assertTrue(tracks.all { it.enabled })
+        assertTrue(f.engine.calls("captions.setTrack").isEmpty())
+        f.oneStep { setCaptionsVisible(false) }
+        assertTrue(tracks.none { it.enabled })
+    }
+
+    @Test fun unconfirmedRemovalDoesNotAnnounceSuccess() {
+        f.openFilm()
+        var made = -1L
+        f.run { newCaptionTrack("Tom") { made = it } }
+        f.engine.refuse("captions.deleteTrack", "") { f.engine.snapshotError = "lost"; false }
+        try { f.run { deleteCaptionTracks(listOf(made)) } }
+        finally { f.engine.snapshotError = null; f.engine.accept() }
+        assertTrue(f.messages.isNotEmpty())
+        assertFalse(removedOne in f.messages)
+        f.call { refresh() }
+        assertTrue(tracks.none { it.id == made })
+    }
 }

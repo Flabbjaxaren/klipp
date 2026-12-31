@@ -84,6 +84,8 @@ object ProRes {
                 val mark: String = "")
 
     private val ready = ConcurrentHashMap<String, Entry>()
+    // A replacement and the result of reading the old file must not publish over each other.
+    private val sourceLock = Any()
     /** Probed sources: address → ProRes (true) or not. */
     private val known = ConcurrentHashMap<String, Boolean>()
     /**
@@ -198,6 +200,11 @@ object ProRes {
         main.post { if (k !in apvSkipped && k !in apvAccepted && apv[k] == true && !ready.containsKey(k)) apvAsk[k] = name }
     }
 
+    // A previous probe may still have a question on the main queue or on screen.
+    private fun forgetApv(k: String) {
+        if (apv.remove(k) == true) main.post { if (apv[k] != true) apvAsk.remove(k) }
+    }
+
     /** [uri] was linked anew: the next [probe] looks into the file, whatever was found at that address before. */
     fun lookAgain(uri: Uri) { seen -= uri.toString() }
 
@@ -208,10 +215,16 @@ object ProRes {
     fun sourceChanged(c: Context, uri: Uri) {
         val k = uri.toString()
         // (what kind of file it is, is looked at again too: an ordinary video replaced by an APV one was let through to the export)
-        seen -= k; known.remove(k)
-        val e = ready.remove(k) ?: return
-        e.file.delete()
-        save(c.applicationContext)
+        val old = synchronized(sourceLock) {
+            seen -= k; known.remove(k); forgetApv(k)
+            marks.remove(k); sizes.remove(k)
+            val failed = failures.remove(k)
+            ready.remove(k) ?: if (failed == null) return else null
+        }
+        if (old != null) {
+            old.file.delete()
+            save(c.applicationContext)
+        }
         main.post { revision++ }
     }
 
@@ -307,10 +320,12 @@ object ProRes {
     fun probe(context: Context, uri: Uri): Boolean {
         val k = uri.toString()
         if (k in seen) known[k]?.let { return it }
+        SourceIds.ensureLoaded(context.applicationContext)
+        val generation = SourceIds.gen(uri)
         // (a file that can't be opened now – offline – is not remembered: looked at again when it is back; what the index
         // says about it stands meanwhile)
         val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return known[k] ?: false
-        sizes[k] = pfd.statSize
+        val size = pfd.statSize
         // (the stream owns the descriptor and closes it once – a FileInputStream on pfd.fileDescriptor would close it twice)
         var mark = ""
         var tail: ByteArray? = null
@@ -327,36 +342,46 @@ object ProRes {
         val log = r?.let { CameraLog.detect(it.texts, it.meta) } ?: tail?.let { runCatching { CameraLog.insta(it) }.getOrNull() }
             ?: r?.let { CameraLog.motionCam(RawKind.displayName(context, uri), it.meta) }
         val extra = if (log == null && r != null && r.video.isNotEmpty()) VideoHdr.extra(context, uri) else null
-        CameraLog.remember(uri, log ?: extra?.gopro)
-        if (log == null && extra?.gopro == null && extra?.xiaomiLog == true) CameraLog.rememberXiaomi(uri)
-        // APV on a phone without its decoder: converted like ProRes once the user allows it (an intermediate already made
-        // counts as allowed); until then asked about, and nothing plays
         loadApv(context.applicationContext)
         val apvCopy = r != null && ProResPlan.apvNeedsCopy(r.video, phoneDecodesApv())
-        if (apvCopy) {
-            apv[k] = true
-            if (ready.containsKey(k) && apvAccepted.add(k)) saveApv(context.applicationContext)
-        } else apv.remove(k)
-        val pro = r != null && (r.video.any { ProResPlan.isProRes(it) } || (apvCopy && k in apvAccepted))
+        var accepted = false
+        var removed: File? = null
+        var updated = false
+        val pro = synchronized(sourceLock) {
+            if (SourceIds.gen(uri) != generation) return false
+            sizes[k] = size
+            CameraLog.remember(uri, log ?: extra?.gopro)
+            if (log == null && extra?.gopro == null && extra?.xiaomiLog == true) CameraLog.rememberXiaomi(uri)
+            // Only a copy belonging to this source can imply permission to convert APV.
+            // Older keys lack the generation and older entries the file mark.
+            val e = ready[k]
+            val other = e != null && (
+                (size > 0 && e.key != keyOf(uri, size, generation) && e.key != ProResPlan.key(k, size, VERSION)) ||
+                    (e.mark.isNotEmpty() && mark.isNotEmpty() && e.mark != mark))
+            if (apvCopy) {
+                apv[k] = true
+                accepted = e != null && !other && apvAccepted.add(k)
+            } else forgetApv(k)
+            val convert = r != null && (r.video.any { ProResPlan.isProRes(it) } || (apvCopy && k in apvAccepted))
+            known[k] = convert
+            seen += k
+            if (convert) marks[k] = mark else marks.remove(k)
+            if (e != null) {
+                if (!convert || other) removed = ready.remove(k)?.file
+                else if (e.mark.isEmpty() && mark.isNotEmpty()) {
+                    ready[k] = Entry(e.file, e.key, e.note, e.audio, mark)
+                    updated = true
+                }
+            }
+            convert
+        }
+        if (accepted) saveApv(context.applicationContext)
         if (apvCopy && !pro) {
             se.gendut.klipp.CrashReport.note("apv: ${uri.lastPathSegment} – no APV decoder on this phone, a playable copy is asked for")
             queueAsk(k, names[k] ?: RawKind.displayName(context, uri))
         }
-        known[k] = pro
-        seen += k
-        if (pro) marks[k] = mark else marks.remove(k)
-        // a file replaced at the same address (another size, another file of the same size, or no longer ProRes): its old
-        // intermediate goes, and a ProRes file is converted anew
-        // (the key as [run] makes it, with the source's generation – compared without it, every intermediate was thrown away
-        // and made again at each start; an older one's has none)
-        SourceIds.ensureLoaded(context.applicationContext)
-        val size = sizes[k]
-        ready[k]?.let { e ->
-            val other = (size != null && size > 0 && e.key != keyOf(uri, size) && e.key != ProResPlan.key(k, size, VERSION)) || (e.mark.isNotEmpty() && mark.isNotEmpty() && e.mark != mark)
-            if (!pro || other) { ready.remove(k); e.file.delete(); save(context.applicationContext) }
-            // an intermediate from before marks were kept: the file it is found with now is taken as its source
-            else if (e.mark.isEmpty() && mark.isNotEmpty()) { ready[k] = Entry(e.file, e.key, e.note, e.audio, mark); save(context.applicationContext) }
-        }
+        removed?.delete()
+        if (updated || removed != null) save(context.applicationContext)
         if (pro) {
             se.gendut.klipp.CrashReport.note("prores: ${uri.lastPathSegment} ${r?.video} audio ${r?.audio} log ${CameraLog.of(uri)?.key}")
             ready[k]?.let { CameraLog.alias(uri, Uri.fromFile(it.file)) }
@@ -442,9 +467,16 @@ object ProRes {
     suspend fun await(context: Context, uris: Collection<Uri>) = withContext(Dispatchers.IO) {
         val c = context.applicationContext
         init(c)
+        SourceIds.ensureLoaded(c)
+        val generations = uris.associateWith { SourceIds.gen(it) }
         val todo = uris.filter { probe(c, it) }
         while (true) {
             var waiting = false
+            for ((u, generation) in generations) {
+                check(SourceIds.gen(u) == generation) {
+                    Str.t(R.string.playback_source_changed_during, names[u.toString()] ?: u.lastPathSegment.orEmpty())
+                }
+            }
             for (u in todo) {
                 val k = u.toString()
                 if (ready.containsKey(k)) continue
@@ -508,7 +540,12 @@ object ProRes {
         if (k in cancelled || ready.containsKey(k)) { main.post { progress.remove(k) }; return }
         val name = names[k] ?: uri.lastPathSegment.orEmpty()
         // (with the source's generation, F08: a conversion of an older file is never kept for the new one)
+        SourceIds.ensureLoaded(c)
         val gen = SourceIds.gen(uri)
+        if (known[k] != true) {
+            main.post { progress.remove(k); onChange?.invoke() }
+            return
+        }
         val key = keyOf(uri, sizes[k] ?: -1L, gen)
         val out = File(dir(c), "$key.mov")
         val tmp = File(dir(c), "$key.tmp.mov")
@@ -523,8 +560,11 @@ object ProRes {
             // (removed from the project while the last of it was written)
             if (k in cancelled) throw Cancelled()
             if (!tmp.renameTo(out)) error("the intermediate file couldn't be saved")
-            if (SourceIds.gen(uri) != gen) { out.delete(); error("the file changed while it was converted") }
-            ready[k] = Entry(out, key, note, slots, mark)
+            val entry = Entry(out, key, note, slots, mark)
+            val published = synchronized(sourceLock) {
+                if (SourceIds.gen(uri) != gen) false else { ready[k] = entry; true }
+            }
+            if (!published) { out.delete(); error("the file changed while it was converted") }
             save(c)
             CameraLog.alias(uri, Uri.fromFile(out))
             MediaProbe.probe(c, Uri.fromFile(out))
@@ -532,7 +572,7 @@ object ProRes {
             main.post {
                 progress.remove(k)
                 revision++
-                onMessage?.invoke(readyMessage(name, slots))
+                if (SourceIds.gen(uri) == gen && ready[k] === entry) onMessage?.invoke(readyMessage(name, slots))
                 onChange?.invoke()
             }
         } catch (e: Throwable) {
@@ -546,9 +586,11 @@ object ProRes {
             se.gendut.klipp.CrashReport.note("prores error: ${uri.lastPathSegment}: $m")
             main.post {
                 progress.remove(k)
-                failures[k] = m
+                val current = synchronized(sourceLock) {
+                    if (SourceIds.gen(uri) != gen) false else { failures[k] = m; true }
+                }
                 revision++
-                onMessage?.invoke(Str.t(if (isApv) R.string.apv_failed else R.string.prores_failed, name, m))
+                if (current) onMessage?.invoke(Str.t(if (isApv) R.string.apv_failed else R.string.prores_failed, name, m))
                 onChange?.invoke()
             }
         }
@@ -556,7 +598,7 @@ object ProRes {
 
     private class Cancelled : Exception("called off")
 
-    /** The encoder took the format and then gave nothing. */
+    /** The encoder accepted the format but failed to deliver complete pictures. */
     internal class EncoderStopped(message: String) : IllegalStateException(message)
 
     /** Whether [e] is the encoder's own failure – another encoder may do it – and not the file's, the disk's or a stop. */
@@ -702,6 +744,8 @@ object ProRes {
 
         private fun encode(enc: MediaCodec, h: Long, w: Int, ht: Int, bits: Int, colors: ProResPlan.Colors, dur: Long) {
             val info = MediaCodec.BufferInfo()
+            var queued = 0L
+            var written = 0L
             var inputDone = false
             var muxing = false
             var lastOut = android.os.SystemClock.elapsedRealtime()
@@ -736,6 +780,7 @@ object ProRes {
                             inputDone = true
                         } else {
                             enc.queueInputBuffer(i, 0, if (cap > 0) cap else w * ht * 3 / 2 * bytes, pts, 0)
+                            queued++
                             if (dur > 0) {
                                 val pct = (pts * 100 / dur).toInt().coerceIn(0, 99)
                                 if (pct != lastPct) { lastPct = pct; onProgress(pct) }
@@ -766,6 +811,8 @@ object ProRes {
                     lastOut = android.os.SystemClock.elapsedRealtime()
                     val buf = enc.getOutputBuffer(o)
                     if (buf != null && info.size > 0) {
+                        // The native muxer expects one complete access unit per video sample.
+                        if (info.flags and MediaCodec.BUFFER_FLAG_PARTIAL_FRAME != 0) throw EncoderStopped("the encoder gave a partial frame")
                         if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                             if (!muxing) {
                                 val d = buf.duplicate().apply { position(info.offset); limit(info.offset + info.size) }
@@ -775,10 +822,18 @@ object ProRes {
                         } else {
                             if (!muxing) throw EncoderStopped("the encoder gave no parameter sets")
                             ProResNative.writeVideo(h, buf, info.offset, info.size, info.presentationTimeUs, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0)
+                            written++
                         }
                     }
                     enc.releaseOutputBuffer(o, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { onProgress(100); return }
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                        // EOS may itself carry the last picture. Count actual inputs, even for variable frame rates.
+                        if (!inputDone) throw EncoderStopped("the encoder ended before the source")
+                        if (queued == 0L) error("no pictures in the source")
+                        if (written != queued) throw EncoderStopped("the encoder gave $written of $queued pictures")
+                        onProgress(100)
+                        return
+                    }
                 }
             }
         }

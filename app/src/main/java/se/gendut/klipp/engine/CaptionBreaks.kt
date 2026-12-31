@@ -35,23 +35,29 @@ internal class CaptionBreaks(private val words: List<String>, language: String) 
         val next = words.getOrNull(i + 1)?.firstOrNull { it.isLetterOrDigit() } ?: return true
         if (w.last() == '…' || w.endsWith("..")) return !next.isLowerCase()
         if (w.last() != '.') return true
-        val low = w.lowercase()
+        val core = w.trimStart { !it.isLetterOrDigit() }
+        val low = core.lowercase()
         if (low in lex.closing) return next.isUpperCase()
         if (low in lex.abbreviations) return false
         // "3. mars", "A. Berg"
         if (number(i) && next.isLowerCase()) return false
-        if (w.length == 2 && w[0].isUpperCase() && next.isUpperCase()) return false
+        if (core.length == 2 && core[0].isUpperCase() && next.isUpperCase()) return false
         return true
     }
 
     private fun number(i: Int) = bare[i].isNotEmpty() && bare[i].all { it.isDigit() }
-    private fun year(i: Int) = bare[i].length == 4 && bare[i].toIntOrNull()?.let { it in 1000..2100 } == true
+    private fun year(i: Int): Boolean {
+        // Removing punctuation inside the word would turn 14.30 into the year 1430.
+        val t = words[i].trim { !it.isLetterOrDigit() }
+        return t.length == 4 && t.toIntOrNull()?.let { it in 1000..2100 } == true
+    }
     private fun capital(i: Int) = words[i].firstOrNull { it.isLetterOrDigit() }?.isUpperCase() == true
 
     private fun costAfter(i: Int): Double {
         if (i >= words.size - 1 || sentence[i]) return 0.0
-        val end = words[i].trimEnd(*CLOSERS).lastOrNull() ?: return OPEN
-        if (end in CLAUSE) return AFTER_CLAUSE
+        val w = words[i].trimEnd(*CLOSERS)
+        val end = w.lastOrNull() ?: return OPEN
+        if (end in CLAUSE || w.endsWith("..")) return AFTER_CLAUSE
         val a = bare[i]; val b = bare[i + 1]
         // a dash standing alone: after it, not before
         if (a.isEmpty()) return AFTER_CLAUSE
@@ -79,7 +85,7 @@ internal class CaptionBreaks(private val words: List<String>, language: String) 
         if ("$a $b" in lex.fixed) return true
         val bNumber = number(i + 1)
         if (number(i)) {
-            if (bNumber || b in lex.months || b in lex.numerals) return true
+            if (b in lex.units || bNumber || b in lex.months || b in lex.numerals) return true
             if (!year(i) && !opens && b !in lex.auxiliaries) return true
         }
         if (a in lex.numerals && !opens && b !in lex.auxiliaries) return true
@@ -95,7 +101,7 @@ internal class CaptionBreaks(private val words: List<String>, language: String) 
     private class Lexicon(
         articles: String = "", prepositions: String = "", conjunctions: String = "", auxiliaries: String = "", subjects: String = "",
         clitics: String = "", negations: String = "", adverbs: String = "", adjectives: String = "", adjectiveEnds: String = "",
-        numerals: String = "", months: String = "", weekdays: String = "", numberLeads: String = "", titles: String = "",
+        units: String = "", numerals: String = "", months: String = "", weekdays: String = "", numberLeads: String = "", titles: String = "",
         abbreviations: String = "", closing: String = "", fixed: String = "",
         /** Two words with capitals are a name (not where every noun has one). */
         val names: Boolean = true,
@@ -106,6 +112,7 @@ internal class CaptionBreaks(private val words: List<String>, language: String) 
         val auxiliaries = set(auxiliaries); val subjects = set(subjects); val clitics = set(clitics)
         val negations = set(negations); val adverbs = set(adverbs); val adjectives = set(adjectives)
         val adjectiveEnds = set(adjectiveEnds); val numerals = set(numerals); val months = set(months)
+        val units = set(units)
         val weekdays = set(weekdays); val numberLeads = set(numberLeads); val titles = set(titles)
         val abbreviations = set(abbreviations); val closing = set(closing)
         val fixed = fixed.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toHashSet()
@@ -142,6 +149,7 @@ internal class CaptionBreaks(private val words: List<String>, language: String) 
                 "lång långt långa hel helt hela egen eget egna annan annat andra första sista senaste nästa vacker vackert vackra fin fint fina " +
                 "svår svårt svåra kort korta hög högt höga låg lågt låga ung unga mycket många flera flesta få svensk svenskt svenska",
             adjectiveEnds = "ig igt iga isk iskt iska",
+            units = "kronor krona kr öre euro dollar kg kilo gram g ton km mil meter m cm mm liter procent",
             numerals = "två tre fyra fem sex sju åtta nio tio elva tolv tretton fjorton femton sexton sjutton arton nitton tjugo trettio fyrtio femtio sextio sjuttio " +
                 "åttio nittio hundra tusen miljon miljoner miljard miljarder halv",
             months = "januari februari mars april maj juni juli augusti september oktober november december",
@@ -169,6 +177,7 @@ internal class CaptionBreaks(private val words: List<String>, language: String) 
             adverbs = "just already never always also only really actually now soon still not probably",
             adjectives = "new old big small little good better best great long short whole own other first last next same many few high low young",
             adjectiveEnds = "ful ous",
+            units = "kronor kr euros euro dollars dollar pounds kg kilos grams g tons km miles meters metres m cm mm liters litres percent",
             numerals = "one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion half",
             months = "january february march april may june july august september october november december",
             weekdays = "monday tuesday wednesday thursday friday saturday sunday",

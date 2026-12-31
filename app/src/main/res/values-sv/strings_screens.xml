@@ -97,7 +97,7 @@
     <string name="exportui_frame_rate">Bildfrekvens</string>
     <string name="exportui_codec">Kodek</string>
     <string name="exportui_bits_no_ten">telefonens kodare klarar inte 10 bitar</string>
-    <string name="exportui_bits_h264_hevc">kodas i HEVC Main10 (H.264 10 bitar finns inte i telefoner)</string>
+    <string name="exportui_bits_h264_hevc">HEVC eller AV1 Main10 används för 10 bitar</string>
     <string name="exportui_bits_main10">Main10 · mjukare övergångar, tål mer färgkorrigering</string>
     <string name="exportui_bit_depth">Bitdjup</string>
     <string name="exportui_bits_auto_hint">10 bitar om något klipp är 10-bitars</string>

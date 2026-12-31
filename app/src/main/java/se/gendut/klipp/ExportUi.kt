@@ -95,6 +95,8 @@ fun ExportOptions(
     canGradeWide: Boolean = false,
     canFilmWide: Boolean = false,
     canMatchShots: Boolean = hdrSdrVideo.isNotEmpty(),
+    /** The caller's latest choice. Two events can arrive before the next composition. */
+    current: () -> ExportSettings = { s },
     onChange: (ExportSettings) -> Unit,
 ) {
     // the same plan the export itself follows: what is made, what is refused, what to know
@@ -115,21 +117,22 @@ fun ExportOptions(
         // "Full HD" – as chosen, and the file was 4K)
         val q = SimpleQuality.of(s, preset)?.takeIf { it.apply(s, seqW, seqH, projectFps, caps).outputSize(seqW, seqH) == s.outputSize(seqW, seqH) }
         if (q == null) Note(stringResource(R.string.simple_export_custom))
-        ExportIssues(plan, onChange)
+        ExportIssues(plan) { if (current() == s) onChange(it) }
         for (k in SimpleQuality.entries) {
             val x = k.apply(s, seqW, seqH, projectFps, caps)
             val px = planOf(x)
             val (w2, h2) = x.outputSize(seqW, seqH)
             val size = if (seconds > 0) " · ≈ " + sizeLabel(px.effective.estimateMb(seqW, seqH, projectFps, seconds)) else ""
             QualityCard(stringResource(k.label), stringResource(k.hint, minOf(w2, h2).let { if (it >= 2160) "4K" else if (it == 1080) "Full HD" else "${it}p" }) + size,
-                q == k, k == SimpleQuality.GOOD, px.ok, "exp:quality:${k.name}") { onChange(x) }
+                q == k, k == SimpleQuality.GOOD, px.ok, "exp:quality:${k.name}") { onChange(k.apply(current(), seqW, seqH, projectFps, caps)) }
         }
         // (one switch, the whole row: the row and the switch in it were two controls beside each other to a screen reader,
         // the row without a state and the switch without a name)
         if (hlgReady && canHlg) Row(
             Modifier.fillMaxWidth().testTag("exp:simpleHlg")
-                .toggleable(value = plan.hlg, role = androidx.compose.ui.semantics.Role.Switch) { on ->
-                    onChange(if (on) s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265) else SimpleQuality.withoutHlg(s, seqW, seqH, projectFps, caps))
+                .toggleable(value = plan.hlg, role = androidx.compose.ui.semantics.Role.Switch) {
+                    val latest = current()
+                    onChange(if (!planOf(latest).hlg) latest.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265) else SimpleQuality.withoutHlg(latest, seqW, seqH, projectFps, caps))
                 }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -142,7 +145,7 @@ fun ExportOptions(
                 colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
         }
         if (plan.hdr) Note(stringResource(R.string.simple_export_keep_hdr))
-        if (plan.hlg) WideGradeChoices(s, canGradeWide, canFilmWide, canMatchShots, onChange)
+        if (plan.hlg) WideGradeChoices(s, canGradeWide, canFilmWide, canMatchShots, current, onChange)
         if (plan.hlg && hlgSdrNote != null) Note(hlgSdrNote)
         return
     }
@@ -167,7 +170,7 @@ fun ExportOptions(
             se.gendut.klipp.engine.ExportPreset.QUALITY -> R.string.exportpreset_quality
             se.gendut.klipp.engine.ExportPreset.CUSTOM -> R.string.exportpreset_custom
         }), what + size, enabled = p != se.gendut.klipp.engine.ExportPreset.CUSTOM || preset == p, key = p.name)
-    }, preset, "exp:preset") { p -> onChange(applied(p)) }
+    }, preset, "exp:preset") { p -> onChange(p.apply(current(), seqW, seqH, projectFps, caps)) }
 
     @Composable fun resolution() = DropField(stringResource(R.string.exportui_resolution), HEIGHTS.map { h ->
         val (w2, h2) = s.copy(height = h).outputSize(seqW, seqH)
@@ -179,7 +182,7 @@ fun ExportOptions(
             else if (p2.effective.codec != s.codec && !p2.tenBit) "${w2}×$h2 · ${codecName(p2.effective.codec)}"
             else "${w2}×$h2",
             enabled = p2.ok || h == s.height, key = "h$h")
-    }, s.height, "exp:res") { onChange(s.copy(height = it)) }
+    }, s.height, "exp:res") { onChange(current().copy(height = it)) }
 
 
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
@@ -187,7 +190,7 @@ fun ExportOptions(
         listOf(stringResource(R.string.exportui_tab_video), stringResource(R.string.exportui_tab_quality), stringResource(R.string.exportui_color), stringResource(R.string.exportui_audio)),
         tab, { tab = it }, Modifier.padding(vertical = 6.dp).fillMaxWidth(), tag = { "expTab:$it" },
     )
-    ExportIssues(plan, onChange)
+    ExportIssues(plan) { if (current() == s) onChange(it) }
     when (tab) {
         0 -> {
     resolution()
@@ -198,11 +201,11 @@ fun ExportOptions(
     val fpsOpts = listOf(Opt(0.0, projects, stringResource(R.string.exportui_fps_value, fpsLabel(projectFps)), key = "fps0")) +
         exportFpsChoices(projectFps, s.fps).map { Opt(it, stringResource(R.string.exportui_fps_value, fpsLabel(it)), key = "fps$it") }
     val fpsSel = if (s.fps <= 0.0 || kotlin.math.abs(s.fps - projectFps) < 0.001) 0.0 else fpsOpts.firstOrNull { kotlin.math.abs(it.value - s.fps) < 0.001 }?.value ?: 0.0
-    DropField(stringResource(R.string.exportui_frame_rate), fpsOpts, fpsSel, "exp:fps") { onChange(s.copy(fps = it)) }
+    DropField(stringResource(R.string.exportui_frame_rate), fpsOpts, fpsSel, "exp:fps") { onChange(current().copy(fps = it)) }
 
     DropField(stringResource(R.string.exportui_codec), EncoderCaps.codecs.map { c ->
         Opt(c.mime, c.label.substringBefore(" · "), c.label.substringAfter(" · ", ""), enabled = !(s.hdr || s.hlg) || c.mime == MimeTypes.VIDEO_H265, key = c.mime.substringAfter('/'))
-    }, s.codec, "exp:codec") { onChange(s.copy(codec = it)) }
+    }, s.codec, "exp:codec") { onChange(current().copy(codec = it)) }
 
     // bit depth (SDR): Auto follows the sources – 10-bit is encoded as HEVC/AV1 Main10 (H.264 is then swapped for HEVC)
     if (!s.hdr && !s.hlg) {
@@ -217,12 +220,16 @@ fun ExportOptions(
             Opt(0, auto, stringResource(R.string.exportui_bits_auto_hint), key = "b0"),
             Opt(8, stringResource(R.string.exportui_bits_8), stringResource(R.string.exportui_bits_8_hint), key = "b8"),
             Opt(10, stringResource(R.string.exportui_bits_10), tenHint, enabled = tenCodec != null, key = "b10"),
-        ), s.bitDepth, "exp:bits") { onChange(s.copy(bitDepth = it)) }
+        ), s.bitDepth, "exp:bits") { onChange(current().copy(bitDepth = it)) }
     }
 
         }
         1 -> {
     // quality: the encoder's choice, four levels by format and codec, or a custom bitrate
+    fun mbps(x: ExportSettings, index: Int): Float {
+        val (w, h) = x.outputSize(seqW, seqH)
+        return ExportPresets.mbps(index, w, h, x.outputFps(projectFps), x.codec).toFloat()
+    }
     val levels = ExportPresets.LABELS.indices.map { ExportPresets.mbps(it, ow, oh, outFps, s.codec) }
     val matched = levels.indexOfFirst { s.bitrateMbps > 0f && kotlin.math.abs(s.bitrateMbps - it) < 0.01 }
     // the bitrate that was chosen as a custom one: Custom stays shown only while the settings hold it, also where it is a
@@ -237,21 +244,23 @@ fun ExportOptions(
             Opt(CUSTOM_Q, stringResource(R.string.exportui_quality_custom), stringResource(R.string.exportui_quality_custom_hint), key = "custom"),
         qSel, "exp:q",
     ) { v ->
+        val latest = current()
         when (v) {
-            -1 -> { customAt = null; onChange(s.copy(bitrateMbps = 0f)) }
+            -1 -> { customAt = null; onChange(current().copy(bitrateMbps = 0f)) }
             CUSTOM_Q -> {
-                val at = if (s.bitrateMbps > 0f) s.bitrateMbps else levels[ExportPresets.STANDARD].toFloat()
+                val bitrate = latest.bitrateMbps
+                val at = if (bitrate > 0f) bitrate else mbps(latest, ExportPresets.STANDARD)
                 customAt = at
-                if (at != s.bitrateMbps) onChange(s.copy(bitrateMbps = at))
+                if (at != bitrate) onChange(latest.copy(bitrateMbps = at))
             }
-            else -> { customAt = null; onChange(s.copy(bitrateMbps = levels[v].toFloat())) }
+            else -> { customAt = null; onChange(latest.copy(bitrateMbps = mbps(latest, v))) }
         }
     }
     if (qSel == CUSTOM_Q) PropSlider(stringResource(R.string.exportui_mbps_unit), if (s.bitrateMbps > 0f) s.bitrateMbps else levels[ExportPresets.STANDARD].toFloat(), 1f, 300f, levels[ExportPresets.STANDARD].toFloat(),
-        { "%.0f".format(it) }, "expBitrate", lane = false) { val at = Math.round(it).toFloat(); customAt = at; onChange(s.copy(bitrateMbps = at)) }
+        { "%.0f".format(it) }, "expBitrate", lane = false) { val at = Math.round(it).toFloat(); customAt = at; onChange(current().copy(bitrateMbps = at)) }
     Chips {
-        Choice(stringResource(R.string.exportui_vbr), !s.cbr, true, "exp:vbr") { onChange(s.copy(cbr = false)) }
-        Choice(stringResource(R.string.exportui_cbr), s.cbr, true, "exp:cbr") { onChange(s.copy(cbr = true)) }
+        Choice(stringResource(R.string.exportui_vbr), !s.cbr, true, "exp:vbr") { onChange(current().copy(cbr = false)) }
+        Choice(stringResource(R.string.exportui_cbr), s.cbr, true, "exp:cbr") { onChange(current().copy(cbr = true)) }
     }
 
     val keyAutoHint = stringResource(R.string.exportui_keyframe_auto_hint)
@@ -259,12 +268,12 @@ fun ExportOptions(
     DropField(stringResource(R.string.exportui_keyframes), KEYFRAMES.map { k ->
         Opt(k, if (k == 0f) auto else stringResource(R.string.exportui_keyframe_every, if (k % 1f == 0f) k.toInt().toString() else "%.1f".format(k)),
             if (k == 0f) keyAutoHint else if (k <= 0.5f) keyDenseHint else null, key = "k$k")
-    }, s.keyframeSec, "exp:key") { onChange(s.copy(keyframeSec = it)) }
+    }, s.keyframeSec, "exp:key") { onChange(current().copy(keyframeSec = it)) }
     if (s.codec == MimeTypes.VIDEO_H264 && !s.hdr && !s.hlg) {
         SectionLabel(stringResource(R.string.exportui_profile))
         Chips {
-            Choice(stringResource(R.string.exportui_profile_high), s.highProfile, true, "exp:high") { onChange(s.copy(highProfile = true)) }
-            Choice(stringResource(R.string.exportui_profile_encoder), !s.highProfile, true, "exp:baseline") { onChange(s.copy(highProfile = false)) }
+            Choice(stringResource(R.string.exportui_profile_high), s.highProfile, true, "exp:high") { onChange(current().copy(highProfile = true)) }
+            Choice(stringResource(R.string.exportui_profile_encoder), !s.highProfile, true, "exp:baseline") { onChange(current().copy(highProfile = false)) }
         }
         // the phone whose ordinary encoder writes 480p with PAL primaries: the other encoder has no High (see SdEncoder)
         val sd = se.gendut.klipp.engine.SdEncoder
@@ -280,9 +289,9 @@ fun ExportOptions(
     // (keeping HDR keeps the first HDR clip's transfer: the phone must encode that one, not just some HDR)
     val keepsTransfer = caps.keeps(hdrPq) != se.gendut.klipp.engine.Support.NO
     Chips {
-        Choice("SDR · Rec.709", !plan.hdr && !plan.hlg, true, "exp:sdr") { onChange(s.copy(hdr = false, hlg = false)) }
-        Choice(stringResource(R.string.exportui_hdr_keep), plan.hdr, hdrPossible && hdrBlocked == null && keepsTransfer, "exp:hdr") { onChange(s.copy(hdr = true, hlg = false, codec = MimeTypes.VIDEO_H265)) }
-        Choice("HLG · Rec.2100", plan.hlg, hlgReady && canHlg, "exp:hlg") { onChange(s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
+        Choice("SDR · Rec.709", !plan.hdr && !plan.hlg, true, "exp:sdr") { onChange(current().copy(hdr = false, hlg = false)) }
+        Choice(stringResource(R.string.exportui_hdr_keep), plan.hdr, hdrPossible && hdrBlocked == null && keepsTransfer, "exp:hdr") { onChange(current().copy(hdr = true, hlg = false, codec = MimeTypes.VIDEO_H265)) }
+        Choice("HLG · Rec.2100", plan.hlg, hlgReady && canHlg, "exp:hlg") { onChange(current().copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
     }
     Note(when {
         plan.hlg -> stringResource(R.string.exportui_note_hlg)
@@ -293,14 +302,14 @@ fun ExportOptions(
         else -> stringResource(R.string.exportui_note_sdr)
     })
     if (!plan.hlg && hlgWhyNot != null) Note(stringResource(R.string.exportui_hlg_why_not, hlgWhyNot))
-    if (plan.hlg) WideGradeChoices(s, canGradeWide, canFilmWide, canMatchShots, onChange)
+    if (plan.hlg) WideGradeChoices(s, canGradeWide, canFilmWide, canMatchShots, current, onChange)
     if (plan.hlg && hlgSdrNote != null) Note(hlgSdrNote)
     // either HDR file as Dolby Vision 8.4, on phones with a Dolby Vision encoder (the same HLG underneath)
-    if ((plan.hdr || plan.hlg) && se.gendut.klipp.engine.EncoderCaps.dolbyVisionSupported) {
+    if ((plan.hdr || plan.hlg) && caps.dolbyVision == se.gendut.klipp.engine.Support.YES) {
         SectionLabel(stringResource(R.string.exportui_hdr_format))
         Chips {
-            Choice(stringResource(R.string.exportui_hdr_format_hevc), !plan.effective.dolby, true, "exp:hevcHdr") { onChange(s.copy(dolby = false)) }
-            Choice(stringResource(R.string.exportui_hdr_format_dv), plan.effective.dolby, !(plan.hdr && hdrPq), "exp:dv") { onChange(s.copy(dolby = true)) }
+            Choice(stringResource(R.string.exportui_hdr_format_hevc), !plan.effective.dolby, true, "exp:hevcHdr") { onChange(current().copy(dolby = false)) }
+            Choice(stringResource(R.string.exportui_hdr_format_dv), plan.effective.dolby, !(plan.hdr && hdrPq), "exp:dv") { onChange(current().copy(dolby = true)) }
         }
         if (plan.effective.dolby) Note(stringResource(R.string.exportui_note_dv))
         // (PQ kept: Dolby Vision 8.4 can't be made – said here unless it was asked for, then it is said above the options)
@@ -310,8 +319,8 @@ fun ExportOptions(
         }
         else -> {
     Chips {
-        Choice(stringResource(R.string.exportui_with_audio), s.audio, true, "exp:audio") { onChange(s.copy(audio = true)) }
-        Choice(stringResource(R.string.exportui_without_audio), !s.audio, true, "exp:noaudio") { onChange(s.copy(audio = false)) }
+        Choice(stringResource(R.string.exportui_with_audio), s.audio, true, "exp:audio") { onChange(current().copy(audio = true)) }
+        Choice(stringResource(R.string.exportui_without_audio), !s.audio, true, "exp:noaudio") { onChange(current().copy(audio = false)) }
     }
     if (s.audio) {
         val aqSpeech = stringResource(R.string.exportui_aq_speech)
@@ -320,13 +329,13 @@ fun ExportOptions(
         val aqHigh = stringResource(R.string.exportui_aq_high)
         DropField(stringResource(R.string.exportui_audio_quality), AUDIO_KBPS.map { k ->
             Opt(k, stringResource(R.string.exportui_aac, k), when { k <= 96 -> aqSpeech; k <= 128 -> aqGood; k <= 192 -> aqStandard; else -> aqHigh }, key = "a$k")
-        }, s.audioKbps, "exp:akbps") { onChange(s.copy(audioKbps = it)) }
+        }, s.audioKbps, "exp:akbps") { onChange(current().copy(audioKbps = it)) }
         DropField(stringResource(R.string.exportui_sample_rate), SAMPLE_RATES.map { r ->
             Opt(r, if (r == 0) projects else srLabel(r), key = "sr$r")
-        }, s.sampleRate, "exp:sr") { onChange(s.copy(sampleRate = it)) }
+        }, s.sampleRate, "exp:sr") { onChange(current().copy(sampleRate = it)) }
         Chips {
-            Choice(stringResource(R.string.exportui_stereo), !s.mono && !projectMono, !projectMono, "exp:stereo") { onChange(s.copy(mono = false)) }
-            Choice(stringResource(R.string.exportui_mono), s.mono || projectMono, !projectMono, "exp:mono") { onChange(s.copy(mono = true)) }
+            Choice(stringResource(R.string.exportui_stereo), !s.mono && !projectMono, !projectMono, "exp:stereo") { onChange(current().copy(mono = false)) }
+            Choice(stringResource(R.string.exportui_mono), s.mono || projectMono, !projectMono, "exp:mono") { onChange(current().copy(mono = true)) }
         }
         if (projectMono) Text(stringResource(R.string.exportui_project_mono), color = K.OnSurfaceVar, fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 16.dp).testTag("exp:projectMono"))
@@ -393,6 +402,9 @@ fun ExportDialog(
     val oh = plan.height
     // (the export would stop on clips it can't tell HDR or SDR; until the facts are in, nothing is started on half of them)
     val canGo = plan.ok && (s.soundOnly || (!hdrChecking && hdrUnknown.isEmpty()))
+    // A second tap can reach a button after a setting changed but before validation ran
+    // again. Only launch what this button's plan actually checked.
+    val shown = s
     // the estimate and the summary are for what is actually made (the codec may have been swapped)
     val mb = if (s.soundOnly) sound.mb(seconds) else plan.effective.estimateMb(seqW, seqH, projectFps, seconds)
     AlertDialog(
@@ -429,8 +441,8 @@ fun ExportDialog(
                     }
                     if (!s.copySources) Text(stringResource(R.string.exportui_sources_direct_note), color = K.OnSurfaceVar, fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("exp:srcDirectNote"))
-                    if (s.soundOnly) SoundOptions(s, projectMono, projectRate) { s = it }
-                    else ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, currentNote, projectMono, hdrStills, hdrSdrVideo, hdrPq, canGradeWide = wideInputs != null, canFilmWide = filmInputs != null, canMatchShots = canMatchShots) { s = it }
+                    if (s.soundOnly) SoundOptions(s, projectMono, projectRate, current = { s }) { s = it }
+                    else ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, currentNote, projectMono, hdrStills, hdrSdrVideo, hdrPq, canGradeWide = wideInputs != null, canFilmWide = filmInputs != null, canMatchShots = canMatchShots, current = { s }) { s = it }
                 }
                 if (plan.hlg && !hdrChecking && hdrUnknown.isEmpty() && affected.isNotEmpty())
                     HlgAffectedList(affected)
@@ -452,9 +464,9 @@ fun ExportDialog(
                 // (in the scrolling column on a low window, so they can always be reached)
                 // simple mode: the mockup's two big buttons – to the gallery, or saved and then shared
                 if (simple) Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BigButton(stringResource(if (s.soundOnly) R.string.exportui_go else R.string.simple_export_gallery), { if (canGo) onExport(s, name.ifBlank { defaultName }) }, color = K.Primary, textColor = K.OnPrimary,
+                    BigButton(stringResource(if (s.soundOnly) R.string.exportui_go else R.string.simple_export_gallery), { if (canGo && s == shown) onExport(shown, name.ifBlank { defaultName }) }, color = K.Primary, textColor = K.OnPrimary,
                         modifier = Modifier.fillMaxWidth().testTag("exp:go"), enabled = canGo)
-                    if (onShare != null) BigButton(stringResource(R.string.simple_export_share), { if (canGo) onShare(s, name.ifBlank { defaultName }) },
+                    if (onShare != null) BigButton(stringResource(R.string.simple_export_share), { if (canGo && s == shown) onShare(shown, name.ifBlank { defaultName }) },
                         modifier = Modifier.fillMaxWidth().testTag("exp:share"), enabled = canGo)
                     if (!s.soundOnly) Text(stringResource(R.string.simple_export_keep_editing), color = K.OnSurfaceVar, fontSize = 12.sp,
                         modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -467,7 +479,7 @@ fun ExportDialog(
         confirmButton = {
             // (simple mode: the save buttons are in the dialog; Cancel alone here)
             if (simple) FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.exportui_cancel)) }
-            else AccentButton(onClick = { if (canGo) onExport(s, name.ifBlank { defaultName }) }, enabled = canGo, modifier = Modifier.testTag("exp:go")) {
+            else AccentButton(onClick = { if (canGo && s == shown) onExport(shown, name.ifBlank { defaultName }) }, enabled = canGo, modifier = Modifier.testTag("exp:go")) {
                 Text(stringResource(R.string.exportui_go))
             }
         },
@@ -485,15 +497,18 @@ internal fun se.gendut.klipp.engine.ExportPlan.colorLabel(pq: Boolean): String =
 }
 
 @Composable
-private fun WideGradeChoices(s: ExportSettings, grade: Boolean, film: Boolean, sdrVideo: Boolean, onChange: (ExportSettings) -> Unit) {
+private fun WideGradeChoices(s: ExportSettings, grade: Boolean, film: Boolean, sdrVideo: Boolean, current: () -> ExportSettings, onChange: (ExportSettings) -> Unit) {
     if (sdrVideo) WideChoice("exp:matchShots", s.matchShots, R.string.hlg_match, R.string.hlg_match_hint) {
-        onChange(s.copy(matchShots = it))
+        val latest = current()
+        onChange(latest.copy(matchShots = !latest.matchShots))
     }
     if (grade) WideChoice("exp:wideGrade", s.wideGrade, R.string.hlg_wide_grade, R.string.hlg_wide_hint) {
-        onChange(s.copy(wideGrade = it))
+        val latest = current()
+        onChange(latest.copy(wideGrade = !latest.wideGrade))
     }
     if (film) WideChoice("exp:wideFilm", s.wideFilm, R.string.hlg_wide_film, R.string.hlg_wide_film_hint) {
-        onChange(s.copy(wideFilm = it))
+        val latest = current()
+        onChange(latest.copy(wideFilm = !latest.wideFilm))
     }
 }
 
@@ -742,13 +757,13 @@ private fun LabeledChoice(label: String, choices: @Composable (Modifier) -> Unit
 }
 
 @Composable
-private fun SoundOptions(s: ExportSettings, projectMono: Boolean, projectRate: Int, change: (ExportSettings) -> Unit) {
+private fun SoundOptions(s: ExportSettings, projectMono: Boolean, projectRate: Int, current: () -> ExportSettings, change: (ExportSettings) -> Unit) {
     SectionLabel(stringResource(R.string.sound_format))
     Chips {
         for (f in SoundFormat.entries) {
             val enabled = f != SoundFormat.MP3 || Lame.available
             Choice(if (f == SoundFormat.AAC) "AAC · .m4a" else f.name, enabled && s.soundFormat == f, enabled, "exp:${f.ext}") {
-                change(s.copy(soundFormat = f))
+                change(current().copy(soundFormat = f))
             }
         }
     }
@@ -757,18 +772,18 @@ private fun SoundOptions(s: ExportSettings, projectMono: Boolean, projectRate: I
         SoundFormat.WAV -> Note(stringResource(R.string.sound_pcm))
         SoundFormat.MP3 -> DropField(stringResource(R.string.exportui_audio_quality), SoundFormat.mp3Rates.map { k ->
             Opt(k, "$k kbps · CBR", key = "mp3$k")
-        }, s.mp3Kbps, "exp:mp3kbps") { change(s.copy(mp3Kbps = it)) }
+        }, s.mp3Kbps, "exp:mp3kbps") { change(current().copy(mp3Kbps = it)) }
         SoundFormat.AAC -> DropField(stringResource(R.string.exportui_audio_quality), AUDIO_KBPS.map { k ->
             Opt(k, stringResource(R.string.exportui_aac, k), key = "a$k")
-        }, s.audioKbps, "exp:akbps") { change(s.copy(audioKbps = it)) }
+        }, s.audioKbps, "exp:akbps") { change(current().copy(audioKbps = it)) }
     }
     val project = stringResource(R.string.exportui_project_setting)
     DropField(stringResource(R.string.exportui_sample_rate), SAMPLE_RATES.map { r ->
         Opt(r, if (r == 0) "$project · ${srLabel(projectRate)}" else srLabel(r), key = "sr$r")
-    }, s.sampleRate, "exp:sr") { change(s.copy(sampleRate = it)) }
+    }, s.sampleRate, "exp:sr") { change(current().copy(sampleRate = it)) }
     Chips {
-        Choice(stringResource(R.string.exportui_stereo), !s.mono && !projectMono, !projectMono, "exp:stereo") { change(s.copy(mono = false)) }
-        Choice(stringResource(R.string.exportui_mono), s.mono || projectMono, !projectMono, "exp:mono") { change(s.copy(mono = true)) }
+        Choice(stringResource(R.string.exportui_stereo), !s.mono && !projectMono, !projectMono, "exp:stereo") { change(current().copy(mono = false)) }
+        Choice(stringResource(R.string.exportui_mono), s.mono || projectMono, !projectMono, "exp:mono") { change(current().copy(mono = true)) }
     }
     if (projectMono) Text(stringResource(R.string.exportui_project_mono), color = K.OnSurfaceVar, fontSize = 12.sp,
         modifier = Modifier.padding(horizontal = 16.dp).testTag("exp:projectMono"))

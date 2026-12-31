@@ -74,7 +74,7 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
         if (busy != null) {
             Text(ac.phase, color = K.OnSurface, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             androidx.compose.material3.LinearProgressIndicator(progress = { busy }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
-            PillButton(stringResource(R.string.titleui_cancel), { ac.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), icon = Ic.Close, filled = false)
+            SpeechCancelButton(Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
         } else if (t == null || t.all.isEmpty() || redo) Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
             // no transcript yet (or listen again, e.g. in another language): pick a language and quality and listen
             // (scrolls, and ends clear of the dock that lies over the page's bottom)

@@ -241,6 +241,9 @@ fun MessageHost(modifier: Modifier = Modifier, inline: Boolean = false, toaster:
     }
 }
 
+/** The project visit and destination folder chosen before a picker can leave the app. */
+private data class ImportTarget(val epoch: Long, val bin: Long?)
+
 /** UI state the tests can read. */
 class AppUi {
     val page = Animatable(0f)
@@ -322,7 +325,13 @@ private fun KlippAppContent(
     LaunchedEffect(faceFallbacks) { if (faceFallbacks > 0) toaster.show(Str.t(R.string.face_gpu_fallback)) }
     var fingers by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val playback = remember(controller) { controller?.let { se.gendut.klipp.engine.ProgramPlayback(context) } }
+    val playback = remember(controller) {
+        controller?.let { c ->
+            se.gendut.klipp.engine.ProgramPlayback(context).apply {
+                mixToken = { c.snapshotProject?.let { "$it#${c.projectEpoch}" } }
+            }
+        }
+    }
     val sourcePlayback = remember(controller) { controller?.let { se.gendut.klipp.engine.SourcePlayback(context) } }
     androidx.compose.runtime.DisposableEffect(controller) { onDispose { playback?.release(); sourcePlayback?.release() } }
     var mediaOpen by remember { mutableStateOf(false) }
@@ -330,7 +339,7 @@ private fun KlippAppContent(
     var addSheet by remember { mutableStateOf<AddAction?>(null) }
     // the clip whose "Follow person" sheet is open
     var followPersonFor by remember { mutableStateOf<Long?>(null) }
-    var sourceMedia by remember { mutableStateOf<se.gendut.klipp.engine.MediaInfo?>(null) }
+    var sourceMedia by remember(controller, controller?.snapshotEpoch) { mutableStateOf<se.gendut.klipp.engine.MediaInfo?>(null) }
     // a ProRes / CineForm item opens in the source once converted (before that it has no file to show); a message says so
     fun openableSource(m: se.gendut.klipp.engine.MediaInfo): Boolean {
         if (controller == null || controller.uriOf(m.id) != null) return true
@@ -345,7 +354,7 @@ private fun KlippAppContent(
     val exportJob = se.gendut.klipp.engine.ExportJobs.status
     var confirmNew by remember { mutableStateOf(false) }
     var showProjects by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
+    var showSettings by remember(controller, controller?.snapshotEpoch) { mutableStateOf(false) }
     var showAppSettings by remember { mutableStateOf(false) }
     /** The picture in full screen (double tap on it); tap there = play/pause, double tap or back = out again. */
     var fullscreen by remember { mutableStateOf(false) }
@@ -361,9 +370,19 @@ private fun KlippAppContent(
     var fullJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun showFull(on: Boolean) {
         if (fullJob?.isActive == true) return
+        val epoch = controller?.snapshotEpoch
         fullJob = scope.launch {
-            monitorCover.handOver(controller?.snapshot?.playable()?.sequence, state.monitorTime())
-            fullscreen = on
+            try {
+                val sequence = controller?.snapshot?.playable()?.sequence
+                val at = state.monitorTime()
+                val canCopy = if (aloneInPicture(sequence, at)) playback?.canCopyFrame else playback?.canCopyMonitor
+                val current = monitorCover.handOver(sequence, at, epoch, canCopy = canCopy == true) {
+                    controller?.snapshotEpoch == epoch && controller?.projectEpoch == epoch
+                }
+                if (on && current) fullscreen = true
+            } finally {
+                if (!on) fullscreen = false
+            }
         }
     }
     // messages from the timeline (locked track …)
@@ -392,15 +411,15 @@ private fun KlippAppContent(
     // picked RAW video (.mcraw, .rraw, .CRAW, a folder of DNGs) is developed into a log clip first, at the RAW tab's
     // settings (importMcraw: a placeholder at once, its develop in its place when ready); the progress shows in a strip
     // that takes no touches
-    var mcrawProgress by remember { mutableStateOf<String?>(null) }
+    var mcrawProgress by remember(controller, controller?.snapshotEpoch) { mutableStateOf<String?>(null) }
     /** The latest import, and the media items it has brought in so far: selected in the media panel. */
-    var importRun by remember { mutableIntStateOf(0) }
-    var freshMedia by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var importRun by remember(controller, controller?.snapshotEpoch) { mutableIntStateOf(0) }
+    var freshMedia by remember(controller, controller?.snapshotEpoch) { mutableStateOf<List<Long>>(emptyList()) }
     /** One file is on its way in, and then the media item it became: opened in the source monitor. */
-    var importingOne by remember { mutableStateOf(false) }
-    var openFresh by remember { mutableStateOf<se.gendut.klipp.engine.MediaInfo?>(null) }
+    var importingOne by remember(controller, controller?.snapshotEpoch) { mutableStateOf(false) }
+    var openFresh by remember(controller, controller?.snapshotEpoch) { mutableStateOf<se.gendut.klipp.engine.MediaInfo?>(null) }
     /** A file still being converted (ProRes): opened once it can be, if that is soon and the media panel still waits. */
-    var openWhenReady by remember { mutableStateOf<Long?>(null) }
+    var openWhenReady by remember(controller, controller?.snapshotEpoch) { mutableStateOf<Long?>(null) }
     /** The files picked in import [run], for the project load [epoch] they were picked in. */
     fun importPicked(uris: List<android.net.Uri>, run: Int, epoch: Long, bin: Long?, raw: se.gendut.klipp.engine.CrawSettings = se.gendut.klipp.engine.CrawSettings()) {
         val c = controller ?: return
@@ -436,30 +455,48 @@ private fun KlippAppContent(
      * asked first (log, EI, quality, quick import: RawImportDialog), the same for all (an RGB-cell .CRAW, developed on the
      * CPU, gets the same EI and quality and the nearest log it can make).
      */
-    var pendingRawImport by remember(controller, controller?.currentId) { mutableStateOf<Pair<List<android.net.Uri>, Long?>?>(null) }
-    var pickBin by remember(controller, controller?.currentId) { mutableStateOf<Long?>(null) }
-    fun pick(uris: List<android.net.Uri>) {
-        val c = controller ?: return
-        if (uris.isEmpty()) return
-        val bin = pickBin
+    val importEpoch = controller?.snapshotEpoch
+    var pendingRawImport by remember(controller, importEpoch) { mutableStateOf<Pair<List<android.net.Uri>, ImportTarget>?>(null) }
+    var pickTarget by remember(controller, importEpoch) { mutableStateOf<ImportTarget?>(null) }
+    // Activity results use the latest callback. Take the original destination once, never the current project.
+    var filesTarget by remember(controller) { mutableStateOf<ImportTarget?>(null) }
+    fun stillOpen(target: ImportTarget?): Boolean {
+        if (target != null && controller != null && target.epoch == controller.projectEpoch &&
+            target.epoch == controller.snapshotEpoch && controller.switching == 0) return true
+        toaster.show(Str.t(R.string.projectcontroller_import_elsewhere))
+        return false
+    }
+    fun pick(uris: List<android.net.Uri>, target: ImportTarget?) {
+        if (uris.isEmpty() || !stillOpen(target) || target == null) return
         val run = ++importRun
-        val epoch = c.projectEpoch
         // (what an earlier import still showed or waited to open is no longer asked for)
         importingOne = false
         openWhenReady = null
         scope.launch {
             val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.count { se.gendut.klipp.engine.RawKind.of(context, it) != null } }
-            if (raw > 0) { if (epoch == c.projectEpoch && run == importRun) pendingRawImport = uris to bin } else importPicked(uris, run, epoch, bin)
+            if (!stillOpen(target)) return@launch
+            if (raw > 0) {
+                if (run == importRun) pendingRawImport = uris to target
+            } else importPicked(uris, run, target.epoch, target.bin)
         }
     }
-    val picker = rememberVideoPicker { uris -> pick(uris) }
-    pendingRawImport?.let { (files, bin) ->
-        val count = remember(files) { files.size }
-        RawImportDialog(count, onClose = { pendingRawImport = null }) { controller?.let { importPicked(files, ++importRun, it.projectEpoch, bin, McrawFolder.crawSettings(context)) } }
+    val picker = rememberVideoPicker { uris ->
+        val target = filesTarget
+        filesTarget = null
+        pick(uris, target)
     }
-    // Klipp's own video picker (previews of log video, newest first); its "Files app" opens the system one
-    var videoPicker by remember { mutableStateOf(false) }
-    fun openImport(bin: Long? = null) { pickBin = bin; videoPicker = true }
+    pendingRawImport?.let { (files, target) ->
+        RawImportDialog(files.size, onClose = { pendingRawImport = null }) {
+            if (stillOpen(target)) importPicked(files, ++importRun, target.epoch, target.bin, McrawFolder.crawSettings(context))
+        }
+    }
+    // Klipp's own picker also closes when its project is replaced.
+    var videoPicker by remember(controller, importEpoch) { mutableStateOf(false) }
+    fun openImport(bin: Long? = null) {
+        if (importEpoch == null) return
+        pickTarget = ImportTarget(importEpoch, bin)
+        videoPicker = true
+    }
     // an imported LUT goes into the timeline look, or into a node if the import was started from there
     var lutTarget by remember { mutableStateOf<((String) -> Unit)?>(null) }
     // several .cube files and .zip packs at once (a zip's folders become groups)
@@ -483,8 +520,28 @@ private fun KlippAppContent(
         lutTarget = target
         if (!lutPicker.openPicker(arrayOf("*/*"), toaster)) lutTarget = null
     }
+    // The launcher survives project changes and delivers to the latest callback.
+    // Keep its original owner until the result (including cancel) has been consumed.
+    var captionRequest by remember {
+        mutableStateOf<Pair<se.gendut.klipp.engine.ProjectController, ImportTarget>?>(null)
+    }
     val captionPicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) controller?.importCaptionsFrom(uri)
+        val request = captionRequest
+        captionRequest = null
+        val target = request?.takeIf { it.first === controller }?.second
+        if (uri != null && stillOpen(target)) controller?.importCaptionsFrom(uri)
+    }
+    androidx.compose.runtime.DisposableEffect(controller, importEpoch, toaster) {
+        val pickFile: () -> Unit = pickFile@{
+            if (controller == null || importEpoch == null || captionRequest != null) return@pickFile
+            val target = ImportTarget(importEpoch, null)
+            if (!stillOpen(target)) return@pickFile
+            captionRequest = controller to target
+            val types = arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*")
+            if (!captionPicker.openPicker(types, toaster)) captionRequest = null
+        }
+        controller?.captionPicker = pickFile
+        onDispose { if (controller?.captionPicker === pickFile) controller.captionPicker = null }
     }
     // (the agent bridge's render diagnostics read the grades as the pre-render does)
     LaunchedEffect(gs) { McpBridge.gradesOf = { HashMap(gs.grades) }; McpBridge.gradeState = gs }
@@ -493,7 +550,6 @@ private fun KlippAppContent(
     if (BuildConfig.TEST_HOOKS) LaunchedEffect(playback) { McpBridge.playbackRef = playback }
     // (a file, or the automatic captions, which can take minutes: Write opened meanwhile keeps the track it is on)
     LaunchedEffect(controller) { controller?.onCaptionsImported = { id -> if (!state.captionWriteShown) state.captionTrack = id; state.captionImports++ } }
-    LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.openPicker(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*"), toaster) } }
     // (a caption track saved as .srt: the place the user picks goes to the controller, which keeps the file waiting on
     // disk – also when the app was made again while the picker was open, B10)
     val srtSaver = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
@@ -764,8 +820,14 @@ private fun KlippAppContent(
     var voiceStart by remember { mutableStateOf(0.0) }
     // the countdown and start, cancellable (Stop during the countdown, the sheet closed, the project left – R05)
     val voiceJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    // A permission request belongs to a single visit to this sheet, project and track.
+    var micTrack by remember(controller, addSheet, importEpoch) { mutableStateOf<Int?>(null) }
+    fun canRecord(track: Int): Boolean =
+        addSheet == AddAction.VOICE && controller != null && playback != null && voice.phase == 0 &&
+            controller.switching == 0 && controller.projectEpoch == importEpoch && controller.snapshotEpoch == importEpoch &&
+            voice.track == track && controller.snapshot.sequence?.audio?.getOrNull(track)?.locked == false
     fun startVoice() {
-        if (controller == null || playback == null || voice.phase != 0) return
+        if (!canRecord(voice.track) || playback == null) return
         voice.phase = 3 // immediately, so a double tap doesn't start two recordings
         voiceJob[0] = scope.launch {
             state.playing = false
@@ -804,14 +866,27 @@ private fun KlippAppContent(
         if (leaving) controller?.placeRecordingBeforeLeaving(f, voiceStart, voice.track, name, lead)
         else controller?.placeRecording(f, voiceStart, voice.track, name, lead)
     }
-    val micPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startVoice() else toaster.show(Str.t(R.string.app_mic_permission))
-    }
+    // Dispose the launcher with the sheet. A missing reply cannot block the next visit,
+    // and a late reply cannot be mistaken for the answer to a new question.
+    val micPermission = if (addSheet == AddAction.VOICE) androidx.compose.runtime.key(controller, importEpoch) {
+        androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+            val track = micTrack
+            micTrack = null
+            if (track != null && canRecord(track)) {
+                if (granted) startVoice() else toaster.show(Str.t(R.string.app_mic_permission))
+            }
+        }
+    } else null
     // after composition (not as a side effect within it)
     androidx.compose.runtime.SideEffect {
         voice.onStart = {
-            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoice()
-            else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            if (micPermission != null && micTrack == null && canRecord(voice.track)) {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoice()
+                else {
+                    micTrack = voice.track
+                    micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                }
+            }
         }
         voice.onStop = { stopVoice() }
         voice.locked = { i -> controller?.snapshot?.sequence?.audio?.getOrNull(i)?.locked == true }
@@ -969,7 +1044,6 @@ private fun KlippAppContent(
     if (playback != null) LaunchedEffect(playback) {
         // freeze frames and reversed files: the picture is wrong until they exist (a gap, forwards) – swapped in at once
         // (F68, test builds: the preview's continuous mix, once its order is ready or refused)
-        playback.mixToken = { controller?.let { c -> c.snapshotProject?.let { "$it#${c.projectEpoch}" } } }
         androidx.compose.runtime.snapshotFlow { listOf(se.gendut.klipp.engine.FrameHolds.revision, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.HoldVideos.revision, se.gendut.klipp.engine.AudioStreams.revision, se.gendut.klipp.engine.mix.ContinuousPreview.revision) }.collect {
             playback.refresh(state.playhead.toDouble())
         }
@@ -1209,6 +1283,8 @@ private fun KlippAppContent(
         // (another project is about to be opened: the analyses running for this one stop – see leaveProjectAnalyses)
         controller.onProjectLeaving = { leaveProjectAnalyses(); playback?.mixPreview?.leave(); stopVoice(leaving = true) }
         controller.onExtraRestore = { o ->
+            state.boxPick = null
+            state.pinEdit = null
             gs.load(o.optJSONObject("grades"))
             state.magSide = MagSide.fromJson(o.optJSONObject("magnetic"))
             state.duckMarks = DuckMark.fromJson(o.optJSONObject("duckMarks"))
@@ -1222,7 +1298,7 @@ private fun KlippAppContent(
             se.gendut.klipp.engine.ProjectFit.load(o)
             o.optJSONObject("safeZone").let { z ->
                 state.safeZone = se.gendut.klipp.engine.SafeZones.byKey(z?.optString("platform"))?.key
-                state.safeZoneAlpha = (z?.optDouble("alpha", 0.45) ?: 0.45).toFloat().coerceIn(0.1f, 0.9f)
+                state.safeZoneAlpha = (z?.projectFloat("alpha", 0.45f) ?: 0.45f).coerceIn(0.1f, 0.9f)
             }
             state.clearSideHistory()
             // playback gets the look, grades and master right away – otherwise it is rebuilt just after start
@@ -1337,10 +1413,12 @@ private fun KlippAppContent(
                 if (look != playback.look) { playback.look = look; playback.refresh(state.playhead.toDouble()); controller?.requestSave() }
             }
     }
-    LaunchedEffect(controller) {
-        if (controller != null) state.onCopyToSource = { id ->
+    androidx.compose.runtime.DisposableEffect(state, controller, controller?.snapshotEpoch) {
+        val visit = controller?.snapshotEpoch
+        if (controller != null && visit != null) state.onCopyToSource = { id ->
             scope.launch {
-                controller.copyToSource(id)?.let {
+                controller.copyToSource(id, visit)?.let {
+                    if (controller.projectEpoch != visit) return@launch
                     state.playing = false
                     playback?.player?.pause()
                     state.selected = null
@@ -1350,6 +1428,7 @@ private fun KlippAppContent(
                 }
             }
         }
+        onDispose { state.onCopyToSource = null }
     }
 
     fun goTo(i: Int) {
@@ -1385,7 +1464,7 @@ private fun KlippAppContent(
     androidx.compose.runtime.DisposableEffect(state) { state.onShowPage = { goTo(it) }; onDispose { state.onShowPage = null } }
     // the edit page's row for an empty selection: what is added. Each opens its sheet over the edit page (it used to
     // jump to the sound or text page, each time to a different tab); without a project the text page is the prototype's
-    androidx.compose.runtime.DisposableEffect(state, controller) {
+    androidx.compose.runtime.DisposableEffect(state, controller, importEpoch) {
         state.onAddAction = { what ->
             when (what) {
                 AddAction.MEDIA -> if (controller != null) { if (controller.snapshot.media.isEmpty()) openImport() else mediaOpen = true } else state.addClipAtPlayhead()
@@ -1470,29 +1549,43 @@ private fun KlippAppContent(
                 awaitEachGesture {
                     val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val t0 = first.uptimeMillis
-                    var maxCount = 1
-                    var twoMoved = false
+                    // Count contacts, not just concurrent fingers: replacing one isn't a tap.
+                    var downs = 1
+                    var secondDown = first.position
+                    var moved = false
                     var cancelled = false
                     var endTime = t0
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
                         if (ev.isSystemCancel()) cancelled = true
-                        val pressed = ev.changes.filter { it.pressed }
-                        endTime = ev.changes.maxOf { it.uptimeMillis }
-                        if (pressed.size > maxCount) maxCount = pressed.size
-                        fingers = pressed.size
-                        if (maxCount == 2 && ev.changes.any { abs(it.position.x - it.previousPosition.x) + abs(it.position.y - it.previousPosition.y) > 0.5f }) {
-                            val total = ev.changes.sumOf { (abs(it.position.x - it.previousPosition.x) + abs(it.position.y - it.previousPosition.y)).toDouble() }
-                            if (total > 2.0) twoMoved = true
+                        val changes = ev.changes
+                        var pressed = 0
+                        var step = 0f
+                        var travel = 0f
+                        for (i in changes.indices) {
+                            val c = changes[i]
+                            endTime = maxOf(endTime, c.uptimeMillis)
+                            if (c.pressed) pressed++
+                            if (c.pressed && !c.previousPressed) {
+                                downs++
+                                secondDown = c.position
+                            }
+                            if (!moved && downs <= 2) {
+                                val origin = if (c.id == first.id) first.position else secondDown
+                                travel += (c.position - origin).getDistance()
+                                step += abs(c.position.x - c.previousPosition.x) + abs(c.position.y - c.previousPosition.y)
+                            }
                         }
-                        if (maxCount >= 3) ev.changes.forEach { it.consume() }
-                        if (pressed.isEmpty()) break
+                        // Preserve the quick motion veto. Slow drags and pinches can cross touch slop
+                        // without ever moving two pixels in one event, even before finger two lands.
+                        if (travel > minOf(viewConfiguration.touchSlop, 8.dp.toPx()) || (downs == 2 && step > 2f)) moved = true
+                        if (downs >= 3) for (i in changes.indices) changes[i].consume()
+                        fingers = if (moved || downs > 2) 0 else pressed
+                        if (pressed == 0) break
                     }
-                    fingers = 0
                     val dur = endTime - t0
-                    if (DEBUG_GESTURES) println("GEST max=$maxCount cancelled=$cancelled moved=$twoMoved dur=$dur")
-                    // (fingers the system took away – GestureCancel.kt – are no tap)
-                    if (!cancelled && maxCount == 2 && !twoMoved && dur < 300) undo()
+                    if (DEBUG_GESTURES) println("GEST downs=$downs cancelled=$cancelled moved=$moved dur=$dur")
+                    if (!cancelled && downs == 2 && !moved && dur < 300) undo()
                 }
             }
     ) {
@@ -1628,28 +1721,32 @@ private fun KlippAppContent(
             /** The transport beside the picture, [side] wide, shown as far as [sideShown] (0..1): see SideTransport. */
             side: androidx.compose.ui.unit.Dp = 0.dp, sideShown: () -> Float = { 0f },
         ) {
-            val src = sourceMedia
+            val src = sourceMedia?.let { controller?.snapshotEpoch to it }
             AnimatedContent(
                 targetState = src,
                 transitionSpec = {
                     (slideInVertically(spring(0.8f, 380f)) { -it / 3 } + fadeIn()) togetherWith (slideOutVertically(spring(1f, 500f)) { -it / 3 } + fadeOut())
                 },
-                contentKey = { it?.id },
+                contentKey = { it?.let { (epoch, media) -> epoch to media.id } },
                 label = "topArea",
                 modifier = if (fill) Modifier.fillMaxHeight() else Modifier,
-            ) { media ->
+            ) { entry ->
+                // AnimatedContent keeps the outgoing panel alive until the slide ends.
+                if (entry != null && entry.first != controller?.snapshotEpoch) return@AnimatedContent
+                val media = entry?.second
                 val srcUri = media?.let { controller?.uriOf(it.id) }
                 if (media != null && controller != null && sourcePlayback != null && srcUri != null) {
                     // On return from fullscreen or rotation, start with the latest persisted in/out points.
-                    val initialMedia = remember(media.id) { controller.snapshot.media.firstOrNull { it.id == media.id } ?: media }
+                    val visit = controller.snapshotEpoch
+                    val initialMedia = remember(visit, media.id) { controller.snapshot.media.firstOrNull { it.id == media.id } ?: media }
                     SourcePanel(
                         initialMedia, srcUri, sourcePlayback, state,
                         onFullscreen = { sourcePlayback.player.pause(); fullscreen = true },
-                        setMarks = { a, b -> controller.setMarks(media.id, a, b) },
-                        edit = { ow, done -> controller.editFromSource(media.id, state.playhead.toDouble(), ow, done) },
-                        onClose = { sourceMedia = null },
-                        connect = if (state.magnetic) ({ done -> controller.connectFromSource(media.id, state.playhead.toDouble(), done) }) else null,
-                        replace = if (state.magnetic) ({ done -> controller.replaceFromSource(media.id, state.playhead.toDouble(), done) }) else null,
+                        setMarks = { a, b -> controller.setMarks(media.id, a, b, visit) },
+                        edit = { ow, done -> if (controller.projectEpoch == visit) controller.editFromSource(media.id, state.playhead.toDouble(), ow, done) },
+                        onClose = { if (controller.projectEpoch == visit) sourceMedia = null },
+                        connect = if (state.magnetic) ({ done -> if (controller.projectEpoch == visit) controller.connectFromSource(media.id, state.playhead.toDouble(), done) }) else null,
+                        replace = if (state.magnetic) ({ done -> if (controller.projectEpoch == visit) controller.replaceFromSource(media.id, state.playhead.toDouble(), done) }) else null,
                         fill = fill,
                         text = remember(controller, media.id) {
                             object : SourceText {
@@ -2068,6 +2165,7 @@ private fun KlippAppContent(
             }
             PackageFailedDialog(remember(controller) { controllerProjects(controller) })
             if (showSettings) {
+                val opened = controller.snapshotEpoch
                 val q = controller.snapshot.sequence
                 // the matte, applied with Save
                 var matte by remember { mutableStateOf(se.gendut.klipp.engine.ProjectMatte.value) }
@@ -2087,6 +2185,8 @@ private fun KlippAppContent(
                         PresetRow(stringResource(R.string.app_app_settings), stringResource(R.string.app_render_defaults_hint), false) { showSettings = false; showAppSettings = true }
                     },
                 ) { n, w, h, f, sr, fill ->
+                    // A dialog lives above the switch blocker. Reject late clicks before changing even the side file.
+                    if (controller.switching != 0 || controller.projectEpoch != opened || controller.snapshotEpoch != opened) return@ProjectSettingsDialog
                     showSettings = false
                     // (the matte is a step to undo, like the look it is part of: it was set and saved with none)
                     val matteWas = se.gendut.klipp.engine.ProjectMatte.value
@@ -2137,9 +2237,12 @@ private fun KlippAppContent(
             VideoPickerScreen(
                 onImport = { uris ->
                     videoPicker = false
-                    pick(uris)
+                    pick(uris, pickTarget)
                 },
-                onFilesApp = { if (picker.openPicker(videoRequest(), toaster)) videoPicker = false },
+                onFilesApp = {
+                    filesTarget = pickTarget
+                    if (picker.openPicker(videoRequest(), toaster)) videoPicker = false else filesTarget = null
+                },
                 onClose = { videoPicker = false },
             )
         }
@@ -2658,22 +2761,30 @@ fun gradeToJson(g: ColorGrade, m: AudioMix): org.json.JSONObject = org.json.JSON
     .put("master", m.gains[AudioMix.MASTER].targetValue.toDouble()).put("norm", m.normDb.toDouble())
     .put("normBoost", m.normBoostDb.toDouble()).put("normTarget", m.normTarget.toDouble())
 
+// A JSON number may fit in Double but overflow the Float used for playback and editing.
+private fun org.json.JSONObject.projectFloat(key: String, default: Float): Float =
+    optDouble(key, default.toDouble()).toFloat().let { if (it.isFinite()) it else default }
+
+// normalizeDb writes only this range. An outlier could overflow the gain at playback.
+private fun org.json.JSONObject.projectNorm(): Float =
+    projectFloat("norm", 0f).takeIf { it in -40f..40f } ?: 0f
+
 suspend fun gradeFromJson(o: org.json.JSONObject, g: ColorGrade, m: AudioMix) {
-    g.exposure.snapTo(o.optDouble("exposure", 0.0).toFloat()); g.contrast.snapTo(o.optDouble("contrast", 0.0).toFloat())
-    g.temp.snapTo(o.optDouble("temp", 0.0).toFloat()); g.tint.snapTo(o.optDouble("tint", 0.0).toFloat())
-    g.sat.snapTo(o.optDouble("sat", 0.0).toFloat())
+    g.exposure.snapTo(o.projectFloat("exposure", 0.0f)); g.contrast.snapTo(o.projectFloat("contrast", 0.0f))
+    g.temp.snapTo(o.projectFloat("temp", 0.0f)); g.tint.snapTo(o.projectFloat("tint", 0.0f))
+    g.sat.snapTo(o.projectFloat("sat", 0.0f))
     // a LUT that isn't here (deleted, or a project from another phone) keeps its name: it renders without it, and the
     // next save doesn't erase it from the project – it is there again once the LUT is
     g.lutName = if (o.isNull("lut")) null else o.optString("lut").ifBlank { null }
-    g.lutMix.snapTo(o.optDouble("lutMix", 1.0).toFloat()); g.tetra = o.optBoolean("tetra", true)
-    m.gains[AudioMix.MASTER].snapTo(o.optDouble("master", 0.75).toFloat())
-    m.normDb = o.optDouble("norm", 0.0).toFloat().let { if (it.isNaN()) 0f else it }
+    g.lutMix.snapTo(o.projectFloat("lutMix", 1.0f)); g.tetra = o.optBoolean("tetra", true)
+    m.gains[AudioMix.MASTER].snapTo(o.projectFloat("master", 0.75f))
+    m.normDb = o.projectNorm()
     m.normBoostDb = boostFromJson(o)
     m.normTarget = o.optDouble("normTarget", -14.0).toFloat().let { if (it.isNaN() || it > 0f || it < -40f) -14f else it }
 }
 
 /** The normalization's raise past the peaks (dB, with the mix's limiter) as saved; 0 when none (or not a number). */
-fun boostFromJson(o: org.json.JSONObject): Float = o.optDouble("normBoost", 0.0).toFloat().let { if (it.isNaN()) 0f else it.coerceIn(0f, 30f) }
+fun boostFromJson(o: org.json.JSONObject): Float = o.projectFloat("normBoost", 0f).coerceIn(0f, 30f)
 
 /** Master: the fader's gain (where it is going – it springs after the finger) × the normalization (dB, from the loudness measurement). */
 fun mixMaster(m: AudioMix): Float = mixMaster(m, m.normDb)
@@ -2686,13 +2797,13 @@ private fun masterOf(v: Float): Float = if (v < 0.001f) 0f else (v / 0.75f).let 
 fun lookFromJson(o: org.json.JSONObject): se.gendut.klipp.engine.Look {
     val lutName = if (o.isNull("lut")) null else o.optString("lut").takeIf { se.gendut.klipp.engine.LutStore.get(it) != null }
     return se.gendut.klipp.engine.Look(
-        o.optDouble("exposure", 0.0).toFloat(), o.optDouble("contrast", 0.0).toFloat(), o.optDouble("temp", 0.0).toFloat(),
-        o.optDouble("tint", 0.0).toFloat(), o.optDouble("sat", 0.0).toFloat(),
-        lut = lutName?.let { se.gendut.klipp.engine.LutStore.get(it) }, lutMix = o.optDouble("lutMix", 1.0).toFloat(), tetra = o.optBoolean("tetra", true),
+        o.projectFloat("exposure", 0.0f), o.projectFloat("contrast", 0.0f), o.projectFloat("temp", 0.0f),
+        o.projectFloat("tint", 0.0f), o.projectFloat("sat", 0.0f),
+        lut = lutName?.let { se.gendut.klipp.engine.LutStore.get(it) }, lutMix = o.projectFloat("lutMix", 1.0f), tetra = o.optBoolean("tetra", true),
     )
 }
 fun masterFromJson(o: org.json.JSONObject): Float =
-    masterOf(o.optDouble("master", 0.75).toFloat()) * Math.pow(10.0, o.optDouble("norm", 0.0).toFloat().let { if (it.isNaN()) 0f else it } / 20.0).toFloat()
+    masterOf(o.projectFloat("master", 0.75f)) * Math.pow(10.0, o.projectNorm() / 20.0).toFloat()
 
 /**
  * Full screen: just the video – the source if it's open, otherwise the timeline. Tap = play/pause, double tap or back =
@@ -2792,7 +2903,7 @@ private fun FullViewer(
                 controller != null && playback != null -> {
                     val lookPath = rememberLookPath(controller, playback, state, gs)
                     androidx.compose.runtime.SideEffect { cover?.fixedTexture = lookPath == se.gendut.klipp.engine.LookPath.SCREEN }
-                    ProgramStack(controller, playback, state, gs, (cover?.nextBlend ?: blendTexture(playback.planGrades, playback.planApart)) || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath, cover = cover, previewLook = lookOf(grade), fullscreen = true)
+                    ProgramStack(controller, playback, state, gs, (cover?.nextBlendFor(controller.snapshotEpoch) ?: blendTexture(playback.planGrades, playback.planApart)) || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath, cover = cover, previewLook = lookOf(grade), fullscreen = true)
                     LaunchedEffect(Unit) { playback.onSurfaceAttached(state.monitorTime()) }
                 }
                 else -> Monitor(state, grade, title, Modifier.fillMaxSize())

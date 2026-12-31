@@ -679,6 +679,7 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
                         val stops = (v.snapTimes("") + a.keys.map { it.t }).filter { it >= a.clipStart && it <= a.clipEnd }.distinct()
                         var caught: Float? = null
                         fun go(x: Float) {
+                            if (size.width <= 0) return
                             val near = stops.minByOrNull { abs(xOf(it) - x) }?.takeIf { abs(xOf(it) - x) <= 10.dp.toPx() }
                             if (near != null && near != caught) haptics.tick()
                             caught = near
@@ -707,6 +708,7 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
                     }
                 },
         ) {
+            if (size.width <= 0f) return@Canvas
             val len = (anim.clipEnd - anim.clipStart).coerceAtLeast(0.01f)
             val v = anim.view
             val t0 = v.a * len; val t1 = v.b * len
@@ -723,7 +725,7 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
             // (in timecode: at 29.97 fps a timecode second is 1.001 s – a tick at 2 s of timecode, not of clock, so its
             // label is the time the playhead's pill shows there)
             val minor = step / 4f * (FPS.toFloat() / projectFps.toFloat())
-            val reach = 24.dp.toPx() / size.width * (t1 - t0)
+            val reach = (24.dp.toPx() / size.width).coerceAtMost(1f) * (t1 - t0)
             var k = kotlin.math.ceil((t0 - reach) / minor).toInt()
             // the labels: those whose tick is in view first, then one just past an edge only where it has room
             val labels = mutableListOf<Triple<String, Float, Boolean>>() // text, left x, tick in view
@@ -736,7 +738,7 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
                 if (major && k * minor >= -1e-4f && k * minor <= len + 1e-4f) {
                     val label = rulerLabel(k * minor, step)
                     val w = paint.measureText(label)
-                    labels += Triple(label, (tx - w / 2).coerceIn(0f, size.width - w), inside)
+                    if (w <= size.width) labels += Triple(label, (tx - w / 2).coerceIn(0f, size.width - w), inside)
                 }
                 k++
             }
@@ -762,6 +764,7 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
                 val text = if (start) rulerLabel(0f, step) else shortTc(len)
                 val w = edgePaint.measureText(text)
                 val lx = if (start) xx + foot + 2.dp.toPx() else xx - foot - 2.dp.toPx() - w
+                if (foot + 2.dp.toPx() + w > size.width || placed.any { (pl, pr) -> lx < pr + gap && lx + w > pl - gap }) continue
                 placed += lx to lx + w
                 drawContext.canvas.nativeCanvas.drawText(text, lx, labelBase, edgePaint)
             }
@@ -781,7 +784,8 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
                 val text = shortTc((anim.playhead - anim.clipStart).coerceIn(0f, len))
                 val tw = pill.measureText(text)
                 val pw = tw + 14.dp.toPx(); val ph = 20.dp.toPx()
-                val left = (ph2 - pw / 2).coerceIn(0f, (size.width - pw).coerceAtLeast(0f))
+                if (pw > size.width) return@Canvas
+                val left = (ph2 - pw / 2).coerceIn(0f, size.width - pw)
                 val top = bottom - 6.dp.toPx() - ph + 2.dp.toPx()
                 drawRoundRect(K.Primary, Offset(left, top), Size(pw, ph), CornerRadius(ph / 2))
                 pill.color = K.OnPrimary.toArgb()

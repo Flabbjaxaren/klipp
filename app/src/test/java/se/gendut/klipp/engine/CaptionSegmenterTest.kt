@@ -281,4 +281,191 @@ class CaptionSegmenterTest {
     @Test(expected = InterruptedException::class) fun theWorkEndsWhenProgressThrows() {
         CaptionSegmenter.generate(say("Vi går nu."), CaptionProfile.TV, "sv", 25.0, 10.0) { throw InterruptedException() }
     }
+
+    private fun br(text: String, language: String = "sv") = CaptionBreaks(text.split(" "), language)
+    private fun assertTied(b: CaptionBreaks, i: Int) = assertTrue("index $i: ${b.cost[i]}", b.cost[i] >= CaptionBreaks.TIED)
+
+    @Test fun initialsStayWithTheName() {
+        val b = br("Vi läste J. R. R. Tolkien igår")
+        for (i in 2..4) {
+            assertFalse(b.sentence[i])
+            assertTied(b, i)
+        }
+    }
+
+    @Test fun swedishTitlesAndParticles() {
+        val name = br("Carl von Linné reste")
+        assertTied(name, 0)
+        assertTied(name, 1)
+        val title = br("då talade statsminister Olof Palme länge")
+        assertTied(title, 2)
+        assertTied(title, 3)
+        assertTrue(title.cost[4] < title.cost[3])
+    }
+
+    @Test fun abbreviationsDoNotEndSentences() {
+        for (abbr in listOf("t.ex.", "bl.a.", "p.g.a.", "dr.")) {
+            assertFalse(abbr, br("Vi mötte $abbr Berg").sentence[2])
+        }
+        assertTied(br("Vi mötte dr. Berg"), 2)
+    }
+
+    @Test fun closingAbbreviationsDependOnWhatFollows() {
+        assertTrue(br("Vi köpte mjölk osv. Sedan gick vi").sentence[3])
+        assertFalse(br("Vi köpte mjölk osv. och gick").sentence[3])
+        assertTrue(br("Det kostade 50 kr. Sedan gick vi").sentence[3])
+        assertFalse(br("Det kostade 50 kr. styck då").sentence[3])
+    }
+
+    @Test fun timesAndAmountsStayTogether() {
+        val time = br("tåget går kl. 14.30 från Lund")
+        assertFalse(time.sentence[2])
+        assertTied(time, 2)
+        assertTrue(time.cost[3] < time.cost[2])
+        val amount = br("vi betalade 3 500 kronor")
+        assertTied(amount, 2)
+        assertTied(amount, 3)
+        assertTied(br("det tog 25 minuter"), 2)
+    }
+
+    @Test fun datesAndYears() {
+        val date = br("på tisdag den 5 maj kom de")
+        for (i in 1..3) assertTied(date, i)
+        assertTied(br("den 3 mars 2026 flyttade vi"), 2)
+        val year = br("år 1995 började allt")
+        assertTied(year, 0)
+        assertTrue(year.cost[1] < CaptionBreaks.TIED)
+    }
+
+    @Test fun divideBeforeSubordinateClause() {
+        val b = br("Jag stannade hemma eftersom det regnade")
+        assertTrue(b.cost[2] < b.cost[1])
+        assertTrue(b.cost[2] < b.cost[3])
+        assertTied(b, 3)
+        val comma = br("Jag stannade hemma, eftersom det regnade")
+        assertTrue(comma.cost[2] < b.cost[2])
+    }
+
+    @Test fun questionMarkEndsEvenBeforeLowerCase() {
+        val b = br("Kommer du? ja det gör jag")
+        assertTrue(b.sentence[1])
+        assertEquals(0.0, b.cost[1], 0.0)
+        assertFalse(b.sentence[0])
+    }
+
+    @Test fun ellipsisDependsOnWhatFollows() {
+        for (dots in listOf("…", "...")) {
+            assertFalse(br("Jag vet inte$dots kanske imorgon").sentence[2])
+            assertTrue(br("Jag vet inte$dots Kanske imorgon").sentence[2])
+        }
+        val b = br("Jag vet inte… kanske imorgon")
+        assertTrue(b.cost[2] > 0.0 && b.cost[2] < b.cost[1])
+    }
+
+    @Test fun closingQuotesDoNotHideSentenceEnd() {
+        for (word in listOf("hit.”", "hit!\"", "hit?»", "hit.’)")) {
+            val b = br("Han sa ”kom $word Sedan gick han")
+            assertTrue(word, b.sentence[3])
+            assertEquals(word, 0.0, b.cost[3], 0.0)
+        }
+    }
+
+    @Test fun autoFindsSwedish() {
+        val expected = br("vi såg en bil", "sv").cost[2]
+        for (language in listOf("auto", "", "sv-SE")) {
+            assertEquals(expected, br("vi såg en bil", language).cost[2], 0.0)
+        }
+        assertTrue(expected > br("vi såg en bil", "fi").cost[2])
+    }
+
+    @Test fun autoFindsEnglish() {
+        val auto = br("we live in the house", "auto")
+        assertTied(auto, 3)
+        assertEquals(br("we live in the house", "en_US").cost[3], auto.cost[3], 0.0)
+        assertTrue(auto.cost[3] > br("we live in the house", "fi").cost[3])
+    }
+
+    @Test fun autoNeedsAClearMajorityInMixedText() {
+        val unclear = br("och men en the and hus", "auto")          // 3 mot 2
+        assertEquals(br("och men en the and hus", "fi").cost[2], unclear.cost[2], 0.0)
+        assertTrue(unclear.cost[2] < CaptionBreaks.TIED)
+        assertTied(br("och men att en the and hus", "auto"), 3)     // 4 mot 2
+    }
+
+    @Test fun autoMinimumGrowsWithTextLength() {
+        fun text(size: Int) = "en bil" + " xxxx".repeat(size - 2)
+        assertTied(br(text(23), "auto"), 0)                         // ett småord räcker
+        assertTrue(br(text(24), "auto").cost[0] < CaptionBreaks.TIED) // två krävs
+    }
+
+    @Test fun germanCapitalsAreNotNecessarilyNames() {
+        val text = "wir sahen Haus Garten"
+        for (language in listOf("de", "de-DE", "lb")) {
+            assertTrue(br(text, language).cost[2] < CaptionBreaks.TIED)
+        }
+        assertTied(br(text, "fi"), 2)
+    }
+
+    @Test fun genericFallbackUsesShapeOfWords() {
+        val b = br("talossa on iso sauna, noin 5 km täältä", "fi")
+        assertTrue(b.cost[1] > b.cost[0])        // kort ord
+        assertTrue(b.cost[3] < b.cost[0])        // komma
+        assertTied(b, 5)                         // tal och enhet
+    }
+
+    @Test
+    fun openersDoNotHideAbbreviationsOrInitials() {
+        for ((language, plain, quoted) in listOf(
+            Triple("sv", "Se t.ex. Anna", "Se (t.ex. Anna"),
+            Triple("sv", "Se bl.a. Anna", "Se \"bl.a. Anna"),
+            Triple("sv", "Hos A. Berg", "Hos \"A. Berg"),
+            Triple("en", "See e.g. Anna", "See (e.g. Anna"),
+            Triple("en", "Ask J. Smith", "Ask “J. Smith"),
+        )) {
+            val cost = br(quoted, language).cost[1]
+            assertTrue(quoted, cost > 0.0)
+            assertEquals(quoted, br(plain, language).cost[1], cost, 0.0)
+        }
+    }
+
+    @Test
+    fun bothEllipsesCostAsAPause() {
+        for ((language, text) in listOf("sv" to "Jag tänkte@ kanske sen", "en" to "I thought@ maybe later", "de" to "Ich dachte@ vielleicht später")) {
+            val comma = br(text.replace("@", ","), language).cost[1]
+            assertEquals(comma, br(text.replace("@", "..."), language).cost[1], 0.0)
+            assertEquals(comma, br(text.replace("@", "…"), language).cost[1], 0.0)
+        }
+    }
+
+    @Test
+    fun yearLikeAmountsStayWithTheirUnit() {
+        for (n in listOf("1000", "1500", "2025", "2100")) {
+            for (unit in listOf("kronor", "kg", "kr")) assertTied(br("Det var $n $unit totalt"), 2)
+            for (unit in listOf("dollars", "kg")) assertTied(br("It was $n $unit total", "en"), 2)
+        }
+    }
+
+    @Test
+    fun realYearsStayFreeAndTimesAreNotYears() {
+        assertTrue(br("År 1995 kom hon hem").cost[1] < CaptionBreaks.TIED)
+        assertTrue(br("In 1995 she came home", "en").cost[1] < CaptionBreaks.TIED)
+        assertTrue(br("Under (1995) började allt").cost[1] < CaptionBreaks.TIED)
+        assertTied(br("Klockan 14.30 svensk tid"), 1)
+        assertTied(br("Klockan 14:30 svensk tid"), 1)
+        assertTied(br("Vi sålde 1.500 biljetter"), 2)
+    }
+
+    @Test
+    fun segmentationKeepsAmountAndUnitTogether() {
+        for ((language, text) in listOf(
+            "sv" to "Den gamla bilen som vi köpte i somras kostade faktiskt 1500 kronor mer än vad vi hade tänkt oss från början",
+            "en" to "The old car that we bought last summer actually cost us 1500 dollars more than we had planned from the start",
+        )) {
+            val words = say(text)
+            val r = run(words, language = language)
+            sound(words, r, 25.0, 0.0)
+            val unit = if (language == "sv") "kronor" else "dollars"
+            assertTrue(flat(r.lines), r.lines.any { "1500 $unit" in it.text })
+        }
+    }
 }

@@ -75,4 +75,54 @@ class TimelineIndexTest {
         assertEquals(0f, fadeReach(listOf(t), t.copy(to = 3L), 4L, true), 0f)
         assertEquals(2f, fadeReach(listOf(t), t.copy(end = 2f), 4L, true), 0f)
     }
+
+    private val rates = listOf(24000.0 / 1001, 24.0, 25.0, 30000.0 / 1001, 30.0, 50.0, 60.0)
+    private val oldFps = projectFps
+
+    @org.junit.After fun restoreFps() { projectFps = oldFps }
+
+    @Test fun cutsFollowHalfFrameAtEveryRate() {
+        for (fps in rates) {
+            projectFps = fps
+            for ((frames, expected) in listOf(0.4 to 1, 0.6 to 0, 1.0 to 0)) {
+                val state = EditorState(listOf(clip(0), clip(1).copy(start = 1f + (frames / fps).toFloat())))
+                assertEquals("$fps $frames", expected, state.cutPairs().size)
+                assertEquals("$fps $frames", expected, state.bareVideoCuts.size)
+            }
+        }
+    }
+
+    @Test fun cachedCutsFollowFpsChange() {
+        projectFps = 24.0
+        val state = EditorState(listOf(clip(0), clip(1).copy(start = 1.0205f)))
+        assertEquals(1, state.bareVideoCuts.size)
+        projectFps = 60.0
+        assertEquals(0, state.cutPairs().size)
+        assertEquals(0, state.bareVideoCuts.size)
+        projectFps = 24.0
+        assertEquals(1, state.bareVideoCuts.size)
+    }
+
+    private fun pairs(end: Float, start: Float, kind: ClipKind = ClipKind.VIDEO) =
+        EditorState(listOf(clip(0).copy(start = 0f, length = end, kind = kind), clip(1).copy(start = start, kind = kind))).cutPairs().size
+
+    @Test fun tinyRoundingErrorsDoNotBreakACutInALongFilm() {
+        projectFps = 60.0
+        assertEquals(1, pairs(3600f, Math.nextUp(3600f)))
+        assertEquals(0, pairs(3600f, 3600f + 1f / 60))
+    }
+
+    @Test fun aShortGapAcrossAFrameBoundaryIsNotACut() {
+        projectFps = 30.0
+        assertEquals(0, pairs(10.4f / 30f, 10.6f / 30f))
+        assertEquals(0, pairs(1f, 0.99f))
+    }
+
+    @Test fun onlyVideoCanCloseASliver() {
+        projectFps = 25.0
+        for (kind in listOf(ClipKind.AUDIO, ClipKind.TITLE, ClipKind.MUSIC)) {
+            assertEquals(1, pairs(1f, 1f, kind))
+            assertEquals(0, pairs(1f, 1.01f, kind))
+        }
+    }
 }

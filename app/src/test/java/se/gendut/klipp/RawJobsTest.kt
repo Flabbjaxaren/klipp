@@ -17,6 +17,7 @@ import se.gendut.klipp.engine.McrawConvert
 import se.gendut.klipp.engine.RawJobs
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * A15-F19, the review's point 3: a RAW develop whose ending hangs in a call that never returns (a codec's stop() or
@@ -33,10 +34,12 @@ import java.util.concurrent.CountDownLatch
 class RawJobsTest {
     /** What was called on the fakes, in order – and every call on one already let go (must stay empty). */
     private class Calls {
+        val stopStartedNs = AtomicLong()
         val log = CopyOnWriteArrayList<String>()
         val afterGone = CopyOnWriteArrayList<String>()
         private val gone = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         fun call(name: String, op: String) {
+            if (name == "encoder" && op == "stop") stopStartedNs.compareAndSet(0L, System.nanoTime())
             if (name in gone) afterGone += "$name.$op"
             log += "$name.$op"
             if (op == "release" || op == "close") gone += name
@@ -75,8 +78,8 @@ class RawJobsTest {
 
     /** A develop whose encoder's stop() never returns (until [latch]); [published] set when it puts its result in place. */
     private fun stuckDevelop(c: Calls, latch: CountDownLatch, published: java.util.concurrent.atomic.AtomicBoolean? = null,
-                             told: java.util.concurrent.atomic.AtomicBoolean? = null): RawJobs.Ended<String> =
-        RawJobs.run("develop") { job ->
+                             told: java.util.concurrent.atomic.AtomicBoolean? = null, name: String = "develop"): RawJobs.Ended<String> =
+        RawJobs.run(name) { job ->
             // (its readers and sound: told to stop when it is given up on – a signal, nothing closed)
             job.onAbandon { told?.set(true) }
             job.step("frames")
@@ -89,35 +92,104 @@ class RawJobsTest {
         val latch = CountDownLatch(1).also { held += it }
         val published = java.util.concurrent.atomic.AtomicBoolean(false)
         val told = java.util.concurrent.atomic.AtomicBoolean(false)
-        val t0 = System.currentTimeMillis()
-        val ended = stuckDevelop(c, latch, published, told)
-        val took = System.currentTimeMillis() - t0
-        // a final state within its bound: the call's time and a tick or two
-        assertTrue("stuck: $ended", ended is RawJobs.Ended.Stuck)
-        assertEquals("video encoder: stop()", (ended as RawJobs.Ended.Stuck).what)
-        assertTrue("within the bound ($took ms)", took < RawJobs.callMs + 1_000)
-        // its readers and sound told to stop
-        assertTrue(told.get())
-        // counted: one develop, one thread
-        assertEquals(1, RawJobs.stuckJobs)
-        assertEquals(1, RawJobs.stuckThreads)
-        // nothing let go under the hanging stop – not the encoder, not the surface, the muxer, its file or the source
-        Thread.sleep(200)
-        assertEquals(listOf("encoder.stop"), c.log.toList())
-        // the result as the develop gives it (McrawConvert.stuckResult): not developed, the call named, not the file's fault
-        val r = McrawConvert.stuckResult(ended.what)
-        assertNull(r.uri)
-        assertTrue(r.codecStuck)
-        assertFalse(r.unreadable)
-        assertTrue(r.summary, r.summary.contains("video encoder: stop()"))
+        // A watcher from another develop can log its return after leaving the stuck set.
+        val name = "develop-" + System.identityHashCode(c)
+        val prefix = "RAW develop $name: "
+        val notes = CopyOnWriteArrayList<String>()
+        val returnLogged = CountDownLatch(1)
+        val noteStart = AtomicLong()
+        val noteEnd = AtomicLong()
+        val original = RawJobs.note
+        try {
+            RawJobs.note = { message ->
+                if (!message.startsWith(prefix)) original(message)
+                else {
+                    val first = noteStart.compareAndSet(0L, System.nanoTime())
+                    original(message)
+                    if (first) noteEnd.set(System.nanoTime())
+                    notes += message.removePrefix(prefix)
+                    if ("returned after" in message) returnLogged.countDown()
+                }
+            }
+            val ended = stuckDevelop(c, latch, published, told, name)
+            // The call budget starts at stop(), after the worker starts and the fake resources are built.
+            val returnedNs = System.nanoTime()
+            val startNs = c.stopStartedNs.get()
+            assertTrue("encoder.stop was entered", startNs != 0L)
+            val took = (returnedNs - startNs) / 1_000_000L
+            // a final state within its bound: the call's time and a tick or two
+            assertTrue("stuck: $ended", ended is RawJobs.Ended.Stuck)
+            assertEquals("video encoder: stop()", (ended as RawJobs.Ended.Stuck).what)
+            val before = (noteStart.get() - startNs) / 1_000_000L
+            val logging = (noteEnd.get() - noteStart.get()) / 1_000_000L
+            val after = (returnedNs - noteEnd.get()) / 1_000_000L
+            assertTrue("within the bound ($took ms: before log $before, logging $logging, after $after)", took < RawJobs.callMs + 1_000)
+            assertTrue(notes.single().startsWith("stuck in video encoder: stop() "))
+            assertTrue(notes.single().endsWith("(1 stuck)"))
+            // its readers and sound told to stop
+            assertTrue(told.get())
+            // counted: one develop, one thread
+            assertEquals(1, RawJobs.stuckJobs)
+            assertEquals(1, RawJobs.stuckThreads)
+            // nothing let go under the hanging stop – not the encoder, not the surface, the muxer, its file or the source
+            Thread.sleep(200)
+            assertEquals(listOf("encoder.stop"), c.log.toList())
+            // the result as the develop gives it (McrawConvert.stuckResult): not developed, the call named, not the file's fault
+            val r = McrawConvert.stuckResult(ended.what)
+            assertNull(r.uri)
+            assertTrue(r.codecStuck)
+            assertFalse(r.unreadable)
+            assertTrue(r.summary, r.summary.contains("video encoder: stop()"))
 
-        // the stop returns after all: the thread lets go of its own things, each once and in order, and publishes nothing
-        latch.countDown()
-        assertTrue(waitFor { RawJobs.stuckThreads == 0 })
-        assertEquals(listOf("encoder.stop", "encoder.release", "surface.release", "muxer.stop", "muxer.release", "fd.close", "source.close"), c.log.toList())
-        assertEquals("nothing called after it was let go", emptyList<String>(), c.afterGone.toList())
-        assertFalse("a develop given up on publishes nothing", published.get())
-        assertEquals(0, RawJobs.stuckJobs)
+            // the stop returns after all: the thread lets go of its own things, each once and in order, and publishes nothing
+            latch.countDown()
+            assertTrue("late return logged", returnLogged.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(2, notes.size)
+            assertTrue(notes.last().startsWith("video encoder: stop() returned after "))
+            assertTrue(notes.last().endsWith("what it held is let go by its own thread"))
+            assertTrue(waitFor { RawJobs.stuckThreads == 0 })
+            assertEquals(listOf("encoder.stop", "encoder.release", "surface.release", "muxer.stop", "muxer.release", "fd.close", "source.close"), c.log.toList())
+            assertEquals("nothing called after it was let go", emptyList<String>(), c.afterGone.toList())
+            assertFalse("a develop given up on publishes nothing", published.get())
+            assertEquals(0, RawJobs.stuckJobs)
+        } finally {
+            RawJobs.note = original
+        }
+    }
+
+    @Test(timeout = 20_000) fun theBlockedCallUsesItsOwnDeadlineRatherThanTheLongerFrameBudget() {
+        val oldClock = RawJobs.now
+        val base = 10_000L
+        val clock = AtomicLong(base)
+        val release = CountDownLatch(1).also { held += it }
+        val returned = CountDownLatch(1)
+        val deadline = AtomicLong()
+        RawJobs.now = { clock.get() }
+        try {
+            val result = RawJobs.run("develop") { job ->
+                try {
+                    job.call("encoder.stop") {
+                        deadline.set(job.deadline)
+                        clock.set(base + RawJobs.callMs + 1)
+                        release.await()
+                    }
+                } finally {
+                    returned.countDown()
+                }
+            }
+            assertEquals(base + RawJobs.callMs, deadline.get())
+            assertTrue(result is RawJobs.Ended.Stuck)
+            assertEquals("encoder.stop", (result as RawJobs.Ended.Stuck).what)
+            assertEquals(base + RawJobs.callMs + 1, RawJobs.stuckNow().single().since)
+        } finally {
+            release.countDown()
+            try {
+                assertTrue(returned.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertTrue(waitFor { RawJobs.stuckThreads == 0 })
+            } finally {
+                RawJobs.now = oldClock
+            }
+        }
     }
 
     @Test(timeout = 20_000) fun aStopThatThrowsStillReleasesAndTheDevelopEnds() {

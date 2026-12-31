@@ -95,13 +95,13 @@ object AudioPlanner {
             }
             // split at the ramp edges so each piece only has the ramps that apply there
             val cuts = sortedSetOf(c.start, c.end)
-            for (r in ramps) { cuts += r.t0.coerceIn(c.start, c.end); cuts += r.t1.coerceIn(c.start, c.end) }
+            for (r in real) { cuts += r.t0.coerceIn(c.start, c.end); cuts += r.t1.coerceIn(c.start, c.end) }
             val edges = cuts.toList()
             for (k in 0 until edges.size - 1) {
                 val a = edges[k]; val b = edges[k + 1]
                 if (b - a <= EPS) continue
                 val mid = (a + b) / 2
-                base += AudioPiece(a, b - a, c.item, c.sourceIn + (a - c.start) * c.speed, c.speed, c.levelDb, ramps.filter { mid >= it.t0 && mid <= it.t1 }, lk, c.id, c.afx).sound(c)
+                base += AudioPiece(a, b - a, c.item, c.sourceIn + (a - c.start) * c.speed, c.speed, c.levelDb, real.filter { mid >= it.t0 && mid <= it.t1 }, lk, c.id, c.afx).sound(c)
             }
         }
         // crossfades: the incoming clip's start before the cut and the outgoing clip's end after it

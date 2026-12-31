@@ -11,6 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import se.gendut.klipp.engine.LayerPlan
 import se.gendut.klipp.engine.LayerPlanner
+import se.gendut.klipp.engine.Seg
 import se.gendut.klipp.engine.Snapshot
 import se.gendut.klipp.engine.TransitionLooks
 import se.gendut.klipp.engine.playable
@@ -80,5 +81,27 @@ class SplitSlotsTest {
         val main = p.layers.last()
         val rendered = main.copy(segs = main.segs.map { if (it.fx != null) it.copy(clip = null, fx = null) else it })
         assertEquals(emptySet<Long>(), ScrubDrive.splitSlots(p.copy(layers = p.layers.dropLast(1) + rendered), 25.0))
+    }
+
+    @Test fun onlyAnAdjacentUnrenderedChangeWithinTheSameClipCounts() {
+        val p = plan(listOf(move("whip", 2.0, 0.8, null, 13)))
+        val main = p.layers.last()
+        val first = main.segs.first { it.fx?.edgeMove == true }
+        val next = main.segs[main.segs.indexOf(first) + 1]
+        val whip = checkNotNull(first.fx)
+        fun split(a: Seg, b: Seg) = ScrubDrive.splitSlots(
+            p.copy(layers = listOf(main.copy(segs = listOf(a, b)))), 24.0)
+        val none = emptySet<Long>()
+        assertEquals(setOf(66L, 67L), split(first, next))
+        assertEquals(none, split(first.copy(clip = null), next))
+        assertEquals(none, split(first, next.copy(clip = null)))
+        assertEquals(none, split(first, next.copy(clip = next.clip!!.copy(id = 77))))
+        assertEquals(none, split(first, next.copy(start = next.start + 0.25)))
+        assertEquals(none, split(first, next.copy(fx = whip)))
+        assertEquals(none, split(first.copy(windows = listOf(whip)), next))
+        assertEquals(none, split(first, next.copy(windows = listOf(whip))))
+        assertEquals(none, ScrubDrive.splitSlots(null, 24.0))
+        assertEquals(none, ScrubDrive.splitSlots(p.copy(layers = emptyList()), 24.0))
+        assertEquals(none, ScrubDrive.splitSlots(p, 0.0))
     }
 }

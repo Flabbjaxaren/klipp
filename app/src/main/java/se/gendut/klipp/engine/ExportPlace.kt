@@ -61,9 +61,10 @@ object ExportPlace {
         }
         // A cloud document provider may block indefinitely. The export receipt
         // must never wait for it on the UI thread.
-        return if (prefs(c).getString("labelTree", null) == uri.toString())
-            prefs(c).getString("label", null) ?: id ?: uri.toString()
-        else id ?: uri.toString()
+        // A worker can replace both entries between two getString calls.
+        val cached = prefs(c).all
+        val name = if (cached["labelTree"] == uri.toString()) cached["label"] as? String else null
+        return name ?: id ?: uri.toString()
     }
 
     /** Resolve the friendly name from the picker on an IO worker. */

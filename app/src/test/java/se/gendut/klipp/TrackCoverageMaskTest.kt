@@ -120,15 +120,7 @@ class TrackCoverageMaskTest {
      * does the mask – tracked in the file, it swung with the camera.
      */
     @Test fun onAStabilizedClipTheMaskStandsStillWithThePicture() {
-        val shake = { i: Int -> 0.04 * sin(2 * PI * i / 20) }
-        Film.scene = TrackCoverageShadows.Scene { f -> arrayOf(box(0.6 + shake(f), 0.5)) }
-        val n = Film.frames
-        val path = WindowTrack(0.0, 1.0 / 30, FloatArray(n) { shake(it).toFloat() }, FloatArray(n), FloatArray(n) { 1f }, FloatArray(n) { 1f }, 0f)
-        val stab = Stabilization(path, strength = 1f, mode = 1, maxZoom = 1.4f)
-        // on the object as the stabilized picture shows it in the first frame
-        val at = stab.transform(0.0, 16f / 9 * 1000, 1000f).map(0.1f * 16f / 9 * 1000, 0f)
-        val cx = at[0] / (16f / 9 * 1000) + 0.5f
-        masked(LayerMask(cx = cx, w = 0.2f, h = 0.3f), stab)
+        val (cx, stab) = stabilizedMask()
         track(clip(), 0f)
         assertTrue(MaskTrackService.message, MaskTrackService.done)
         for (i in 0..58) assertEquals("frame $i", cx, mask().at(i / 30.0).cx, 0.015f)
@@ -208,4 +200,158 @@ class TrackCoverageMaskTest {
         assertFalse(MaskTrackService.done)
         assertAllClosed()
     }
+
+    @Test fun cancellingBeforeTheFirstFrameLeavesOtherLiveChangesAlone() {
+        masked(LayerMask(cx = 0.3f, w = 0.2f, h = 0.3f))
+        val before = mask()
+        for (leave in listOf(false, true)) {
+            gs.setLive(99, ClipGrade())
+            begin(clip(), 0f)
+            assertEquals(1L, MaskTrackService.target)
+            if (leave) MaskTrackService.leave() else MaskTrackService.cancel()
+            pass(1200)
+            assertNull(MaskTrackService.target)
+            assertNull(MaskTrackService.progress)
+            assertEquals(Str.t(if (leave) R.string.analysis_left_project else R.string.masktrack_canceled), MaskTrackService.message)
+            assertEquals(99L, gs.live?.first)
+            assertEquals(before, mask())
+            assertEquals(0, steps)
+            assertAllClosed()
+        }
+    }
+
+    @Test fun cancelledMaskLeavesANewerPreviewAlone() {
+        midway()
+        until("the live mask") { pass(250); gs.live != null }
+        MaskTrackService.cancel()
+        gs.setLive(99, ClipGrade())
+        Film.open.countDown()
+        until("the tracking ends") { MaskTrackService.target == null }
+        pass(1200)
+        assertEquals(99L, gs.live?.first)
+        assertEquals(0, steps)
+        assertAllClosed()
+    }
+
+    private fun stabilizedMask(): Pair<Float, Stabilization> {
+        val shake = { i: Int -> 0.04 * sin(2 * PI * i / 20) }
+        Film.scene = TrackCoverageShadows.Scene { f -> arrayOf(box(0.6 + shake(f), 0.5)) }
+        val n = Film.frames
+        val path = WindowTrack(0.0, 1.0 / 30, FloatArray(n) { shake(it).toFloat() }, FloatArray(n), FloatArray(n) { 1f }, FloatArray(n) { 1f }, 0f)
+        val stab = Stabilization(path, strength = 1f, mode = 1, maxZoom = 1.4f)
+        // on the object as the stabilized picture shows it in the first frame
+        val at = stab.transform(0.0, 16f / 9 * 1000, 1000f).map(0.1f * 16f / 9 * 1000, 0f)
+        val cx = at[0] / (16f / 9 * 1000) + 0.5f
+        masked(LayerMask(cx = cx, w = 0.2f, h = 0.3f), stab)
+        return cx to stab
+    }
+
+    private fun currentJob() = runningMaskJob()
+
+    private fun release(previous: kotlinx.coroutines.Job? = null, current: kotlinx.coroutines.Job = currentJob()) {
+        assertTrue(previous !== current)
+        Film.open.countDown()
+        until("both tracking jobs end") { previous?.isCompleted != false && current.isCompleted && Film.codecs.get() == 0 }
+        assertNull(MaskTrackService.target)
+        pass(1200)
+    }
+
+    @Test fun aMaskRemovedOrProjectChangedUnderTheJobGetsNoTrack() {
+        for (withPreview in listOf(false, true)) for (switch in listOf(false, true)) {
+            Film.reset()
+            film { t -> listOf(box(walk(t), 0.5)) }
+            if (withPreview) {
+                midway()
+                until("partial mask is visible") { pass(250); gs.live?.second?.layer?.mask?.animated == true }
+            } else {
+                // Hold the first picture before any sample can reach the preview ticker.
+                masked(LayerMask(cx = 0.3f, w = 0.2f, h = 0.3f))
+                Film.gateAt = 0
+                begin(clip(), 0f)
+                until("first picture") { Film.reached.count == 0L }
+                assertNull("no preview yet", gs.live)
+            }
+            if (switch) gs.load(org.json.JSONObject()) else gs.set(1, ClipGrade())
+            steps = 0
+            pass(250)
+            release()
+            assertNull(gs.live)
+            assertEquals(if (switch) Str.t(R.string.analysis_not_kept) else null, MaskTrackService.message)
+            assertNull(gs.of(1).layer?.mask)
+            assertFalse(MaskTrackService.done)
+            assertEquals(0, steps)
+        }
+    }
+
+    @Test fun aLateDragCannotRestoreARemovedMaskWithTheFinishedTrack() {
+        midway()
+        val dragged = gs.of(1)
+        // Removing the mask leaves another layer effect. A queued drag still has the old mask.
+        gs.set(1, ClipGrade(layer = LayerFx(crop = LayerMask(w = 0.6f))))
+        gs.setLive(1, dragged)
+        val token = gs.liveToken
+        steps = 0
+        shown.clear()
+        until("preview tick after drag") { pass(250); shown.isNotEmpty() }
+        assertEquals(dragged, gs.live?.second)
+        assertEquals(token, gs.liveToken)
+        release()
+        assertEquals(dragged, gs.live?.second)
+        assertEquals(token, gs.liveToken)
+        assertNull(gs.of(1).layer!!.mask)
+        assertEquals(0.6f, gs.of(1).layer!!.crop!!.w, 0f)
+        assertFalse(MaskTrackService.done)
+        assertEquals(0, steps)
+        gs.dropLive()
+    }
+
+    @Test fun aReplacingJobAloneLandsItsTrack() {
+        midway()
+        val old = currentJob()
+        begin(clip(), 0f)
+        val next = currentJob()
+        release(old, next)
+        assertTrue(MaskTrackService.message, MaskTrackService.done)
+        assertTrue(mask().animated)
+        assertEquals(1, steps)
+        assertAllClosed()
+    }
+
+    @Test fun cancelledBeforeDispatchAfterAPreviewLeavesNothingLive() {
+        midway()
+        until("the live mask") { pass(250); gs.live != null }
+        val before = gs.of(1).layer!!.mask
+        val old = currentJob()
+        begin(clip(), 0f)
+        val next = currentJob()
+        MaskTrackService.cancel()
+        release(old, next)
+        assertEquals(Str.t(R.string.masktrack_canceled), MaskTrackService.message)
+        assertNull(gs.live)
+        assertEquals(before, mask())
+        assertEquals(0, steps)
+        assertAllClosed()
+    }
+
+    @Test fun theStabilizedPreviewStandsStillWithThePicture() {
+        val (cx, stab) = stabilizedMask()
+        Film.gateAt = 30
+        begin(clip(), 0f)
+        until("the partial preview at the gate") {
+            pass(250)
+            Film.reached.count == 0L && (gs.live?.second?.layer?.mask?.keys?.lastOrNull()?.t ?: 0.0) > 0.5
+        }
+        assertEquals(cx, gs.live!!.second.layer!!.mask!!.at(0.5).cx, 0.015f)
+        assertEquals(stab, gs.live!!.second.stab)
+        release()
+        assertTrue(MaskTrackService.done)
+        assertNull(gs.live)
+        assertAllClosed()
+    }
 }
+
+internal fun runningMaskJob() = checkNotNull(
+    org.robolectric.util.ReflectionHelpers.getStaticField<androidx.compose.runtime.State<kotlinx.coroutines.Job?>>(
+        MaskTrackService::class.java, "job\$delegate",
+    ).value,
+)

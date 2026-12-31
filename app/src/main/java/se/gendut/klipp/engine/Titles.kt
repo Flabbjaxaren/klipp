@@ -16,6 +16,9 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 
+// Project data can contain NaN or overflow to infinity even when float parsing succeeds.
+private fun String.finiteFloatOrNull(): Float? = toFloatOrNull()?.takeIf { it.isFinite() }
+
 /** Title templates (from the design draft). [key] is persisted; [label] is the display name. */
 enum class TitleTemplate(val key: String, @StringRes private val labelRes: Int) {
     LOWER_THIRD("namnskylt", R.string.titles_template_lower_third),
@@ -62,8 +65,12 @@ data class TitleShadow(
             val p = s.split(',')
             if (p.size < 7 || p[0] != "1") return null
             return runCatching {
-                TitleShadow(true, p[1].toInt(16), p[2].toFloat().coerceIn(0f, 1f), p[3].toFloat(), p[4].toFloat().coerceAtLeast(0f),
-                    p[5].toFloat().coerceAtLeast(0f), p[6].toFloat().coerceAtLeast(0f))
+                TitleShadow(true, p[1].toInt(16),
+                    (p[2].finiteFloatOrNull() ?: return null).coerceIn(0f, 1f),
+                    (p[3].finiteFloatOrNull() ?: return null),
+                    (p[4].finiteFloatOrNull() ?: return null).coerceAtLeast(0f),
+                    (p[5].finiteFloatOrNull() ?: return null).coerceAtLeast(0f),
+                    (p[6].finiteFloatOrNull() ?: return null).coerceAtLeast(0f))
             }.getOrNull()
         }
     }
@@ -96,7 +103,11 @@ data class TitlePlate(
             val p = s.split(',')
             if (p.size < 7) return null
             return runCatching {
-                TitlePlate(p[0] == "1", p[1].toInt(16), p[2].toFloat().coerceIn(0f, 1f), p[3].toFloat().coerceAtLeast(0f), p[4].toFloat().coerceAtLeast(0f), p[5] == "1", p[6].toInt(16))
+                TitlePlate(p[0] == "1", p[1].toInt(16),
+                    (p[2].finiteFloatOrNull() ?: return null).coerceIn(0f, 1f),
+                    (p[3].finiteFloatOrNull() ?: return null).coerceAtLeast(0f),
+                    (p[4].finiteFloatOrNull() ?: return null).coerceAtLeast(0f),
+                    p[5] == "1", p[6].toInt(16))
             }.getOrNull()
         }
     }
@@ -151,11 +162,11 @@ data class TitleLook(
                 caps = kv["caps"] == "1",
                 shadow = kv["sh"]?.let { TitleShadow.parse(it) },
                 plate = kv["pl"]?.let { TitlePlate.parse(it) },
-                opacity = kv["op"]?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f,
-                stroke = kv["st"]?.substringBefore(',')?.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
+                opacity = kv["op"]?.finiteFloatOrNull()?.coerceIn(0f, 1f) ?: 1f,
+                stroke = kv["st"]?.substringBefore(',')?.finiteFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
                 strokeColor = kv["st"]?.substringAfter(',', "")?.toIntOrNull(16) ?: 0x000000,
-                tracking = kv["tr"]?.toFloatOrNull() ?: 0f,
-                leading = kv["le"]?.toFloatOrNull()?.coerceIn(0.5f, 3f) ?: 1f,
+                tracking = kv["tr"]?.finiteFloatOrNull() ?: 0f,
+                leading = kv["le"]?.finiteFloatOrNull()?.coerceIn(0.5f, 3f) ?: 1f,
                 align = kv["al"]?.takeIf { it == "l" || it == "r" } ?: "c",
             )
         }
@@ -268,7 +279,9 @@ object TitleArt {
             // (a roll's picture is as tall as its lines; one too tall is drawn at a lower resolution, not in smaller text –
             // in a 4K project a long roll's couldn't be drawn at all)
             val bh = rollHeight(t, w, h).toFloat()
-            return Region.FRAME.copy(k = min(1f, min(ROLL_SIDE / bh, kotlin.math.sqrt(ROLL_PIXELS / (w * bh)))))
+            val k = min(1f, min(ROLL_SIDE / bh, kotlin.math.sqrt(ROLL_PIXELS / (w * bh))))
+            // draw rounds the scaled height up. A Float quotient can put it a fraction over the limit.
+            return Region.FRAME.copy(k = if (bh * k > ROLL_SIDE) Math.nextDown(k) else k)
         }
         val key = Triple(t, w, h)
         synchronized(regions) { regions[key] }?.let { return it }

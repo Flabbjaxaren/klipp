@@ -239,6 +239,10 @@ class PropertiesUiTest {
     fun titleClipShowsTextSizeAndColors() {
         val fake = FakeProps().apply { p = p.copy(title = "Hej", name = "Hej", textSize = 97f) }
         val st = state(fake)
+        val title = st.clips.single { it.kind == ClipKind.TITLE }
+        fake.p = fake.p.copy(id = title.id)
+        st.selected = title.id
+        st.playhead = title.start
         // (following an object needs the grades: the app provides them)
         rule.setContent { KlippTheme { androidx.compose.runtime.CompositionLocalProvider(LocalGradeState provides GradeState()) { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } } }
         rule.waitForIdle()
@@ -263,6 +267,16 @@ class PropertiesUiTest {
         rule.onNodeWithTag("anim:${se.gendut.klipp.engine.TitleAnim.entries.first().key}").assertExists()
         rule.onNodeWithTag("fadeIn1.0").performScrollTo().performClick(); rule.waitForIdle()
         assertEquals("fade in 1.0", fake.log.last())
+
+        // A refresh may replace the clip before the panel's old properties go away.
+        rule.onNodeWithTag("titleTab:place").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("follow:draw").assertExists()
+        rule.runOnIdle {
+            st.commit(st.clips.map { if (it.id == title.id) it.copy(kind = ClipKind.VIDEO) else it })
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("prop:x").assertExists()
+        assertEquals(0, rule.onAllNodesWithTag("follow:draw").fetchSemanticsNodes().size)
     }
 
     @Test

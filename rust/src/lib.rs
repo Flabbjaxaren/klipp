@@ -389,7 +389,21 @@ impl Bridge {
             _ => {}
         }
         match self.session.execute(id, params) {
-            Ok(v) => {
+            Ok(mut v) => {
+                // Return each accepted file with its id. A second JNI call to read
+                // the whole project can fail after file.import has committed.
+                if id == "file.import" && let Some(ids) = v["items"].as_array() {
+                    let paths = ids.iter().map(|id| {
+                        let key = filmcraft_engine::project::ItemId(id.as_u64()?);
+                        let item = self.session.project.items.get(&key)?;
+                        let filmcraft_engine::project::ItemKind::Media(clip) = &item.kind else { return None };
+                        match &clip.media {
+                            filmcraft_engine::project::MediaRef::File { path } => Some(path),
+                            _ => None,
+                        }
+                    }).collect::<Vec<_>>();
+                    v["itemPaths"] = json!(paths);
+                }
                 if resets {
                     // new/opened project: new undo history, no half-open groups or crashes left over
                     self.tainted = false;

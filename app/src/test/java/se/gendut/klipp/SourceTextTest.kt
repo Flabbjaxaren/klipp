@@ -26,4 +26,22 @@ class SourceTextTest {
         // the last: at most the clip's end
         assertEquals(2.05 - frame, sentenceMarks(ws, 2, 2, 2.05, frame).second, 1e-9)
     }
+
+    @Test fun exclamationAndEllipsisEndSentences() {
+        val ws = listOf(w(0.0, 0.2, "Nej!"), w(0.2, 0.4, "Men…"), w(0.4, 0.6, "”Jo…”"), w(0.6, 0.8, "då"))
+        assertEquals(listOf(0..0, 1..1, 2..2, 3..3), sentences(ws))
+    }
+
+    @Test fun marksStayInsideClip() {
+        fun check(a: Double, b: Double, duration: Double) {
+            val max = maxOf(0.0, duration - 0.04)
+            val (i, o) = sentenceMarks(listOf(w(a, b, "A.")), 0, 0, duration, 0.04)
+            org.junit.Assert.assertTrue(i >= 0.0 && i <= o && o <= max)
+        }
+        check(3.0, 3.5, 2.0)
+        check(-1.0, -0.5, 2.0)
+        check(-0.2, 0.5, 2.0)
+        check(0.0, 0.5, 0.01)
+        check(0.0, 0.5, 0.0)
+    }
 }

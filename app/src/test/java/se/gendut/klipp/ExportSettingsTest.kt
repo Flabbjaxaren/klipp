@@ -83,6 +83,29 @@ class ExportSettingsTest {
         }
     }
 
+    @Test fun legacyAutoWithAnHdrChoiceIsNotTheOldSdrDefault() {
+        for (choice in listOf(auto.copy(hdr = true), auto.copy(hlg = true))) {
+            savedBefore("last", choice)
+            assertEquals(choice, ExportSettings.load(ctx, "fresh"))
+        }
+    }
+
+    @Test fun savingWithoutAProjectOnlyUpdatesTheInheritableChoices() {
+        val own = ExportSettings(height = 720, wideGrade = true)
+        ExportSettings.save(ctx, "own", own)
+        val global = auto.copy(height = 1080, audioKbps = 320)
+        ExportSettings.save(ctx, null, global.copy(
+            soundOnly = true, wideGrade = true, wideFilm = true, matchShots = true,
+        ), last = false)
+        assertEquals(global, ExportSettings.load(ctx, "fresh"))
+        assertEquals(own, ExportSettings.load(ctx, "own"))
+    }
+
+    @Test fun audioPreflightLeavesAProjectWithoutASequenceIntact() {
+        val empty = Snapshot(1.0, 24.0, true, false, emptyList(), null)
+        assertEquals(empty, se.gendut.klipp.engine.soundExportSnapshot(empty, 0f))
+    }
+
     /** An older project (and its copy) keeps Auto through its exports without making it the default again. */
     @Test fun anOlderProjectKeepsAutoAndDoesNotBringItBack() {
         savedBefore("p:old", auto)
@@ -153,5 +176,113 @@ class ExportSettingsTest {
         assertEquals(listOf(25L) + (27L until 26L + out.size).toList(), out)
         // a slower source keeps its own empty slots
         assertEquals(240, FrameRateEffect.keep((0 until 240).map { it * 1_000_000L / 24 }, 25.0).size)
+    }
+
+    // ---- NaN / Infinity / out-of-range numbers in saved export settings ----
+
+    private fun parsed(fps: Any? = null, mbps: Any? = null, key: Any? = null): ExportSettings {
+        val o = JSONObject()
+        if (fps != null) o.put("fps", fps)
+        if (mbps != null) o.put("mbps", mbps)
+        if (key != null) o.put("key", key)
+        return ExportSettings.fromJson(o)
+    }
+
+    private fun num(s: ExportSettings, name: String): Double = s.toJson().getDouble(name)
+
+    private fun prefsRaw() = ctx.getSharedPreferences("export", 0)
+
+    @Test fun nanFpsBecomesZero() {
+        val s = parsed(fps = "NaN")
+        assertEquals(0.0, num(s, "fps"), 0.0)
+    }
+
+    @Test fun nanBitrateBecomesZero() {
+        val s = parsed(mbps = "NaN")
+        assertEquals(0.0, num(s, "mbps"), 0.0)
+    }
+
+    @Test fun nanKeyIntervalBecomesZero() {
+        val s = parsed(key = "NaN")
+        assertEquals(0.0, num(s, "key"), 0.0)
+    }
+
+    @Test fun allNanTogetherRoundTrips() {
+        val s = parsed(fps = "NaN", mbps = "NaN", key = "NaN")
+        assertEquals(0.0, num(s, "fps"), 0.0)
+        assertEquals(0.0, num(s, "mbps"), 0.0)
+        assertEquals(0.0, num(s, "key"), 0.0)
+        assertEquals(s, ExportSettings.fromJson(JSONObject(s.toJson().toString())))
+    }
+
+    @Test fun infinitiesAreClamped() {
+        for (inf in listOf("Infinity", "1e400")) {
+            val s = parsed(fps = inf, mbps = inf, key = inf)
+            assertEquals(240.0, num(s, "fps"), 0.0)
+            assertEquals(400.0, num(s, "mbps"), 0.0)
+            assertEquals(10.0, num(s, "key"), 0.0)
+        }
+        val n = parsed(fps = "-Infinity", mbps = "-Infinity", key = "-Infinity")
+        assertEquals(0.0, num(n, "fps"), 0.0)
+        assertEquals(0.0, num(n, "mbps"), 0.0)
+        assertEquals(0.0, num(n, "key"), 0.0)
+    }
+
+    @Test fun validStringsAndExponentsKept() {
+        assertEquals(24.0, num(parsed(mbps = "24"), "mbps"), 0.0)
+        assertEquals(24.0, num(parsed(mbps = "2.4E1"), "mbps"), 0.0001)
+        assertEquals(15.0, num(parsed(mbps = "1.5e1"), "mbps"), 0.0001)
+        assertEquals(2.0, num(parsed(key = "2"), "key"), 0.0)
+    }
+
+    @Test fun hugeFiniteNumbersClamp() {
+        assertEquals(240.0, num(parsed(fps = 1e300), "fps"), 0.0)
+        assertEquals(400.0, num(parsed(mbps = "1e39"), "mbps"), 0.0)
+        assertEquals(10.0, num(parsed(key = 1e300), "key"), 0.0)
+        val n = parsed(fps = -5.0, mbps = -5.0, key = -5.0)
+        assertEquals(0.0, num(n, "fps"), 0.0)
+        assertEquals(0.0, num(n, "mbps"), 0.0)
+        assertEquals(0.0, num(n, "key"), 0.0)
+    }
+
+    @Test fun corruptSavedProjectPrefsLoadSaveLoad() {
+        prefsRaw().edit().clear()
+            .putString("p:x", """{"fps":"NaN","mbps":"NaN","key":"NaN"}""").commit()
+        val first = ExportSettings.load(ctx, "x")
+        ExportSettings.save(ctx, "x", first)
+        val second = ExportSettings.load(ctx, "x")
+        assertEquals(first, second)
+        ExportSettings.save(ctx, "x", second)
+        assertEquals(second, ExportSettings.load(ctx, "x"))
+        assertEquals(ExportSettings(), second)
+    }
+
+    @Test fun brokenJsonFallsBackToDefaults() {
+        for (bad in listOf("{trasig", "", "[]", "null")) {
+            prefsRaw().edit().clear().putString("p:x", bad).putString("last", bad).commit()
+            assertEquals("p:x=<$bad>", ExportSettings(), ExportSettings.load(ctx, "x"))
+            assertEquals("last=<$bad>", ExportSettings(), ExportSettings.load(ctx, null))
+        }
+    }
+
+    @Test fun missingDimensionsAndZeroFps() {
+        val (w0, h0) = ExportSettings(height = 720).outputSize(0, 0)
+        assertTrue(w0 >= 2 && h0 >= 2 && w0 % 2 == 0 && h0 % 2 == 0)
+        val (w1, h1) = ExportSettings(height = 720).outputSize(1920, 0)
+        assertTrue(w1 >= 2 && h1 >= 2 && w1 % 2 == 0 && h1 % 2 == 0)
+        assertEquals(2 to 1080, ExportSettings(height = 720).outputSize(0, 1080))
+        val v = ExportSettings(fps = 0.0).videoMbps(1920, 1080, 0.0)
+        assertTrue(v.isFinite() && v > 0.0)
+        val at30 = ExportSettings(fps = 30.0).videoMbps(1920, 1080, 30.0)
+        assertEquals(at30, v, 0.0001)
+    }
+
+    @Test fun dolbyBitrateMatchesHevcScale() {
+        val h264 = ExportPresets.mbps(ExportPresets.STANDARD, 1920, 1080, 30.0, MimeTypes.VIDEO_H264)
+        val hevc = ExportPresets.mbps(ExportPresets.STANDARD, 1920, 1080, 30.0, MimeTypes.VIDEO_H265)
+        val dolby = ExportPresets.mbps(ExportPresets.STANDARD, 1920, 1080, 30.0, MimeTypes.VIDEO_DOLBY_VISION)
+        assertEquals(hevc, dolby, 0.0)
+        assertEquals(0.6, hevc / h264, 0.08)
+        assertEquals(0.6, dolby / h264, 0.08)
     }
 }

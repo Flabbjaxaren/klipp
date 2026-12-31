@@ -363,6 +363,7 @@ fun ClipScrubStrip(state: EditorState, clip: ColorClip, track: ClosedFloatingPoi
     BoxWithConstraints(
         modifier.clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh).testTag("scrub")
             .scrubGesture(state) { x, w, first ->
+                if (w <= 0f) return@scrubGesture
                 val c = clipRef.value
                 val l = (c.end - c.start).coerceAtLeast(FRAME)
                 // whole frames, within the clip (the last frame starts one frame before the end)
@@ -379,8 +380,8 @@ fun ClipScrubStrip(state: EditorState, clip: ColorClip, track: ClosedFloatingPoi
         val n = (maxWidth / 56.dp).toInt().coerceIn(3, 12)
         Row(Modifier.matchParentSize()) {
             for (i in 0 until n) {
-                val at = clip.srcIn + (i + 0.5) / n * len * kotlin.math.abs(clip.speed)
-                val img = rememberClipThumb(clip.uri, at, clip.id, gs)
+                val at = clip.sourceAtOffset((i + 0.5) / n * len * kotlin.math.abs(clip.speed))
+                val img = rememberClipThumb(clip.uri, at, clip.id, gs, exact = clip.hold != null)
                 Box(Modifier.weight(1f).fillMaxHeight().background(K.SurfaceHighest)) {
                     img?.let { androidx.compose.foundation.Image(it, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
                 }
@@ -391,17 +392,27 @@ fun ClipScrubStrip(state: EditorState, clip: ColorClip, track: ClosedFloatingPoi
         // tracking range
         if (track != null) {
             val sp = kotlin.math.abs(clip.speed).coerceAtLeast(1e-6)
-            val a = (((track.start - clip.srcIn) / sp) / len).toFloat().coerceIn(0f, 1f)
-            val b = (((track.endInclusive - clip.srcIn) / sp) / len).toFloat().coerceIn(0f, 1f)
+            val lo = (((track.start - clip.srcIn) / sp) / len).toFloat().coerceIn(0f, 1f)
+            val hi = (((track.endInclusive - clip.srcIn) / sp) / len).toFloat().coerceIn(0f, 1f)
+            val a = when {
+                clip.hold != null -> 0f
+                clip.reverse -> 1f - hi
+                else -> lo
+            }
+            val b = when {
+                clip.hold != null -> if (clip.hold in track) 1f else 0f
+                clip.reverse -> 1f - lo
+                else -> hi
+            }
             if (b > a) Box(Modifier.align(Alignment.BottomStart).offset(x = maxWidth * a).width(maxWidth * (b - a)).height(4.dp).background(K.Teal).testTag("scrub:track"))
         }
         // playhead
         Box(Modifier.matchParentSize().drawBehind {
             val x = size.width * frac()
-            val line = 3.dp.toPx()
+            val line = minOf(3.dp.toPx(), size.width)
             // (the playhead looks as it does on the timeline: the same whatever the accent)
             drawRect(K.Mark, androidx.compose.ui.geometry.Offset((x - line / 2).coerceIn(0f, size.width - line), 0f), androidx.compose.ui.geometry.Size(line, size.height))
-            val kw = 14.dp.toPx(); val kh = 8.dp.toPx(); val r = 7.dp.toPx()
+            val kw = minOf(14.dp.toPx(), size.width); val kh = 8.dp.toPx(); val r = 7.dp.toPx()
             val kx = (x - kw / 2).coerceIn(0f, size.width - kw)
             val knob = androidx.compose.ui.geometry.RoundRect(kx, 0f, kx + kw, kh,
                 bottomLeftCornerRadius = androidx.compose.ui.geometry.CornerRadius(r), bottomRightCornerRadius = androidx.compose.ui.geometry.CornerRadius(r))

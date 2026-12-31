@@ -66,7 +66,7 @@ class ImportFrameTest {
             androidx.compose.runtime.DisposableEffect(src) { onDispose { src.release() } }
             KlippTheme {
                 SourcePanel(media, Uri.parse("file:///portrait.mp4"), src, state,
-                    setMarks = { _, _ -> }, edit = { _, done -> done() }, onClose = {}, onFullscreen = { opened++ })
+                    setMarks = { _, _ -> true }, edit = { _, done -> done() }, onClose = {}, onFullscreen = { opened++ })
             }
         }
         rule.onNodeWithTag("source:picture").performTouchInput { doubleClick() }

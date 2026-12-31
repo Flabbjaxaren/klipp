@@ -4,6 +4,12 @@ import androidx.media3.common.GlTextureInfo
 import androidx.media3.effect.GlShaderProgram
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import se.gendut.klipp.engine.PausedPick
+import se.gendut.klipp.engine.TimeMap
+import se.gendut.klipp.engine.TauTrace
+import se.gendut.klipp.engine.CutTrace
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,6 +33,7 @@ class GridEffectFramesTest {
         val out = ArrayList<Pair<Int, Long>>()
         init {
             program.setInputListener(object : GlShaderProgram.InputListener {
+                override fun onFlush() { ready = 0 }
                 override fun onReadyToAcceptInputFrame() { ready++ }
                 override fun onInputFrameProcessed(inputTexture: GlTextureInfo) { processed += inputTexture.texId }
             })
@@ -136,5 +143,110 @@ class GridEffectFramesTest {
             assertTrue(ended && !outAfterEnd)
         }
     }
-}
 
+    private fun rateRig(pick: PausedPick? = null, map: TimeMap.Run? = null): Rig {
+        val effect = FrameRateEffect(fps = 25.0, startsUs = longArrayOf(80_000L), pick = pick, timeMap = map)
+        return Rig(effect.toGlShaderProgram(ctx, false))
+    }
+
+    @Test fun pausedPickHoldsFrameAtCutBoundaryAndStopsNextUntilFlush() {
+        val pick = PausedPick { }
+        pick.request(PausedPick.Request(gen = 1, slotUs = 80_000L, atSegmentStart = false))
+        val rig = rateRig(pick)
+        rig.program.flush()
+        rig.queue(1, 0L)               // före slotten: tappas av pick
+        rig.queue(2, 80_000L)          // klippgränsen
+        assertEquals(listOf(2 to 80_000L), rig.out)
+        rig.queue(3, 120_000L)
+        assertEquals(listOf(1, 2, 3), rig.processed)
+        assertEquals(0, rig.ready)
+        pick.clear()
+        rig.program.flush()
+        rig.queue(4, 120_000L)
+        assertEquals(listOf(2 to 80_000L, 4 to 120_000L), rig.out)
+        assertEquals(1, rig.ready)
+    }
+
+    @Test fun exactUsShowsDroppedFrameOnItsOwnTime() {
+        var result: PausedPick.Result? = null
+        val pick = PausedPick { result = it }
+        val first = 1_000_000L
+        val exact = first + 1_000L     // 25 fps: rutan är 40 000 µs, bilden sållas bort av regeln
+        pick.request(PausedPick.Request(gen = 1, slotUs = first, atSegmentStart = false, exactUs = exact))
+        val rig = rateRig(pick)
+        rig.program.flush()
+        rig.queue(1, first)
+        rig.queue(2, exact)
+        val found = result as? PausedPick.Result.Found
+        assertNotNull(found)
+        assertEquals(exact, found!!.frameUs)
+        assertEquals(listOf(2 to exact), rig.out)   // visas på sin egen tid
+    }
+
+    @Test fun prototypeRunWithoutMappingDropsFrameAndStaysInvalidAfterFlush() {
+        val run = TimeMap.Run("t", TimeMap.Decision(true, "prototype"))
+        val rig = rateRig(map = run)
+        val readyBefore = rig.ready
+        rig.queue(1, 0L)                       // ingen mapping
+        assertTrue(rig.out.isEmpty())
+        assertEquals(listOf(1), rig.processed) // texturen går tillbaka
+        assertEquals(readyBefore, rig.ready)   // -1 för queue, +1 för ny begäran
+        assertNotNull(run.invalid)
+        rig.queue(2, 40_000L)                  // varje följande bild släpps också
+        assertTrue(rig.out.isEmpty())
+        rig.program.flush()                    // flush gör inte körningen giltig igen
+        assertNotNull(run.invalid)
+        assertFalse(run.active)
+        rig.queue(3, 80_000L)
+        assertEquals(listOf(1, 2, 3), rig.processed)
+        assertTrue(rig.out.isEmpty())
+        assertEquals(1L, run.flushes)
+    }
+
+    @Test fun nonPrototypeDecisionPassesFramesUnchanged() {
+        val run = TimeMap.Run("n", TimeMap.Decision(false, "baseline"))
+        val rig = rateRig(map = run)
+        rig.queue(1, 0L)
+        assertEquals(listOf(1 to 0L), rig.out)
+        assertEquals(null, run.invalid)
+    }
+
+    @Test fun tracingOnDoesNotChangeOutputAndLogsDropAndEnd() {
+        fun run(): List<Pair<Int, Long>> {
+            val rig = rateRig()
+            listOf(0L, 1_000L, 40_000L).forEachIndexed { i, t -> rig.queue(i + 1, t) }
+            rig.program.signalEndOfCurrentInputStream()
+            return rig.out.toList()
+        }
+        val mode = CutTrace.mode
+        val cutBefore = CutTrace.on
+        val tauBefore = TauTrace.on
+        try {
+            TauTrace.stop()
+            CutTrace.configure(false, mode)
+            CutTrace.drain()
+            val plain = run()
+            TauTrace.start()
+            CutTrace.configure(true, mode)
+            assertEquals(plain, run())
+            val cut = CutTrace.drain()
+            assertTrue("rate end of the input stream" in cut)
+            assertTrue("in=1000 out=drop" in cut)
+            val map = TimeMap.Run("test", TimeMap.Decision(true, "prototype"))
+            val rig = rateRig(map = map)
+            map.put(0L, 0, 0L, 0, 0, 0L, 0L)
+            rig.queue(1, 0L)
+            rig.program.flush()
+            rig.queue(2, 40_000L)
+            assertEquals(listOf(1 to 0L), rig.out)
+            assertEquals(listOf(1, 2), rig.processed)
+            val lines = TauTrace.read(0, 1000).first
+            for (event in listOf("out=drop", "flush rule", "dropped: run invalid")) {
+                assertTrue(event, lines.any { event in it })
+            }
+        } finally {
+            if (!tauBefore) TauTrace.stop()
+            CutTrace.configure(cutBefore, mode)
+        }
+    }
+}

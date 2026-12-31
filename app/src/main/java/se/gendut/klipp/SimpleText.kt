@@ -106,16 +106,10 @@ private fun StyleCard(s: SimpleTitleStyle, on: Boolean, modifier: Modifier, onCl
 /** Adds the title being made: at the playhead for its length, or over the whole clip there. One undo step. */
 @Composable
 internal fun SimpleTitleAddButton(state: EditorState, backend: PropsBackend, onDone: () -> Unit) {
-    val haptics = rememberHaptics()
-    val d = state.titleDraft
     Row(Modifier.fillMaxWidth().background(K.Surface).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        BigButton(stringResource(R.string.simple_text_add), {
-            haptics.confirm()
-            val (at, secs) = d.simpleLength.span(state, state.playhead)
-            backend.addTitle(d.lines.joinToString("\n").trim('\n').ifBlank { Str.t(R.string.titleui_title) }, at, d.simpleStyle.look.encode(), secs) {
-                d.lines = emptyList()
-                onDone()
-            }
-        }, color = K.Primary, textColor = K.OnPrimary, modifier = Modifier.fillMaxWidth().testTag("title:add"))
+        TitleAddAction(state, backend, simple = true, onDone = onDone) { add ->
+            BigButton(stringResource(R.string.simple_text_add), add, color = K.Primary, textColor = K.OnPrimary,
+                modifier = Modifier.fillMaxWidth().testTag("title:add"))
+        }
     }
 }

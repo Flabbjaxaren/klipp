@@ -47,7 +47,8 @@ class K75RealSourceTest {
 
     private fun text(id: Int) = RuntimeEnvironment.getApplication().getString(id)
 
-    private fun panel(m: MediaInfo = movie, magnetic: Boolean = false) {
+    private fun panel(m: MediaInfo = movie, magnetic: Boolean = false, marksOk: Boolean = true) {
+        accepts = marksOk
         source = players.source()
         val connect: ((() -> Unit) -> Unit)? = if (magnetic) { done -> log += "connect"; done() } else null
         val replace: ((() -> Unit) -> Unit)? = if (magnetic) { done -> log += "replace"; done() } else null
@@ -55,7 +56,7 @@ class K75RealSourceTest {
             KlippTheme {
                 Column(Modifier.fillMaxSize()) {
                     SourcePanel(m, Uri.parse("file:///k75real-none"), source, EditorState(),
-                        setMarks = { a, b -> marks += a to b; log += "marks" },
+                        setMarks = { a, b -> marks += a to b; log += "marks"; accepts },
                         edit = { overwrite, done -> log += if (overwrite) "overwrite" else "insert"; done() },
                         onClose = { log += "close" }, connect = connect, replace = replace, onFullscreen = { log += "fullscreen" })
                 }
@@ -225,4 +226,26 @@ class K75RealSourceTest {
         rule.k75Step()
         assertEquals(1, stopped)
     }
+
+    private var accepts = true
+
+    private fun refusedThenRetried(magnetic: Boolean, edit: String, node: () -> androidx.compose.ui.test.SemanticsNodeInteraction) {
+        panel(magnetic = magnetic, marksOk = false)
+        node().performClick(); rule.waitForIdle()
+        assertEquals(listOf("marks"), log)          // no edit, no close
+        assertEquals(1, marks.size)
+        node().assertExists()                       // panel still open
+        accepts = true; log.clear()
+        node().performClick(); rule.waitForIdle()
+        assertEquals(listOf("marks", edit, "close"), log)
+    }
+
+    @Test fun refusedMarksStopInsert() =
+        refusedThenRetried(false, "insert") { rule.onNodeWithText(text(R.string.realmode_insert)) }
+    @Test fun refusedMarksStopOverwrite() =
+        refusedThenRetried(false, "overwrite") { rule.onNodeWithText(text(R.string.realmode_overwrite)) }
+    @Test fun refusedMarksStopConnect() =
+        refusedThenRetried(true, "connect") { rule.onNodeWithTag("source:connect") }
+    @Test fun refusedMarksStopReplace() =
+        refusedThenRetried(true, "replace") { rule.onNodeWithTag("source:replace") }
 }

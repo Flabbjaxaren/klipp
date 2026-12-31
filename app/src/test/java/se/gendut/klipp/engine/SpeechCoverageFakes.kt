@@ -26,7 +26,7 @@ import kotlin.coroutines.Continuation
  * phone's decoder. Everything above them (jobs, the project controller, Media3's reading, word placement) is the app's own.
  */
 internal object SpeechCoverageNative {
-    class Asked(val handle: Long, val pcm: FloatArray, val language: String, val maxLen: Int, val vad: String?, val dtw: List<Int>)
+    class Asked(val handle: Long, val pcm: FloatArray, val language: String, val maxLen: Int, val vad: String?, val dtw: List<Int>, val listener: Whisper.Listener?)
 
     const val HANDLE = 71L
 
@@ -99,7 +99,7 @@ internal class SpeechCoverageWhisper {
             handle: Long, pcm: FloatArray, language: String, threads: Int, maxLen: Int, prompt: String?, vadModel: String?,
             dtwStartMs: Int, dtwEndMs: Int, dtwStartCharMs: Int, dtwEndCharMs: Int, dtwRaw: Boolean, listener: Whisper.Listener?,
         ): ByteArray? {
-            val a = SpeechCoverageNative.Asked(handle, pcm, language, maxLen, vadModel, listOf(dtwStartMs, dtwEndMs, dtwStartCharMs, dtwEndCharMs))
+            val a = SpeechCoverageNative.Asked(handle, pcm, language, maxLen, vadModel, listOf(dtwStartMs, dtwEndMs, dtwStartCharMs, dtwEndCharMs), listener)
             SpeechCoverageNative.asked += a
             listener?.onProgress(50)
             return SpeechCoverageNative.transcribe(a)?.toByteArray()

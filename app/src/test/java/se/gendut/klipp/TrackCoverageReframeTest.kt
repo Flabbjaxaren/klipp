@@ -264,4 +264,96 @@ class TrackCoverageReframeTest {
         assertEquals(Str.t(R.string.reframe_done, s.keys().size), AutoReframe.message)
         assertAllClosed()
     }
+
+    @Test fun cancelledBeforeItsFirstDispatchItStillCleansUp() {
+        val s = on(StageClip(1))
+        start(s)
+        val old = requireNotNull(AutoReframe.job)
+        AutoReframe.cancel()
+        until("the cancelled job completes") { old.isCompleted }
+        assertNull(AutoReframe.target)
+        assertNull(AutoReframe.progress)
+        assertNull(AutoReframe.job)
+        assertEquals(Str.t(R.string.masktrack_canceled), AutoReframe.message)
+        assertEquals(listOf(Str.t(R.string.reframe_working)), said)
+        assertTrue(s.changed().isEmpty())
+    }
+
+    @Test fun aRefusalAfterCancelIsNotOverwritten() {
+        film { t -> listOf(box(walk(t), 0.5)) }
+        val s = on(StageClip(1), StageClip(2, item = 2, start = 2.0, hold = 0.5))
+        midway(s)
+        val old = AutoReframe.job!!
+        AutoReframe.cancel()
+        start(s, 2)
+        assertNull(AutoReframe.target)
+        assertNull(AutoReframe.progress)
+        Film.open.countDown()
+        until("the old one ends") { old.isCompleted && Film.codecs.get() == 0 }
+        assertEquals(Str.t(R.string.analysis_freeze_frame), AutoReframe.message)
+        assertEquals(2L, AutoReframe.messageFor)
+        assertTrue(s.changed().isEmpty())
+    }
+
+    @Test fun leavingAfterCancelSaysTheProjectWasLeft() {
+        film { t -> listOf(box(walk(t), 0.5)) }
+        val s = on(StageClip(1))
+        midway(s)
+        val old = AutoReframe.job!!
+        AutoReframe.cancel()
+        AutoReframe.leave()
+        Film.open.countDown()
+        until("it ends") { old.isCompleted && AutoReframe.target == null }
+        assertEquals(Str.t(R.string.analysis_left_project), AutoReframe.message)
+    }
+
+    @Test fun theWorkingCallbackCanCancelItsOwnJob() {
+        val s = on(StageClip(1))
+        var old: kotlinx.coroutines.Job? = null
+        AutoReframe.start(ctx, s.controller, 1) {
+            said += it
+            if (it == Str.t(R.string.reframe_working)) {
+                old = AutoReframe.job
+                AutoReframe.cancel()
+            }
+        }
+        val started = requireNotNull(old)
+        until("the job ends") { started.isCompleted }
+        assertNull(AutoReframe.target)
+        assertNull(AutoReframe.progress)
+        assertEquals(Str.t(R.string.masktrack_canceled), AutoReframe.message)
+        assertEquals(listOf(Str.t(R.string.reframe_working)), said)
+        assertTrue(s.changed().isEmpty())
+        assertAllClosed()
+    }
+
+    private fun quiet(s: TrackCoverageStage) { AutoReframe.start(ctx, s.controller, 1, null) }
+
+    @Test fun withoutNotifySuccessAndFailureStillEndTheJob() {
+        for (fail in listOf(false, true)) {
+            Film.reset()
+            film { t -> listOf(box(walk(t), 0.5)) }
+            if (fail) Film.failAt = 10
+            val s = on(StageClip(1))
+            quiet(s)
+            until("it ends") { AutoReframe.target == null }
+            val why = if (fail) Str.t(R.string.reframe_failed, "the decoder broke") else Str.t(R.string.reframe_done, s.keys().size)
+            assertEquals(why, AutoReframe.message)
+            if (fail) assertTrue("${s.changed()}", s.changed().isEmpty()) else s.assertFramed("quiet", 1, face = walk)
+            assertNull(AutoReframe.progress)
+        }
+    }
+
+    @Test fun withoutNotifyAChangedClipIsLeftAlone() {
+        film { t -> listOf(box(walk(t), 0.5)) }
+        val s = on(StageClip(1))
+        Film.gateAt = 30
+        quiet(s)
+        until("the gate") { Film.reached.count == 0L }
+        s.edit(StageClip(1, start = 1.0))
+        Film.open.countDown()
+        until("it ends") { AutoReframe.target == null }
+        assertEquals(Str.t(R.string.analysis_not_kept), AutoReframe.message)
+        assertTrue("${s.changed()}", s.changed().isEmpty())
+    }
 }

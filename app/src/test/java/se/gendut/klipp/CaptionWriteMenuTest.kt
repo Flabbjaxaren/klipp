@@ -71,7 +71,18 @@ class CaptionWriteMenuTest {
     /** Does to the captions what the engine does; [refuse]: nothing. */
     private class Backend(val st: EditorState) : PropsBackend by FakeProps().apply({ tracks = listOf(CaptionTrackUi(10, "Tal", 3, true), CaptionTrackUi(11, "Engelska", 1, true)) }) {
         val log = ArrayList<String>()
+        val swapReplies = ArrayList<(Boolean) -> Unit>()
+
+        override fun swapCaptionTexts(a: UiCaption, b: UiCaption, done: (Boolean) -> Unit) {
+            log += "swap ${a.id} ${b.id}"
+            swapReplies += done
+        }
         var refuse = false
+        var delay = false
+        val waiting = ArrayList<() -> Unit>()
+        override fun afterCaptionEdits(done: () -> Unit) {
+            if (delay) waiting += done else done()
+        }
         override fun splitCaption(id: Long, at: Float) { log += "split $id" }
         override fun mergeCaptions(id: Long, next: Long) {
             log += "merge $id $next"
@@ -621,4 +632,114 @@ class CaptionWriteMenuTest {
         assertNull(st.captionWrite.rename)
         assertTrue(st.log.isEmpty())
     }
+
+    private enum class Change { NONE, PROJECT, BACKEND }
+
+    private fun switchContext(st: EditorState, change: Change) {
+        when (change) {
+            Change.NONE -> Unit
+            Change.PROJECT -> {
+                st.captionWrite.showProject(st, "B")
+                st.captionWrite.showProject(st, "A")
+                openCaptionWrite(st, 1, keyboard = false)
+            }
+            Change.BACKEND -> st.props = Backend(st)
+        }
+    }
+
+    private fun delayed(): Pair<EditorState, Backend> {
+        val st = state()
+        val backend = st.props as Backend
+        backend.delay = true
+        st.captionWrite.showProject(st, "A")
+        return st to backend
+    }
+
+    private fun split(change: Change) {
+        val (st, old) = delayed()
+        openCaptionWrite(st, 1, keyboard = false)
+        st.playhead = 2f
+        splitInWrite(st, old, a, 2f)
+        switchContext(st, change)
+        st.playhead = 2f
+        st.captions = listOf(other, a.copy(end = 2f), b, c)
+        old.waiting.single().invoke()
+        assertEquals(if (change == Change.NONE) 1.96f else 2f, st.playhead, 1e-5f)
+    }
+
+    private fun refusedMerge(change: Change) {
+        val (st, old) = delayed()
+        old.refuse = true
+        openCaptionWrite(st, 2, keyboard = false)
+        st.playhead = 4f
+        mergeInWrite(st, old, a, b)
+        switchContext(st, change)
+        st.playhead = 4f
+        old.waiting.single().invoke()
+        assertEquals(if (change == Change.NONE) 2L else 1L, st.selectedCaption)
+        assertEquals(4f, st.playhead, 0f)
+    }
+
+    @Test fun delayedSplitFinishes() = split(Change.NONE)
+    @Test fun delayedSplitIgnoresNewVisit() = split(Change.PROJECT)
+    @Test fun delayedSplitIgnoresNewBackend() = split(Change.BACKEND)
+    @Test fun delayedRefusalRestoresSelection() = refusedMerge(Change.NONE)
+    @Test fun delayedRefusalIgnoresNewVisit() = refusedMerge(Change.PROJECT)
+    @Test fun delayedRefusalIgnoresNewBackend() = refusedMerge(Change.BACKEND)
+
+    private fun swapReply(
+        ok: Boolean,
+        expected: Long,
+        change: Change = Change.NONE,
+        mutate: (EditorState) -> Unit = {},
+    ) {
+        val st = state()
+        val backend = st.props as Backend
+        st.captionWrite.showProject(st, "A")
+        openCaptionWrite(st, 1, keyboard = false)
+        panel(st)
+
+        tap("captionWriteMore")
+        choose("captionSwap")
+        assertEquals(listOf("swap 1 2"), backend.log)
+        assertEquals(1, backend.swapReplies.size)
+
+        ui {
+            switchContext(st, change)
+            mutate(st)
+        }
+        val at = st.playhead
+        val running = st.playing
+        ui { backend.swapReplies.removeAt(0)(ok) }
+        if (expected != 2L) {
+            assertEquals(at, st.playhead, 0f)
+            assertEquals(running, st.playing)
+        }
+        assertEquals(expected, st.selectedCaption)
+    }
+
+    @Test fun swapReplyMovesToTarget() = swapReply(true, 2)
+    @Test fun swapRefusalStays() = swapReply(false, 1)
+    @Test fun swapReplyAfterBackendChangeStays() = swapReply(true, 1, Change.BACKEND)
+    @Test fun swapRefusalAfterBackendChangeStays() = swapReply(false, 1, Change.BACKEND)
+    @Test fun swapReplyAfterReturnVisitStays() = swapReply(true, 1, Change.PROJECT)
+    @Test fun swapRefusalAfterReturnVisitStays() = swapReply(false, 1, Change.PROJECT)
+
+    @Test fun swapReplyKeepsOtherSelection() =
+        swapReply(true, 3) { openCaptionWrite(it, 3, keyboard = false) }
+
+    @Test fun swapReplyWithRemovedTargetStays() =
+        swapReply(true, 1) { st -> st.captions = st.captions.filter { it.id != 2L } }
+
+    @Test fun swapReplyWithMovedTargetStays() =
+        swapReply(true, 1) { st ->
+            st.captions = st.captions.map { if (it.id == 2L) it.copy(track = 11) else it }
+        }
+    @Test fun swapReplyWithRetimedTargetStays() =
+        swapReply(true, 1) { st ->
+            st.captions = st.captions.map { if (it.id == 2L) it.copy(end = 6f) else it }
+        }
+
+    @Test fun swapReplyKeepsNewerSeek() = swapReply(true, 1) { it.playhead = 6f }
+    @Test fun swapReplyDoesNotStopPlayback() = swapReply(true, 1) { it.playing = true }
 }

@@ -120,13 +120,17 @@ data class ExportSettings(
         /** In saved settings: saved since 8 bits is the default, so Auto with H.264 is a choice (see [oldDefault]). */
         private const val CHOSEN = "bitsChosen"
 
+        // Old/imported settings can contain numeric strings. "NaN" passes coerceIn but cannot be saved again.
+        private fun JSONObject.bounded(key: String, max: Double): Double =
+            optDouble(key, 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, max) }
+
         fun fromJson(o: JSONObject?): ExportSettings {
             val d = ExportSettings()
             o ?: return d
             return ExportSettings(
-                o.optInt("h", 0).coerceIn(0, 8640), o.optDouble("fps", 0.0).coerceIn(0.0, 240.0),
-                o.optString("codec").takeIf { it in CODECS } ?: d.codec, o.optDouble("mbps", 0.0).toFloat().coerceIn(0f, 400f),
-                o.optBoolean("cbr", false), o.optDouble("key", 0.0).toFloat().coerceIn(0f, 10f), o.optBoolean("high", true),
+                o.optInt("h", 0).coerceIn(0, 8640), o.bounded("fps", 240.0),
+                o.optString("codec").takeIf { it in CODECS } ?: d.codec, o.bounded("mbps", 400.0).toFloat(),
+                o.optBoolean("cbr", false), o.bounded("key", 10.0).toFloat(), o.optBoolean("high", true),
                 o.optBoolean("hdr", false), o.optBoolean("audio", true), o.optInt("akbps", 192).coerceIn(32, 512),
                 o.optInt("sr", 0).coerceIn(0, 192_000), o.optBoolean("mono", false),
                 o.optInt("bits", d.bitDepth).let { if (it == 0 || it == 8 || it == 10) it else d.bitDepth },

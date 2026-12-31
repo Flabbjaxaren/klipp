@@ -44,7 +44,8 @@ class CaptionPlateColorTest {
         rule.setContent {
             KlippTheme {
                 Column {
-                    CaptionPlatePart(style) { v ->
+                    CaptionPlatePart(style) { change ->
+                        val v = change(style)
                         sets += v
                         style = style.copy(background = v["background"] as Boolean, backgroundColor = CaptionStyle.parseColor(v["backgroundColor"] as String?, style.backgroundColor))
                     }

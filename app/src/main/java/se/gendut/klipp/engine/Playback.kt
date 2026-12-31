@@ -1355,8 +1355,9 @@ class ProgramPlayback(private val context: Context) {
     @Volatile private var handoffListening = false
     /** The chain's finished frames are passed on only while one's picture is awaited ([ScrubHandoff.drawn]). */
     private var frameOwner: FrameRateEffect? = null
-    /** The request current when a frame is reported (taken on the player's thread, before the main thread's queue). */
-    @Volatile private var handoffRequest = 0
+    // A repick or a fallback keeps the same UI request but must wait for its own frames.
+    private class Attempt(val request: Int)
+    @Volatile private var handoffAttempt = Attempt(0)
     /**
      * The composition (and player) the frames come from: a new one with every setComposition and every new player – a
      * frame reported under an older one is never a receipt for a pick started for the new one.
@@ -1370,11 +1371,11 @@ class ProgramPlayback(private val context: Context) {
     private fun nowMs() = android.os.SystemClock.uptimeMillis()
     private val handoffTick = Runnable { if (handoff.tick(nowMs())) noteHandoff(); publishHandoff() }
 
-    private fun publishHandoff() {
+    private fun publishHandoff(newAttempt: Boolean = false) {
         val v = handoff.view
         if (v.phase == ScrubHandoff.Phase.CONFIRMED && handoffView.phase != ScrubHandoff.Phase.CONFIRMED) noteHandoff()
         handoffView = v
-        handoffRequest = v.request
+        if (newAttempt || handoffAttempt.request != v.request) handoffAttempt = Attempt(v.request)
         handoffListening = handoff.listening
         installReceipt()
         main.removeCallbacks(handoffTick)
@@ -1384,8 +1385,8 @@ class ProgramPlayback(private val context: Context) {
     /** The chain waits for the GPU and reports its frames only while a hand-over listens: the landing's, or the drag's. */
     private fun installReceipt() {
         frameOwner?.receipt = when {
-            handoff.awaitsDrawn -> receipt(handoff.view.request, compositionGen, playOriginUs)
-            awaitsDrag -> dragReceipt(compositionGen, playOriginUs)
+            handoff.awaitsDrawn -> receipt(handoffAttempt, compositionGen, playOriginUs, clockOwner)
+            awaitsDrag -> dragReceipt(dragGeneration, playOriginUs)
             else -> null
         }
     }
@@ -1397,13 +1398,30 @@ class ProgramPlayback(private val context: Context) {
         set(value) {
             if (field == value) return
             field = value
-            dragDrawn.clear()
+            resetDrag()
             installReceipt()
         }
-    private fun dragReceipt(composition: Int, origin: Long) =
+    private var dragGeneration = 0
+    private fun resetDrag() = synchronized(dragDrawn) {
+        dragGeneration++
+        dragDrawn.clear()
+    }
+    private fun dragReceipt(generation: Int, origin: Long) =
         androidx.media3.effect.KlippPrecision.FrameReceipt { pts, _, done ->
-            if (composition == compositionGen) dragDrawn.add(pts + origin, done)
+            synchronized(dragDrawn) {
+                if (generation == dragGeneration && awaitsDrag && !disposed) dragDrawn.add(pts + origin, done)
+            }
         }
+
+    private fun detachFrames() {
+        frameOwner?.receipt = null
+        frameOwner = null
+        resetDrag()
+        synchronized(MainFrames.released) {
+            activeClock = null
+            MainFrames.dropClock(clockOwner)
+        }
+    }
 
     private fun noteHandoff() = se.gendut.klipp.CrashReport.note(
         "scrub frame %s after %d ms (request %d)".format(java.util.Locale.ROOT, handoff.phase.name.lowercase(), nowMs() - handoffSince, handoff.request))
@@ -1413,6 +1431,7 @@ class ProgramPlayback(private val context: Context) {
      * [ScrubHandoff]). Returns its id.
      */
     fun scrubSeek(sec: Double): Int {
+        if (disposed) return handoffView.request
         endDrag()
         val paused = !wantsPlayback && cutFps > 0.0 && needsBasePick(sec)
         handoffSince = nowMs()
@@ -1438,28 +1457,38 @@ class ProgramPlayback(private val context: Context) {
     fun cancelHandoff() { handoff.cancel(); publishHandoff() }
 
     // Bind identity and time origin before the GL thread starts drawing.
-    private fun receipt(request: Int, composition: Int, origin: Long) =
+    private fun receipt(attempt: Attempt, composition: Int, origin: Long, owner: Any) =
         androidx.media3.effect.KlippPrecision.FrameReceipt { pts, present, done ->
             main.post {
-                if (!disposed && composition == compositionGen &&
-                    handoff.drawn(request, composition, pts + origin, present, done)) publishHandoff()
+                if (!disposed && owner === activeClock && composition == compositionGen && attempt === handoffAttempt &&
+                    handoff.drawn(attempt.request, composition, pts + origin, present, done)) publishHandoff()
             }
         }
 
     /** The main player's frames handed to its view: for the layers (MainFrames) and as the scrub's receipt. */
-    private val frameMetadata = object : androidx.media3.exoplayer.video.VideoFrameMetadataListener {
+    private var clockOwner = Any()
+    private var activeClock: Any? = null
+    private fun frameMetadata(owner: Any) = object : androidx.media3.exoplayer.video.VideoFrameMetadataListener {
         override fun onVideoFrameAboutToBeRendered(presentationTimeUs: Long, releaseTimeNs: Long, format: androidx.media3.common.Format, mediaFormat: android.media.MediaFormat?) {
-            MainFrames.released.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, mediaFormat)
-            if (!handoffListening) return
-            // (test builds: the player's frames not taken as receipts for a while – a player that doesn't show the scrub's frame)
-            if (se.gendut.klipp.BuildConfig.TEST_HOOKS && android.os.SystemClock.uptimeMillis() < blockReceiptsUntil) return
-            // (who it is for is taken now – the frame waits in the main thread's queue, and a new seek or composition can
-            // come meanwhile: then it is not that one's receipt)
-            val request = handoffRequest
-            val composition = compositionGen
+            // The old decoder may still be running until the surface has moved. Its timestamps
+            // must neither drive the new layers nor acknowledge a seek in the new player.
+            val attempt = handoffAttempt
+            val composition: Int
+            val t: Long
+            synchronized(MainFrames.released) {
+                if (activeClock !== owner) return
+                if (MainFrames.ownsClock(owner)) {
+                    MainFrames.released.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, mediaFormat)
+                }
+                if (!handoffListening) return
+                if (se.gendut.klipp.BuildConfig.TEST_HOOKS && android.os.SystemClock.uptimeMillis() < blockReceiptsUntil) return
+                composition = compositionGen
+                t = presentationTimeUs + playOriginUs
+            }
             val reported = System.nanoTime()
-            val t = presentationTimeUs + MainFrames.originUs
             main.post {
+                if (activeClock !== owner || compositionGen != composition || attempt !== handoffAttempt) return@post
+                val request = attempt.request
                 val ok = handoff.released(request, composition, t, releaseTimeNs, reported)
                 if (CutTrace.on) CutTrace.log("handoff", "frame t=$t release=${releaseTimeNs - reported} ns ahead req=$request comp=$composition → ${if (ok) "receipt" else "not this request's frame"} (${handoff.phase})")
                 if (ok) publishHandoff()
@@ -1476,6 +1505,26 @@ class ProgramPlayback(private val context: Context) {
      * on, an unfinished preview never covers it: a paused rebuild (a clip moved, a pre-render ready) blinked black.
      */
     var surfaceHeld by androidx.compose.runtime.mutableStateOf(false)
+        private set
+
+    // A monitor can be replaced while its player stays READY. A late disposal belongs only to its own surface.
+    private var monitorOwner: Any? = Any()
+    private var trackedSurface = true
+    internal fun monitorAttached(owner: Any, tracked: Boolean = true) {
+        if (disposed) return
+        monitorOwner = owner
+        trackedSurface = tracked
+        surfaceHeld = false
+        scheduleAssumption(player.playbackState)
+    }
+
+    internal fun monitorDetached(owner: Any) {
+        if (monitorOwner !== owner) return
+        monitorOwner = null
+        surfaceHeld = false
+        main.removeCallbacks(assumeShown)
+    }
+
     /**
      * Paused, built again for another grade alone (a film changed, an undo): the surface has this very place, and goes from
      * the grade before to the new one by itself. A still of the new grade in between was seen as a blink – the player tells
@@ -1517,20 +1566,46 @@ class ProgramPlayback(private val context: Context) {
             override fun run() {
                 if (deferredPlay !== this || disposed || owner !== player || generation != compositionGen || dead) return
                 cancelStart()
-                owner.play()
+                if (shownProject == mixToken()) owner.play()
             }
         }
         deferredPlay = task
         main.postDelayed(task, FIRST_FRAME_WAIT_MS)
     }
 
+    private var pendingReload: Runnable? = null
+
+    private fun cancelReload() {
+        pendingReload?.let { main.removeCallbacks(it) }
+        pendingReload = null
+    }
+
+    /** Finish cleanup before the callback, which may itself start a new player. */
+    private fun reportPlaybackFailure(message: String) {
+        cancelReload()
+        cancelStart()
+        player.pause()
+        onError(message)
+    }
+
     private fun reloadAfterError(position: Double, delayMs: Long = 0) {
         val failed = player
         val generation = compositionGen
-        main.postDelayed({
-            if (!disposed && failed === player && generation == compositionGen && dead)
-                reload(position)?.let { onError(Str.t(R.string.playback_error, it)) }
-        }, delayMs)
+        val task = object : Runnable {
+            override fun run() {
+                if (pendingReload !== this) return
+                pendingReload = null
+                if (disposed || failed !== player || generation != compositionGen || !dead) return
+                if (shownProject != mixToken()) {
+                    cancelStart()
+                    player.pause()
+                    return
+                }
+                reload(position)?.let { reportPlaybackFailure(Str.t(R.string.playback_error, it)) }
+            }
+        }
+        pendingReload = task
+        main.postDelayed(task, delayMs)
     }
     private val FIRST_FRAME_WAIT_MS = 1500L
 
@@ -1540,6 +1615,7 @@ class ProgramPlayback(private val context: Context) {
      * moves it, not the player's position a frame later.
      */
     fun pause(atSec: Double? = null) {
+        if (disposed) return
         Occlusion.clear()
         // (F68: where the sound paused – a start from anywhere else, or after a sound changed, is a new one: see [start])
         mixStarts.paused(atSec ?: positionSec(), mixPreview.liveChanges)
@@ -1547,8 +1623,23 @@ class ProgramPlayback(private val context: Context) {
         player.pause()
     }
 
-    /** If the phone never reports the first frame: assume it shows a while after the player became ready. */
-    private val assumeShown = Runnable { if (player.playbackState == androidx.media3.common.Player.STATE_READY) { frameShown = true; surfaceHeld = true; framesShown++ } }
+    private fun awaitingPicture() = !disposed && hasContent && !dead && monitorOwner != null &&
+        (!frameShown || (trackedSurface && !surfaceHeld))
+
+    private fun scheduleAssumption(state: Int) {
+        main.removeCallbacks(assumeShown)
+        if (state == androidx.media3.common.Player.STATE_READY && awaitingPicture())
+            main.postDelayed(assumeShown, FIRST_FRAME_WAIT_MS)
+    }
+
+    /** If the phone never reports the first frame, end the wait. Reattaching alone is not another frame. */
+    private val assumeShown = Runnable {
+        if (awaitingPicture() && player.playbackState == androidx.media3.common.Player.STATE_READY) {
+            if (!frameShown) framesShown++
+            frameShown = true
+            surfaceHeld = trackedSurface
+        }
+    }
 
     /** Diagnostics (the cut trace): what the sequence's own player does with its renderers around an item boundary. */
     private val traced = java.util.Collections.newSetFromMap(java.util.WeakHashMap<ExoPlayer, Boolean>())
@@ -1559,8 +1650,13 @@ class ProgramPlayback(private val context: Context) {
     }
 
     // must be created before the player below
-    private val listener = object : androidx.media3.common.Player.Listener {
+    private var listener: androidx.media3.common.Player.Listener = newListener()
+
+    private fun newListener(): androidx.media3.common.Player.Listener = object : androidx.media3.common.Player.Listener {
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            if (listener !== this || disposed || !hasContent) return
+            cancelReload()
+            main.removeCallbacks(assumeShown)
             lastKey = null // force a reload on the next play
             // Media3 1.11's CompositionPlayer never clears an error: it stays idle forever, and
             // prepare() or a new composition does not help (only one frame showed, then it stood still).
@@ -1603,18 +1699,19 @@ class ProgramPlayback(private val context: Context) {
                     onLutFallback()
                     reloadAfterError(pos)
                 }
-                PlayerErrorStep.TELL_DECODER -> onError(Str.t(R.string.playback_decoder_failed))
-                PlayerErrorStep.TELL -> onError(Str.t(R.string.playback_error, Reasons.short(error.cause?.message ?: error.errorCodeName)))
+                PlayerErrorStep.TELL_DECODER -> reportPlaybackFailure(Str.t(R.string.playback_decoder_failed))
+                PlayerErrorStep.TELL -> reportPlaybackFailure(Str.t(R.string.playback_error, Reasons.short(error.cause?.message ?: error.errorCodeName)))
             }
         }
 
         override fun onRenderedFirstFrame() {
+            if (listener !== this || disposed || dead || !hasContent || monitorOwner == null) return
             // While paused there is no moving clock to reset the fallback.
             // A successful frame separates two independent paused failures.
-            if (!wantsPlayback && !dead) timeoutRetried = false
+            if (!wantsPlayback) timeoutRetried = false
             renderedFirstFrame = true
             frameShown = true
-            surfaceHeld = true
+            surfaceHeld = trackedSurface
             framesShown++
             main.removeCallbacks(assumeShown)
             firstFrameAt = android.os.SystemClock.elapsedRealtime()
@@ -1623,6 +1720,7 @@ class ProgramPlayback(private val context: Context) {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (listener !== this || disposed) return
             CutTrace.log("isPlaying", "layer=main $isPlaying pos=${player.currentPosition}")
             if (isPlaying) { traceRenderers(); PlaybackMargin.begin() }
             else {
@@ -1636,15 +1734,14 @@ class ProgramPlayback(private val context: Context) {
         }
 
         override fun onPositionDiscontinuity(old: androidx.media3.common.Player.PositionInfo, new: androidx.media3.common.Player.PositionInfo, reason: Int) {
+            if (listener !== this || disposed) return
             CutTrace.log("discontinuity", "layer=main reason=$reason ${old.positionMs} -> ${new.positionMs}")
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (listener !== this || disposed) return
             CutTrace.log("state", "layer=main $playbackState pos=${player.currentPosition}")
-            if (playbackState == androidx.media3.common.Player.STATE_READY) {
-                main.removeCallbacks(assumeShown)
-                main.postDelayed(assumeShown, 1500)
-            }
+            scheduleAssumption(playbackState)
         }
     }
 
@@ -1667,10 +1764,19 @@ class ProgramPlayback(private val context: Context) {
 
     /** A new player instead of one that got an error; the program view and the layers follow along (Compose state). */
     private fun replacePlayer(reason: String) {
+        main.removeCallbacks(assumeShown)
+        frameShown = false
+        surfaceHeld = false
         val old = player
         val scrubbing = runCatching { old.isScrubbingModeEnabled }.getOrDefault(false)
+        val nextListener = newListener()
+        val nextOwner = Any()
+        val next = newPlayer(nextListener, nextOwner)
+        detachFrames()
+        clockOwner = nextOwner
         old.removeListener(listener)
-        player = newPlayer()
+        listener = nextListener
+        player = next
         if (scrubbing) runCatching { player.isScrubbingModeEnabled = true }
         dead = false
         se.gendut.klipp.CrashReport.note("playback: new player after $reason")
@@ -1680,7 +1786,7 @@ class ProgramPlayback(private val context: Context) {
     /** A timeout or runtime-check error has just been reloaded (once per sustained playback interval – not in a loop). */
     private var timeoutRetried = false
     internal fun onStableProgress() { timeoutRetried = false; lossRetry.reset() }
-    private var disposed = false
+    @Volatile private var disposed = false
     private val codecRetry = CodecRetry()
     private val lossRetry = CodecLoss.Retry()
     private val playsNow: () -> Boolean = { !disposed && wantsPlayback }
@@ -1782,7 +1888,11 @@ class ProgramPlayback(private val context: Context) {
      */
     var shownPlan by androidx.compose.runtime.mutableStateOf<LayerPlan?>(null)
         private set
-    private val routes = BlendRoutes()
+    // A copy can reuse every clip id. Bind the trial to the loaded snapshot, even if the
+    // monitor is still holding the previous picture until beforePictureChange lets it go.
+    private var routes = BlendRoutes()
+    private var snapshotToken: String? = null
+    private fun currentSnapshot() = lastSnapshot?.takeIf { mixToken() == snapshotToken }
     /** The clips the playing composition keeps as layers of their own in Normal too ([BlendRoutes]). */
     internal var planApart by androidx.compose.runtime.mutableStateOf<Set<Long>>(emptySet())
         private set
@@ -1806,7 +1916,7 @@ class ProgramPlayback(private val context: Context) {
      * now, behind its own picture, so the first press only changes how it is drawn (see [BlendRoutes.preparable]).
      */
     internal fun prepareBlend(id: Long?, positionSec: Double): String? {
-        if (disposed || !hasContent || wantsPlayback) return null
+        if (disposed || !hasContent || wantsPlayback || currentSnapshot() == null) return null
         if (id == null) {
             if (!routes.release()) return null
             blendsPrepared++
@@ -1821,7 +1931,7 @@ class ProgramPlayback(private val context: Context) {
     /** Would [prepareBlend] make clip [id] a layer (not one already, a photo, see [BlendRoutes.preparable])? Changes nothing. */
     internal fun blendPreparable(id: Long): Boolean {
         if (disposed || !hasContent || id in routes.apart) return false
-        val s = lastSnapshot ?: return false
+        val s = currentSnapshot() ?: return false
         val uriOf = lastUriOf ?: return false
         if (s.sequence?.video.orEmpty().flatMap { it.clips }.none { it.id == id && Stills.isStillFile(uriOf(it.item)) }) return false
         // (both as they play live: a ready render says nothing of the players)
@@ -1839,6 +1949,7 @@ class ProgramPlayback(private val context: Context) {
     private var shownFiles: Map<Long, String?>? = null
     /** The project load ([mixToken]) the player was last updated for: ids, files and times can be alike in a copied project. */
     private var shownProject: String? = null
+    internal val sameProjectAsShown get() = snapshotToken == shownProject
     /** The [LutStore.generation] the shown frame was drawn under: another LUT under a name in use needs a new frame. */
     private var shownLuts = -1
     var onLutFallback: () -> Unit = {}
@@ -1850,7 +1961,7 @@ class ProgramPlayback(private val context: Context) {
     /** The clips that read the node cache in the latest composition. */
     private var cacheUsage = ""
 
-    private fun newPlayer(): CompositionPlayer {
+    private fun newPlayer(listener: androidx.media3.common.Player.Listener = this.listener, owner: Any = clockOwner): CompositionPlayer {
         // one renderer across the items (see LiveCuts; diagnostics: the file diag/prewarm in the app's external files brings
         // back Media3's prewarming, for comparison)
         LiveCuts.oneRenderer = !java.io.File(context.getExternalFilesDir(null), "diag/prewarm").exists()
@@ -1867,7 +1978,7 @@ class ProgramPlayback(private val context: Context) {
             .setImageDecoderFactory(HoldDecoders.ImageFactory(context))
             // (F68: the continuous mix's `klippmix://` item; Media3's own default for everything else)
             .setMediaSourceFactory(se.gendut.klipp.engine.mix.MixSourceFactory(context))
-            .build().also { it.addListener(listener); it.volume = if (recordingMute) 0f else liveGain; it.setVideoFrameMetadataListener(frameMetadata) }
+            .build().also { it.addListener(listener); it.volume = if (recordingMute) 0f else liveGain; it.setVideoFrameMetadataListener(frameMetadata(owner)) }
     }
 
     /** The player's position, so the time interpretation can be calibrated should Media3 change time base. */
@@ -1891,6 +2002,9 @@ class ProgramPlayback(private val context: Context) {
     internal var beforePictureChange: ((LayerPlan, Boolean) -> Boolean)? = null
     internal fun pictureReady(drawn: Boolean) = !videoExpected || (drawn && renderedFirstFrame && frameShown && !picking)
     /** The composition playing now has drawn a frame: the surface no longer holds the one before's. */
+    internal val canCopyMonitor get() = !disposed && hasContent && sameProjectAsShown &&
+        currentSnapshot() != null && compositionDrawn
+    internal val canCopyFrame get() = videoExpected && canCopyMonitor
     internal val compositionDrawn get() = !videoExpected || (renderedFirstFrame && frameShown)
     internal val pictureGeneration get() = compositionGen
     /** The player runs again after a change made while playing (a paused one, or one with nothing to play, always does). */
@@ -1903,6 +2017,12 @@ class ProgramPlayback(private val context: Context) {
     }
 
     fun update(s: Snapshot, uriOf: (Long) -> Uri?, positionSec: Double, force: Boolean = false): String? {
+        if (disposed) return null
+        val project = mixToken()
+        if (project != snapshotToken) {
+            routes = BlendRoutes()
+            snapshotToken = project
+        }
         lastSnapshot = s
         cutFps = s.fps
         endSec = s.playable().sequence?.duration ?: 0.0
@@ -1936,7 +2056,6 @@ class ProgramPlayback(private val context: Context) {
         apart = plans.apart
         // (before the change can be put off below: a wait for the file or project before is over in any case)
         val files = s.sequence?.video.orEmpty().flatMap { it.clips }.map { it.item }.distinct().associateWith { id -> uriOf(id)?.let { ScrubFrames.keyOf(it) } }
-        val project = mixToken()
         val sameSource = files == shownFiles && project == shownProject
         if (!sameSource) surfaceWaits = false
         if (plans.play != null && beforePictureChange?.invoke(plans.play, force) == true) return null
@@ -1944,7 +2063,7 @@ class ProgramPlayback(private val context: Context) {
         renderUpper = plans.planned?.plan?.layers.orEmpty().dropLast(1)
         renderChunks = chunks
         // (F68, test builds: the preview's continuous mix when its order is ready, the old path – and why – until then)
-        val mix = mixPreview.update(s, uriOf, mixToken(), master, masterBoostDb)
+        val mix = mixPreview.update(s, uriOf, project, master, masterBoostDb)
         // (asked at each start: a freeze frame's video may be made only after this)
         edges = { CutSeek.edgesOf(s, plans.play?.layers?.lastOrNull(), audio = mix?.uri == null) { g ->
             // (not measured with one renderer: a freeze frame shown as an image until its video is made; and Media3's own
@@ -1968,7 +2087,7 @@ class ProgramPlayback(private val context: Context) {
         // read once, before: one raised while they are published is told by the next refresh, not taken as shown)
         val lutGen = LutStore.generation
         LiveGrades.publish(grades)
-        if (!force && key == lastKey && hasContent) {
+        if (!force && key == lastKey && hasContent && project == shownProject) {
             // same structure: the chains get the engine's current parameter values (undo, released controls …)
             fx.sync(s.sequence?.audio?.flatMap { it.clips }.orEmpty(), s.sequence?.audio.orEmpty())
             // changed grade: a new frame is enough (if it is already playing the change shows directly). A seek to
@@ -2011,9 +2130,11 @@ class ProgramPlayback(private val context: Context) {
             se.gendut.klipp.CrashReport.note("playback could not be built: $buildProblem\n${it.stackTraceToString().take(1500)}")
             return buildProblem
         }
+        cancelReload()
+        main.removeCallbacks(assumeShown)
         if (built == null) {
+            detachFrames()
             cancelHandoff()
-            frameOwner = null
             freeOld()
             timeRun = null
             val clips = s.sequence?.video?.flatMap { it.clips }?.filter { it.text == null }.orEmpty()
@@ -2021,21 +2142,27 @@ class ProgramPlayback(private val context: Context) {
             buildProblem = if (clips.isEmpty()) null else Str.p(R.plurals.playback_clips_missing_file, clips.size, clips.size, missing)
             se.gendut.klipp.CrashReport.note("playback empty: ${buildProblem ?: "no clips"}")
             cancelStart()
+            // The drained player may still deliver callbacks after this timeline is filled again.
+            if (hasContent) dead = true
             hasContent = false
+            frameShown = false
+            surfaceHeld = false
             surfaceWaits = false
             lastKey = key
             planGrades = grades
             planApart = plans.apart
             shownPlan = null
+            // Media3 stop retains playWhenReady. A future timeline has no pending Play.
+            player.pause()
             player.stop()
             return null
         }
         var handed = false
         return try {
-            val wasPlaying = wantsPlayback
+            val wasPlaying = wantsPlayback && shownProject == project
             cancelStart()
-            main.removeCallbacks(assumeShown)
             if (dead) replacePlayer(if (lastError == null) "a player standing still" else "error ($lastError)")
+            else if (shownProject != project && (shownProject != null || hasContent)) replacePlayer("project change")
             if (player.playWhenReady) player.pause()
             videoExpected = built.hasVideo
             renderedRanges = built.plan?.rendered.orEmpty()
@@ -2045,10 +2172,6 @@ class ProgramPlayback(private val context: Context) {
             frameShown = false
             surfaceWaits = false
             hint(positionSec)
-            playOriginUs = Math.round((built.plan?.origin ?: 0.0) * 1e6)
-            MainFrames.released.clear()
-            MainFrames.originUs = playOriginUs
-            MainFrames.clipTime = times.firstOrNull()
             pick.clear(); pausedSec = null; picking = false
             // the mix at the project's sample rate: Media3 took the first input's, a gap's silence at 44.1 kHz whenever a
             // track began with one – every clip was resampled to it, the output back to the phone's 48 kHz, and the
@@ -2061,8 +2184,13 @@ class ProgramPlayback(private val context: Context) {
                 else s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48_000
             frameOwner?.receipt = null
             frameOwner = built.frameOwner
-            compositionGen++
-            dragDrawn.clear()
+            synchronized(MainFrames.released) {
+                compositionGen++
+                playOriginUs = Math.round((built.plan?.origin ?: 0.0) * 1e6)
+                activeClock = clockOwner
+                MainFrames.startClock(clockOwner, playOriginUs, times.firstOrNull())
+            }
+            resetDrag()
             installReceipt()
             // (test builds' prototype: the run of what plays now – made invalid, playback is paused and built again once)
             timeRun = built.run
@@ -2105,15 +2233,22 @@ class ProgramPlayback(private val context: Context) {
     }
 
     /** Rebuilds only if something affecting playback changed (look, grades, master). */
-    fun refresh(positionSec: Double): String? {
-        val s = lastSnapshot ?: return null
+    fun refresh(positionSec: Double): String? = rebuild(positionSec, force = false)
+
+    private fun rebuild(positionSec: Double, force: Boolean): String? {
+        if (disposed) return null
+        val s = currentSnapshot() ?: run {
+            surfaceWaits = false
+            return null
+        }
         val u = lastUriOf ?: return null
-        return update(s, u, positionSec)
+        return update(s, u, positionSec, force)
     }
 
     private var attached = false
     /** The video surface has been attached (the program view is shown). The first time no reload is needed. */
     fun onSurfaceAttached(positionSec: Double) {
+        if (disposed) return
         if (!attached) { attached = true; if (hasContent) return }
         reload(positionSec)
     }
@@ -2192,11 +2327,7 @@ class ProgramPlayback(private val context: Context) {
     }
 
     /** Reloads with the latest timeline (e.g. when the video surface is attached again). */
-    fun reload(positionSec: Double): String? {
-        val s = lastSnapshot ?: return null
-        val u = lastUriOf ?: return null
-        return update(s, u, positionSec, force = true)
-    }
+    fun reload(positionSec: Double): String? = rebuild(positionSec, force = true)
 
     /** Start playback robustly: reloads after errors, wakes the player from the idle and ended states. */
     /**
@@ -2219,10 +2350,12 @@ class ProgramPlayback(private val context: Context) {
      * old size and shifted, until the player renders a new one).
      */
     fun redraw() {
+        if (disposed) return
         if (hasContent && !player.isPlaying) nudge()
     }
 
     fun start(positionSec: Double): String? {
+        if (disposed) return null
         Occlusion.clear()
         coveredCuts?.resetBackdrop()
         codecRetry.reset()
@@ -2298,6 +2431,7 @@ class ProgramPlayback(private val context: Context) {
      * mix; playing, this seek is); false: the playhead set where playback paused, no new place.
      */
     fun seek(sec: Double, moves: Boolean = true) {
+        if (disposed) return
         Occlusion.clear()
         coveredCuts?.resetBackdrop()
         if (!hasContent) return
@@ -2378,7 +2512,8 @@ class ProgramPlayback(private val context: Context) {
         }
         pauseGen++
         // the scrub's request waits for this pick's frame (the same place chosen again – a rebuild – carries it on)
-        handoff.pickStarted(pauseGen, slotUsOf(sec), nowMs(), compositionGen); publishHandoff()
+        handoff.pickStarted(pauseGen, slotUsOf(sec), nowMs(), compositionGen)
+        publishHandoff(newAttempt = true)
         pausedSec = sec
         picking = true
         pausedAttempt = 0
@@ -2452,7 +2587,7 @@ class ProgramPlayback(private val context: Context) {
         pausedSec = null
         picking = false
         surfaceWaits = false
-        handoff.pickFailed(pauseGen, nowMs()); publishHandoff()
+        publishHandoff(newAttempt = handoff.pickFailed(pauseGen, nowMs()))
         se.gendut.klipp.CrashReport.note("paused frame at %.3f s: %s – the first frame at the playhead instead".format(java.util.Locale.ROOT, sec, why))
         // (a seek to where the player stands is ignored – the frames of the scan before would come through)
         val ms = seekMs(sec)
@@ -2463,11 +2598,14 @@ class ProgramPlayback(private val context: Context) {
     val positionSec: Double get() = positionSec()
 
     fun release() {
+        if (disposed) return
         disposed = true
+        monitorOwner = null
+        detachFrames()
         cancelHandoff()
-        frameOwner = null
         main.removeCallbacks(handoffTick)
         main.removeCallbacks(assumeShown)
+        cancelReload()
         cancelStart()
         main.removeCallbacks(pickTimeout)
         pick.clear()
@@ -2605,7 +2743,7 @@ object Exporter {
             // (off the main thread – the export's job runs on it: gigabytes copied and hashed there froze the whole app, its
             // Cancel too, until Android offered to close it)
             withContext(Dispatchers.IO) {
-                ExportSources.freeze(context, reads, known + reads.associateWith { SourceIds.gen(it) }, "job" + System.nanoTime()) { ExportJobs.checking(it) }.also { copied = it }
+                ExportSources.freeze(context, reads, ExportSources.expectedGenerations(known, reads), "job" + System.nanoTime()) { ExportJobs.checking(it) }.also { copied = it }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             // (cancelled just as the last copy was done: they have no export to delete them)
@@ -3099,92 +3237,133 @@ object Exporter {
         // Cache renders can use a different input resolution and have their own progress.
         if (note) prepareFilm(context, comp, expect, onFilmProgress)
         val software = java.util.concurrent.atomic.AtomicBoolean()
+        var progressFailed = false
         // ([sdFps]: null = the ordinary encoder)
         suspend fun encode(comp: Composition, calm: Boolean, sdFps: Double? = null): Result<Unit> = withContext(Dispatchers.Main) {
-            suspendCancellableCoroutine { cont ->
-                // Snapdragon: the encoding threads on the big cores while the job runs (see Perf.Boost)
-                val boost = Perf.Boost(context)
-                var fellBack = false
-                val transformer = Transformer.Builder(context)
-                    .setAssetLoaderFactory(Perf.assetLoaderFactory(context))
-                    .setVideoMimeType(st.codec)
-                    .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                    .setEncoderFactory(encoderFactory(context, st, tenBit, calm, outputFps).let { if (st.hlg) HlgEncoders(it) else if (oneColor) OneColorEncoders(it) else SdEncoder.prefer(it, st, tenBit, sdFps, software) })
-                    // Dolby Vision through Android's muxer, which writes the Dolby Vision configuration (profile 8.4,
-                    // level) into the MP4 – Media3's own muxer leaves it out
-                    .apply { if (st.codec == MimeTypes.VIDEO_DOLBY_VISION) setMuxerFactory(androidx.media3.transformer.FrameworkMuxer.Factory()) }
-                    // floating point in the whole chain; with 10-bit an RGBA_1010102 surface into the encoder – or a failed
-                    // attempt (8 bits into a 10-bit file would be said to be 10; the 8-bit attempt after it says what it is)
-                    .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(tenBit, requireTenBit = st.hlg || tenBit))
-                    .addListener(object : Transformer.Listener {
-                        // keeping HDR: Media3 falls back to tone mapping when no encoder takes the transfer – a file the
-                        // user didn't choose, with titles placed for HDR. Refused: stopped, nothing saved (review of 519;
-                        // the plan checks the encoder first, this is what a phone answering otherwise gets)
-                        override fun onFallbackApplied(composition: Composition, original: androidx.media3.transformer.TransformationRequest, fallback: androidx.media3.transformer.TransformationRequest) {
-                            if (original.hdrMode != Composition.HDR_MODE_KEEP_HDR || fallback.hdrMode == Composition.HDR_MODE_KEEP_HDR) return
-                            se.gendut.klipp.CrashReport.note("export: Media3 fell back from keeping HDR (mode ${fallback.hdrMode}) – stopped")
-                            // (stopped by the progress poll below, as the test build's encoder failure is)
-                            fellBack = true
-                        }
+            // Cancellation can originate on any thread. Keep Transformer and Boost cleanup
+            // in the same main-thread scope as start, including a synchronous start failure.
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            var poll: Runnable? = null
+            var active: Transformer? = null
+            var boost: Perf.Boost? = null
+            try {
+                boost = Perf.Boost(context)
+                val result = suspendCancellableCoroutine<Result<ExportResult>> { cont ->
+                    var fellBack = false
+                    val transformer = Transformer.Builder(context)
+                        .setAssetLoaderFactory(Perf.assetLoaderFactory(context))
+                        .setVideoMimeType(st.codec)
+                        .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                        .setEncoderFactory(encoderFactory(context, st, tenBit, calm, outputFps).let { if (st.hlg) HlgEncoders(it) else if (oneColor) OneColorEncoders(it) else SdEncoder.prefer(it, st, tenBit, sdFps, software) })
+                        // Dolby Vision through Android's muxer, which writes the Dolby Vision configuration (profile 8.4,
+                        // level) into the MP4 – Media3's own muxer leaves it out
+                        .apply { if (st.codec == MimeTypes.VIDEO_DOLBY_VISION) setMuxerFactory(androidx.media3.transformer.FrameworkMuxer.Factory()) }
+                        // floating point in the whole chain; with 10-bit an RGBA_1010102 surface into the encoder – or a failed
+                        // attempt (8 bits into a 10-bit file would be said to be 10; the 8-bit attempt after it says what it is)
+                        .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(tenBit, requireTenBit = st.hlg || tenBit))
+                        .addListener(object : Transformer.Listener {
+                            // keeping HDR: Media3 falls back to tone mapping when no encoder takes the transfer – a file the
+                            // user didn't choose, with titles placed for HDR. Refused: stopped, nothing saved (review of 519;
+                            // the plan checks the encoder first, this is what a phone answering otherwise gets)
+                            override fun onFallbackApplied(composition: Composition, original: androidx.media3.transformer.TransformationRequest, fallback: androidx.media3.transformer.TransformationRequest) {
+                                if (original.hdrMode != Composition.HDR_MODE_KEEP_HDR || fallback.hdrMode == Composition.HDR_MODE_KEEP_HDR) return
+                                se.gendut.klipp.CrashReport.note("export: Media3 fell back from keeping HDR (mode ${fallback.hdrMode}) – stopped")
+                                // (stopped by the progress poll below, as the test build's encoder failure is)
+                                fellBack = true
+                            }
 
-                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                            boost.close()
-                            // (a short export can end before the poll saw the fallback: still refused, the file not saved)
-                            if (fellBack) { if (cont.isActive) cont.resume(Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_fallback)))); return }
-                            // what the file actually became (the encoder's choice when it cannot do exactly what was requested)
-                            val r = exportResult
-                            if (note) lastResult = shownSize(expect, r.width, r.height).let { (w, h) -> "${w}×$h" } + (if (r.averageVideoBitrate > 0) " · ${rateText(r.averageVideoBitrate)}" else "") +
-                                (sizeMismatch(expect, r.width, r.height)?.let { " · $it" } ?: "")
-                            if (note) se.gendut.klipp.CrashReport.note("export done: ${r.width}×${r.height}, requested ${"%.1f".format(st.bitrateMbps)} Mbit/s, got ${"%.1f".format(r.averageVideoBitrate / 1e6)} Mbit/s, ${r.videoEncoderName} ${st.codec.substringAfter('/')}${if (tenBit) " 10-bit" else ""}")
-                            if (cont.isActive) cont.resume(Result.success(Unit))
-                        }
+                            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                active = null
+                                if (!cont.isActive) return
+                                // A short export can finish before the poll observes the fallback.
+                                if (fellBack) cont.resume(Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_fallback))))
+                                else cont.resume(Result.success(exportResult))
+                            }
 
-                        override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                            boost.close()
-                            if (cont.isActive) cont.resume(Result.failure(exportException))
-                        }
-                    })
-                    .build()
-                transformer.start(comp, out.absolutePath)
-                cont.invokeOnCancellation { transformer.cancel(); boost.close() }
-                // the progress
-                val holder = ProgressHolder()
-                val handler = android.os.Handler(android.os.Looper.getMainLooper())
-                val poll = object : Runnable {
-                    override fun run() {
-                        if (!cont.isActive) return
-                        // (Media3 fell back from keeping HDR: stopped, nothing saved – see onFallbackApplied)
-                        if (fellBack) {
-                            transformer.cancel(); boost.close()
-                            cont.resume(Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_fallback))))
-                            return
-                        }
-                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                            // (the test build's encoder failure: Transformer stopped and the export failed, as onError does)
-                            if (note && ExportTestPoints.takeFailure(holder.progress)) {
-                                transformer.cancel(); boost.close()
-                                cont.resume(Result.failure(IllegalStateException("test point: the encoder failed")))
+                            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                                active = null
+                                if (cont.isActive) cont.resume(Result.failure(exportException))
+                            }
+                        })
+                        .build()
+                    active = transformer
+                    // A cancelled attempt can end before its loss diagnostic was collected.
+                    androidx.media3.transformer.KlippLastFrame.takeLost()
+                    transformer.start(comp, out.absolutePath)
+                    val holder = ProgressHolder()
+                    val progress = object : Runnable {
+                        override fun run() {
+                            if (!cont.isActive) return
+                            if (fellBack) {
+                                cont.resume(Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_fallback))))
                                 return
                             }
-                            onProgress(holder.progress)
+                            try {
+                                if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                                    if (note && ExportTestPoints.takeFailure(holder.progress)) {
+                                        cont.resume(Result.failure(IllegalStateException("test point: the encoder failed")))
+                                        return
+                                    }
+                                    onProgress(holder.progress)
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                cont.cancel(e)
+                                return
+                            } catch (e: Exception) {
+                                progressFailed = true
+                                if (cont.isActive) cont.resume(Result.failure(e))
+                                return
+                            }
+                            if (cont.isActive) handler.postDelayed(this, 200)
                         }
-                        handler.postDelayed(this, 200)
                     }
+                    poll = progress
+                    handler.post(progress)
                 }
-                handler.post(poll)
+                ensureActive()
+                result.map { r ->
+                    // what the file actually became (the encoder's choice when it cannot do exactly what was requested)
+                    if (note) lastResult = shownSize(expect, r.width, r.height).let { (w, h) -> "${w}×$h" } + (if (r.averageVideoBitrate > 0) " · ${rateText(r.averageVideoBitrate)}" else "") +
+                        (sizeMismatch(expect, r.width, r.height)?.let { " · $it" } ?: "")
+                    if (note) se.gendut.klipp.CrashReport.note("export done: ${r.width}×${r.height}, requested ${"%.1f".format(st.bitrateMbps)} Mbit/s, got ${"%.1f".format(r.averageVideoBitrate / 1e6)} Mbit/s, ${r.videoEncoderName} ${st.codec.substringAfter('/')}${if (tenBit) " 10-bit" else ""}")
+                    Unit
+                }
+            } finally {
+                poll?.let { handler.removeCallbacks(it) }
+                try {
+                    active?.cancel()
+                } catch (e: Exception) {
+                    se.gendut.klipp.CrashReport.note("export cancel failed: $e")
+                } finally {
+                    boost?.close()
+                }
             }
         }
         var first = encode(comp, calm, finalFps)
+        if (progressFailed) return first
         // The software encoder (SdEncoder) failed on the way: the ordinary one makes the file, with its own retry below.
         if (software.get() && SdEncoder.retryOrdinary(first.exceptionOrNull())) {
             androidx.media3.transformer.KlippLastFrame.takeLost() // (of the file thrown away)
             se.gendut.klipp.CrashReport.note("export 480p: ${SdEncoder.NAME} failed (${causesOf(first.exceptionOrNull())}) – again with the ordinary encoder")
-            if (!withContext(Dispatchers.IO) { !out.exists() || out.delete() }) return first
+            if (!discardForRetry(out)) return first
             kotlinx.coroutines.delay(250)
             val fresh = (if (rebuild != null) rebuild() else comp) ?: return first
             if (rebuild != null) prepareFilm(context, fresh, expect, onFilmProgress)
             first = encode(fresh, calm)
+            if (progressFailed) return first
         }
+        return retryMissingFrames(first, note, out) {
+            val fresh = (if (rebuild != null) rebuild() else comp) ?: return@retryMissingFrames null
+            if (rebuild != null) prepareFilm(context, fresh, expect, onFilmProgress)
+            encode(fresh, calm = true)
+        }
+    }
+
+    private suspend fun discardForRetry(out: File) = withContext(Dispatchers.IO) { !out.exists() || out.delete() }
+
+    private suspend fun retryMissingFrames(
+        first: Result<Unit>, note: Boolean, out: File, retry: suspend () -> Result<Unit>?,
+    ): Result<Unit> {
         // The encoder can silently lose output during a process suspension.
         // Retry only that failure, before publishing, with the same picture settings – but at the encoder's ordinary pace:
         // asked for its highest (840 frames/s on the S21 Ultra) it lost a frame again in the second try as well.
@@ -3193,11 +3372,9 @@ object Exporter {
         val loss = first.exceptionOrNull()?.cause as? androidx.media3.transformer.ExportException.MissingVideoFrames
             ?: return first
         se.gendut.klipp.CrashReport.note("export: ${loss.message} – discarding incomplete file")
-        if (!note || !withContext(Dispatchers.IO) { !out.exists() || out.delete() }) return first
+        if (!note || !discardForRetry(out)) return first
         kotlinx.coroutines.delay(250)
-        val fresh = (if (rebuild != null) rebuild() else comp) ?: return first
-        if (rebuild != null) prepareFilm(context, fresh, expect, onFilmProgress)
-        val second = encode(fresh, calm = true)
+        val second = retry() ?: return first
         androidx.media3.transformer.KlippLastFrame.takeLost().let { if (it > 0) se.gendut.klipp.CrashReport.note("the encoder left out the last frame ($it) – the file ends one frame earlier") }
         if (second.exceptionOrNull()?.cause is androidx.media3.transformer.ExportException.MissingVideoFrames) {
             withContext(Dispatchers.IO) { out.delete() }
@@ -3317,6 +3494,24 @@ object MainFrames {
     internal val released = se.gendut.klipp.ReleasedFrames(kind = "mainreleased")
     @Volatile var originUs = 0L
     internal var clipTime: TimeBase? = null
+    // A token, never the player or its context. One player can serve several compositions.
+    @Volatile private var owner: Any? = null
+    internal fun ownsClock(token: Any) = owner === token
+    internal fun startClock(token: Any, origin: Long, time: TimeBase?) = synchronized(released) {
+        released.clear()
+        originUs = origin
+        clipTime = time
+        owner = token
+    }
+    internal fun dropClock(token: Any) = synchronized(released) {
+        if (ownsClock(token)) {
+            owner = null
+            released.clear()
+            originUs = 0L
+            clipTime = null
+        }
+    }
+
     /**
      * The main player's HDR mode (Composition.HDR_MODE_*, its tone mapping after a failed first path included): a film
      * clip's paused HDR still is read through the chain tone-mapped the same way ([se.gendut.klipp.Frames.loadDeep]).

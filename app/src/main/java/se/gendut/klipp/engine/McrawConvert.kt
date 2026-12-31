@@ -400,11 +400,19 @@ object McrawConvert {
                                 muxer.start()
                             }
                             i >= 0 -> {
-                                val ob = codec.getOutputBuffer(i)!!
+                                check(info2.flags and MediaCodec.BUFFER_FLAG_PARTIAL_FRAME == 0) { "the encoder gave a partial frame" }
                                 if (info2.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info2.size = 0
-                                if (info2.size > 0 && track >= 0) { ob.position(info2.offset); ob.limit(info2.offset + info2.size); muxer.writeSampleData(track, ob, info2); outFrames++; lastVideoUs = maxOf(lastVideoUs, info2.presentationTimeUs) }
+                                if (info2.size > 0 && track >= 0) {
+                                    val ob = checkNotNull(codec.getOutputBuffer(i)) { "the encoder gave no buffer for a picture" }
+                                    ob.position(info2.offset); ob.limit(info2.offset + info2.size)
+                                    muxer.writeSampleData(track, ob, info2); outFrames++
+                                    lastVideoUs = maxOf(lastVideoUs, info2.presentationTimeUs)
+                                }
                                 codec.releaseOutputBuffer(i, false)
-                                if (info2.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+                                if (info2.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                                    check(end) { "the encoder ended its stream early, after $outFrames frames" }
+                                    return
+                                }
                             }
                         }
                     }
@@ -454,6 +462,8 @@ object McrawConvert {
                 job.call("video encoder: signalEndOfInputStream()") { codec.signalEndOfInputStream() }?.let { throw it }
                 job.step("video encoder: its last frames")
                 drain(true)
+                // Count only frames submitted to the encoder. Unreadable source frames are handled separately.
+                check(outFrames == encoded) { "the encoder stopped after $outFrames of $encoded frames" }
                 line("end of stream: ${ms(System.nanoTime() - tEnd)} ms")
                 // (each a call of its own: one that hangs leaves the develop stuck there, nothing let go under it; a stop
                 // that throws still has its release)
@@ -614,6 +624,7 @@ object McrawConvert {
                 input = { ii ->
                     val ib = codec.getInputBuffer(ii)!!.order(ByteOrder.LITTLE_ENDIAN)
                     val n = minOf(frames - pos, ib.capacity() / (2 * channels))
+                    check(n > 0 || pos == frames) { "AAC input holds no sample frame" }
                     val pts = offsetUs + (pos - first).toLong() * 1_000_000 / rate
                     if (n <= 0) {
                         codec.queueInputBuffer(ii, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM); true
@@ -880,18 +891,20 @@ object McrawConvert {
             GLES30.glUniform1f(loc("white"), white)
             // white balance per colour from the as-shot neutral (green = 1)
             val ns = meta.optJSONArray("asShotNeutral")
-            val neutral = if (ns != null && ns.length() >= 3) FloatArray(3) { ns.getDouble(it).toFloat() } else floatArrayOf(1f, 1f, 1f)
+            val neutral = FloatArray(3) { ns?.optDouble(it)?.toFloat() ?: Float.NaN }
+            if (neutral.any { !it.isFinite() || it <= 0f }) neutral.fill(1f)
             val gains = FloatArray(3) { neutral[1] / neutral[it].coerceAtLeast(1e-4f) }
             GLES30.glUniform3f(loc("wb"), gains[0], gains[1], gains[2])
             GLES30.glUniform1f(loc("clipAt"), gains.min())
 
             // lens shading map: four channels R, G even, G odd, B on a coarse grid
             val lsm = meta.optJSONArray("lensShadingMap")
-            if (lsm != null && lsm.length() == 4) {
-                val count = lsm.getJSONArray(0).length()
+            val count = lsm?.optJSONArray(0)?.length() ?: 0
+            if (lsm != null && lsm.length() == 4 && count > 0 && lsm.optJSONArray(1)?.length() == count &&
+                lsm.optJSONArray(2)?.length() == count && lsm.optJSONArray(3)?.length() == count) {
                 val gw = meta.optInt("lensShadingMapWidth", 0)
                 val gh = meta.optInt("lensShadingMapHeight", 0)
-                val (sw, sh) = if (gw > 0 && gh > 0 && gw * gh == count) gw to gh else gridOf(count, w / h.toFloat())
+                val (sw, sh) = if (gw > 0 && gh > 0 && gw.toLong() * gh == count.toLong()) gw to gh else gridOf(count, w / h.toFloat())
                 val data = ByteBuffer.allocateDirect(sw * sh * 4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
                 for (i in 0 until sw * sh) for (ch in 0 until 4) data.put(lsm.getJSONArray(ch).optDouble(i, 1.0).toFloat())
                 data.position(0)

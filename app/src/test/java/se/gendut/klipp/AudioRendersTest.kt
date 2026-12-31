@@ -1,7 +1,14 @@
 package se.gendut.klipp
 
+import android.net.Uri
+import se.gendut.klipp.engine.AudioStreams
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertFalse
+import se.gendut.klipp.engine.ClipSnap
+import se.gendut.klipp.engine.TextSnap
+import se.gendut.klipp.engine.TrackSnap
+import se.gendut.klipp.engine.TransitionSnap
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -175,5 +182,163 @@ class AudioRendersTest {
         assertEquals("the first export tries it", before + 1, AudioRenders.attempts.get())
         assertEquals(false, kotlinx.coroutines.runBlocking { AudioRenders.await(c, s) { gone } })
         assertEquals("the next export tries it again", before + 2, AudioRenders.attempts.get())
+    }
+
+    @get:org.junit.Rule val renderedFiles = org.junit.rules.TemporaryFolder()
+
+    private fun timedClip() = snap().sequence!!.audio[0].clips[1]
+        .copy(start = 10.0, duration = 2.0, sourceIn = 5.0, speed = 2.0)
+
+    private fun tr(start: Double, dur: Double, from: Long?, to: Long?) =
+        TransitionSnap((from ?: to ?: 0L) * 10000 + (to ?: 0L), "constant_power", start, dur, from, to)
+
+    private fun heard(c: ClipSnap, t: TrackSnap, a: Double, b: Double, len: Double = 100.0) {
+        val r = AudioRenders.heardOf(c, t, len)
+        assertEquals(a, r.first, 1e-6)
+        assertEquals(b, r.second, 1e-6)
+    }
+
+    @Test fun crossfadesExtendTheSourceRangeAtDoubleAndNegativeSpeed() {
+        val c = timedClip()
+        val into = tr(9.5, 1.0, 999, c.id)
+        val out = tr(11.5, 1.25, c.id, 998)
+        val t = snap().sequence!!.audio[0].copy(transitions = listOf(into, out))
+        heard(c, t, 4.0, 10.5)
+        assertEquals(5.0 to 9.0, AudioRenders.heardOf(c, t, null))
+        heard(c, t, 4.0, 9.5, len = 9.5)
+        heard(c.copy(speed = -2.0), t, 4.0, 10.5)
+        heard(c, t.copy(transitions = listOf(into)), 4.0, 9.0)
+        heard(c, t.copy(transitions = listOf(out)), 5.0, 10.5)
+        // a fade with only one clip is no crossfade
+        heard(c, t.copy(transitions = listOf(tr(9.5, 1.0, null, c.id), tr(11.5, 1.25, c.id, null))), 5.0, 9.0)
+        // the longest reach on each side counts, not the sum
+        val more = listOf(into, tr(9.0, 1.5, 997, c.id), out, tr(11.5, 1.5, c.id, 996))
+        heard(c, t.copy(transitions = more), 3.0, 11.0)
+        heard(c, t.copy(transitions = more.reversed()), 3.0, 11.0)
+    }
+
+    @Test fun crossfadeExtensionStaysInsideTheSource() {
+        val c = timedClip()
+        val t = snap().sequence!!.audio[0].copy(
+            transitions = listOf(tr(9.5, 1.0, 999, c.id), tr(11.5, 1.25, c.id, 998)))
+        heard(c.copy(sourceIn = 0.5), t, 0.0, 6.0)
+        // a short reported length never cuts the clip's own stretch
+        heard(c, t, 4.0, 9.0, len = 8.0)
+    }
+
+    private fun rendered(): Pair<Snapshot, ClipSnap> {
+        val s = snap(); val c = s.sequence!!.audio[0].clips[1]
+        val (pre, _) = AudioRenders.split(c.afx)!!
+        val wav = renderedFiles.newFile()
+        AudioRenders.putForTest(c.item, "content://a", c.sourceIn - 1.0, c.sourceIn + c.duration + 1.0, AfxSnap.chainJson(pre), wav)
+        return s to c.copy(audioStream = 0, sourceChannels = emptyList(), layoutItem = null)
+    }
+
+    private fun withClip(s: Snapshot, c: ClipSnap): Snapshot {
+        val q = s.sequence!!; val t = q.audio[0]
+        val nt = t.copy(clips = t.clips.map { if (it.id == c.id) c else it })
+        return s.copy(sequence = q.copy(audio = listOf(nt) + q.audio.drop(1)))
+    }
+
+    @Test fun anotherStreamOrChannelIsNotTheDefaultRender() {
+        val (s, def) = rendered(); val t = s.sequence!!.audio[0]
+        for (v in listOf(
+            def.copy(audioStream = 1),
+            def.copy(sourceChannels = listOf(0)),
+            def.copy(sourceChannels = listOf(1)),
+            def.copy(audioStream = 1, sourceChannels = listOf(1)),
+        )) assertSame(v, AudioRenders.rewrite(v, t))
+    }
+
+    @Test fun anotherClipIdOnTheSameItemIsNotRewrittenEither() {
+        val (s, def) = rendered(); val t = s.sequence!!.audio[0]
+        val other = def.copy(id = def.id + 1000, audioStream = 1)
+        assertSame(other, AudioRenders.rewrite(other, t))
+    }
+
+    @Test fun neededStillListsStream1() {
+        val (s, def) = rendered()
+        val s1 = withClip(s, def.copy(audioStream = 1))
+        val n = AudioStreams.needed(s1, { Uri.parse("content://a") })
+        assertTrue(n.any { it.stream == 1 })
+    }
+
+    @Test fun backToDefaultIsRewrittenAgain() {
+        val (s, def) = rendered(); val t = s.sequence!!.audio[0]
+        val v = def.copy(audioStream = 1, sourceChannels = listOf(0))
+        assertSame(v, AudioRenders.rewrite(v, t))
+        val back = AudioRenders.rewrite(v.copy(audioStream = 0, sourceChannels = emptyList()), t)
+        assertTrue(back.item != def.item)
+        assertEquals(1.0, back.sourceIn, 1e-9)
+    }
+
+    @Test fun explicitFullStereoIsNotTheItemFallback() {
+        val (s, def) = rendered()
+        val v = def.copy(sourceChannels = listOf(0, 1))
+        assertSame(v, AudioRenders.rewrite(v, s.sequence!!.audio[0]))
+    }
+
+    private fun reverbClip() = timedClip().copy(
+        speed = 1.0, afx = listOf(fx(0, "studio_reverb"), fx(1, "denoise"), fx(2, "hard_limiter")))
+
+    private fun put(c: ClipSnap, chain: List<AfxSnap> = AudioRenders.split(c.afx)!!.pre): Pair<Long, File> {
+        val wav = renderedFiles.newFile()
+        val id = AudioRenders.putForTest(c.item, "content://a", c.sourceIn,
+            c.sourceIn + c.duration, AfxSnap.chainJson(chain), wav)
+        return id to wav
+    }
+
+    @Test fun aReverbFileSurvivesATailTrimButNotAHeadTrim() {
+        val c = reverbClip()
+        val (id, _) = put(c)
+        val tail = AudioRenders.rewrite(c.copy(duration = 1.0))
+        assertEquals(id, tail.item)
+        assertEquals(0.0, tail.sourceIn, 1e-9)
+        assertEquals(listOf("hard_limiter"), tail.afx.map { it.id })
+        val head = c.copy(sourceIn = c.sourceIn + 0.5, duration = 1.0)
+        assertSame(head, AudioRenders.rewrite(head))
+    }
+
+    @Test fun aMissingFileOrAnIncompleteChainIsNotUsed() {
+        val c = reverbClip()
+        val (id, wav) = put(c)
+        assertTrue(wav.delete())
+        assertSame(c, AudioRenders.rewrite(c))
+        assertNull(AudioRenders.uriOf(id))
+        assertTrue(AudioRenders.hasRendered(c))
+        AudioRenders.clearForTest()
+        put(c, AudioRenders.split(c.afx)!!.pre.drop(1))
+        assertSame(c, AudioRenders.rewrite(c))
+    }
+
+    @Test fun rewriteKeepsTheLayoutItem() {
+        val c = reverbClip()
+        val (id, _) = put(c)
+        assertEquals(c.item, AudioRenders.rewrite(c.copy(layoutItem = null)).layoutItem)
+        val out = AudioRenders.rewrite(c.copy(layoutItem = 4242L))
+        assertEquals(id, out.item)
+        assertEquals(4242L, out.layoutItem)
+    }
+
+    @Test fun holdTextAndReverseClipsAreLeftAlone() {
+        val c = reverbClip()
+        val (id, _) = put(c)
+        assertEquals(id, AudioRenders.rewrite(c).item)
+        listOf(c.copy(hold = 1.0), c.copy(text = TextSnap("t", 12.0, null, null)), c.copy(reverse = true))
+            .forEach { assertSame(it, AudioRenders.rewrite(it)) }
+    }
+
+    @Test fun uriOfAndHasRenderedAnswerOnlyForWhatIsThere() {
+        val c = reverbClip()
+        val (id, wav) = put(c)
+        assertEquals(android.net.Uri.fromFile(wav), AudioRenders.uriOf(id))
+        assertNull(AudioRenders.uriOf(c.item))
+        val bare = c.copy(afx = emptyList())
+        val t = snap().sequence!!.audio[0]
+        assertFalse(AudioRenders.hasRendered(bare))
+        assertTrue(AudioRenders.hasRendered(bare, t.copy(afx = listOf(fx(0, "denoise")))))
+        assertFalse(AudioRenders.hasRendered(bare, t.copy(afx = listOf(fx(0, "denoise", on = false)))))
+        AudioRenders.clearForTest()
+        assertNull(AudioRenders.uriOf(id))
     }
 }

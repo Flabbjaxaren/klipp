@@ -438,4 +438,81 @@ class ProResTest {
         org.junit.Assert.assertFalse(se.gendut.klipp.engine.ProRes.encoderFailed(IllegalStateException("the file has no picture")))
         org.junit.Assert.assertFalse(se.gendut.klipp.engine.ProRes.encoderFailed(java.io.IOException("No space left on device")))
     }
+
+    private val app get() = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    @get:org.junit.Rule val samples = org.junit.rules.TemporaryFolder()
+    private fun temp(bytes: ByteArray) = samples.newFile().apply { writeBytes(bytes) }
+
+    private fun clip(vararg extra: ByteArray, codec: String = "hvc1") =
+        box("ftyp", "isom".toByteArray(), int(0)) + box("moov", track("vide", codec), *extra)
+
+    private fun gpLog2() = box("udta", box("GPMF",
+        "PTCL".toByteArray(), byteArrayOf('c'.code.toByte(), 1, 0, 10),
+        "GPLOG2".toByteArray().copyOf(10)))
+
+    private fun instaTrailer() = "Insta360 X5".toByteArray() +
+        byteArrayOf(0xb2.toByte(), 1, 5) + "I_Log".toByteArray() +
+        "8db42d694ccc418790edff439fe026bf".toByteArray()
+
+    private fun xiaomiMeta(): ByteArray {
+        val key = "com.xiaomi.record_log".toByteArray()
+        val data = box("data", int(21), int(0), int(1))
+        return box("meta",
+            box("keys", full(int(1), int(8 + key.size), "mdta".toByteArray(), key)),
+            box("ilst", int(8 + data.size), int(1), data))
+    }
+
+    @Test fun gpLog2IsRemembered() {
+        val u = Uri.fromFile(temp(clip(gpLog2())))
+        val expected = OpenDrt.Input.GPLOG2
+        assertFalse(ProRes.probe(app, u))
+        assertEquals(expected, CameraLog.of(u))
+    }
+
+    @Test fun xiaomiTakesThePickedCurve() {
+        val old = CameraLog.xiaomiInput
+        try {
+            val u = Uri.fromFile(temp(clip(xiaomiMeta())))
+            assertFalse(ProRes.probe(app, u))
+            for (input in listOf(OpenDrt.Input.SLOG3, OpenDrt.Input.VLOG)) {
+                CameraLog.xiaomiInput = input
+                assertEquals(input, CameraLog.of(u))
+            }
+        } finally { CameraLog.xiaomiInput = old }
+    }
+
+    @Test fun instaTrailerWinsOverGoPro() {
+        val bytes = clip(gpLog2()) + instaTrailer()
+        val u = Uri.fromFile(temp(bytes))
+        assertEquals(OpenDrt.Input.GPLOG2, se.gendut.klipp.engine.VideoHdr.extra(app, u).gopro)
+        assertFalse(ProRes.probe(app, u))
+        assertEquals(OpenDrt.Input.ILOG, CameraLog.of(u))
+    }
+
+    @Test fun metadataWinsOverGoPro() {
+        val u = Uri.fromFile(temp(clip(gpLog2(),
+            qtMeta("com.panasonic.SemiPro.metadata.xml" to panasonicXml))))
+        assertEquals(OpenDrt.Input.GPLOG2, se.gendut.klipp.engine.VideoHdr.extra(app, u).gopro)
+        ProRes.probe(app, u)
+        assertEquals(OpenDrt.Input.VLOG, CameraLog.of(u))
+    }
+
+    @Test fun ordinaryAvcAndEmptyFilesHaveNoProfile() {
+        for (bytes in listOf(clip(codec = "avc1"), ByteArray(0))) {
+            val u = Uri.fromFile(temp(bytes))
+            assertFalse(ProRes.probe(app, u))
+            assertNull(CameraLog.of(u))
+        }
+    }
+
+    @Test fun anOfflineFileIsProbedAgainWhenBack() {
+        val f = temp(ByteArray(0))
+        assertTrue(f.delete())
+        val u = Uri.fromFile(f)
+        assertFalse(ProRes.probe(app, u))
+        assertNull(CameraLog.of(u))
+        f.writeBytes(clip(gpLog2()))
+        ProRes.probe(app, u)
+        assertEquals(OpenDrt.Input.GPLOG2, CameraLog.of(u))
+    }
 }

@@ -12,6 +12,27 @@ fn ok(b: &mut Bridge, id: &str, p: Value) -> Value {
 }
 
 #[test]
+fn import_receipt_identifies_each_accepted_file() {
+    let dir = std::env::temp_dir().join(format!("klipp-import-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let alias = dir.join("å ä.mp4");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(std::fs::canonicalize(media("klipp_a.mp4")).unwrap(), &alias).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(media("klipp_a.mp4"), &alias).unwrap();
+    let mut b = Bridge::new();
+    let second = media("klipp_b.mp4");
+    let full = ok(&mut b, "file.import", json!({"paths": [alias, second]}));
+    let partial = ok(&mut b, "file.import", json!({"paths": [dir.join("absent.mp4"), second, alias]}));
+    std::fs::remove_file(&alias).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    assert_eq!(full["itemPaths"], json!([alias, second]));
+    assert_eq!(partial["itemPaths"], json!([second, alias]));
+    assert_eq!(partial["items"].as_array().unwrap().len(), 2);
+    assert_eq!(partial["errors"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn import_mark_insert_overwrite_undo() {
     let mut b = Bridge::new();
     let r = ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4"), media("klipp_b.mp4")]}));
@@ -269,6 +290,68 @@ fn linked_selection_toggles_trim_of_partner() {
     assert_eq!(snap["linkedSelection"], false);
     assert!((snap["sequence"]["video"][0]["clips"][0]["duration"].as_f64().unwrap() - 2.0).abs() < 0.05);
     assert!((snap["sequence"]["audio"][0]["clips"][0]["duration"].as_f64().unwrap() - 3.0).abs() < 0.05, "the audio stayed: {}", snap["sequence"]["audio"][0]);
+}
+
+#[test]
+fn razor_respects_linked_selection_from_video_and_audio() {
+    let tps = filmcraft_engine::time::TICKS_PER_SECOND;
+    let snap = |b: &mut Bridge| -> Value { serde_json::from_str(&b.snapshot()).unwrap() };
+    let clips = |s: &Value, k: &str| s["sequence"][k][0]["clips"].as_array().unwrap().clone();
+    let id = |v: &Value| v["id"].as_u64().unwrap();
+    let span = |c: &Value, start: f64, dur: f64| {
+        assert!((c["start"].as_f64().unwrap() - start).abs() < 0.001, "{c}");
+        assert!((c["duration"].as_f64().unwrap() - dur).abs() < 0.001, "{c}");
+    };
+
+    for (kind, other) in [("video", "audio"), ("audio", "video")] {
+        for linked in [true, false] {
+            let mut b = Bridge::new();
+            ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));
+            ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+            ok(&mut b, "project.setMarks", json!({"item": 1, "in": tps, "out": 5 * tps - tps / 25}));
+            ok(&mut b, "source.open", json!({"item": 1}));
+            ok(&mut b, "source.insert", json!({}));
+            ok(&mut b, "sequence.linkedSelection", json!({"on": linked}));
+
+            let before = snap(&mut b);
+            let old = id(&clips(&before, kind)[0]);
+            let old_other = id(&clips(&before, other)[0]);
+            let r = ok(&mut b, "timeline.razor", json!({"clip": old, "time": 2 * tps}));
+            assert_eq!(r["cuts"], if linked { 2 } else { 1 }, "{kind}");
+
+            let after = snap(&mut b);
+            for k in ["video", "audio"] {
+                assert_eq!(id(&after["sequence"][k][0]), id(&before["sequence"][k][0]), "track id");
+            }
+
+            let a = clips(&after, kind);
+            let o = clips(&after, other);
+            assert_eq!(a.len(), 2);
+            assert_eq!(id(&a[0]), old);
+            assert!(id(&a[1]) != old && id(&a[1]) != old_other);
+            span(&a[0], 0.0, 2.0);
+            span(&a[1], 2.0, 2.0);
+            assert_eq!(id(&o[0]), old_other);
+
+            if !linked {
+                assert_eq!(o.len(), 1, "partner must stay uncut");
+                span(&o[0], 0.0, 4.0);
+                continue;
+            }
+            assert_eq!(o.len(), 2);
+            assert!(![old, old_other, id(&a[1])].contains(&id(&o[1])));
+            span(&o[0], 0.0, 2.0);
+            span(&o[1], 2.0, 2.0);
+
+            ok(&mut b, "timeline.trim", json!({"clip": id(&a[1]), "edge": "out", "delta": -tps, "mode": "regular"}));
+            let trimmed = snap(&mut b);
+            for k in ["video", "audio"] {
+                let c = clips(&trimmed, k);
+                span(&c[0], 0.0, 2.0);
+                span(&c[1], 2.0, 1.0);
+            }
+        }
+    }
 }
 
 /// Audio transitions: cross dissolve between two audio clips and a fade out to silence.
@@ -2371,4 +2454,117 @@ fn captions_import_into_selected_track() {
     ok(&mut b, "edit.undo", json!({}));
     assert_eq!(seq(&b)["captionTracks"], before["captionTracks"]);
     std::fs::remove_file(path).unwrap();
+}
+
+fn typing_project() -> (Bridge, u64) {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let track = ok(&mut b, "captions.newTrack", json!({"name": "Text"}));
+    ok(&mut b, "captions.add", json!({"track": track["track"], "time": 0, "durationSeconds": 1.0, "text": "Original"}));
+    let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let id = s["sequence"]["captions"][0]["id"].as_u64().unwrap();
+    (b, id)
+}
+
+fn caption_history(b: &Bridge, expected: &str) -> Vec<Value> {
+    let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    assert_eq!(s["sequence"]["captions"][0]["text"], expected);
+    s["undoIds"].as_array().unwrap().clone()
+}
+
+#[test]
+fn caption_typing_keeps_one_step_across_saves() {
+    let (mut b, id) = typing_project();
+    let before = caption_history(&b, "Original");
+    ok(&mut b, "captions.setText", json!({"caption": id, "text": "A"}));
+    let step = caption_history(&b, "A");
+    assert_eq!(step.len(), before.len() + 1);
+    for text in ["AB", "ABC"] {
+        ok(&mut b, "klipp.beginGroup", json!({"withLast": true}));
+        ok(&mut b, "captions.setText", json!({"caption": id, "text": text}));
+        ok(&mut b, "klipp.endGroup", json!({}));
+        assert_eq!(caption_history(&b, text), step);
+    }
+    ok(&mut b, "edit.undo", json!({}));
+    assert_eq!(caption_history(&b, "Original"), before);
+    ok(&mut b, "edit.redo", json!({}));
+    assert_eq!(caption_history(&b, "ABC"), step);
+}
+
+#[test]
+fn caption_typing_refusal_preserves_first_save_and_can_retry() {
+    let (mut b, id) = typing_project();
+    let before = caption_history(&b, "Original");
+    ok(&mut b, "captions.setText", json!({"caption": id, "text": "A"}));
+    let step = caption_history(&b, "A");
+    ok(&mut b, "klipp.beginGroup", json!({"withLast": true}));
+    let params = json!({"caption": id + 999, "text": "X"});
+    let refused: Value = serde_json::from_str(&b.execute("captions.setText", &params.to_string())).unwrap();
+    assert_eq!(refused["ok"], false);
+    ok(&mut b, "klipp.endGroup", json!({}));
+    assert_eq!(caption_history(&b, "A"), step);
+    ok(&mut b, "klipp.beginGroup", json!({"withLast": true}));
+    ok(&mut b, "captions.setText", json!({"caption": id, "text": "AB"}));
+    ok(&mut b, "klipp.endGroup", json!({}));
+    assert_eq!(caption_history(&b, "AB"), step);
+    ok(&mut b, "edit.undo", json!({}));
+    assert_eq!(caption_history(&b, "Original"), before);
+}
+
+fn title_state(b: &Bridge, id: u64) -> (String, String, Vec<Value>) {
+    let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let c = s["sequence"]["video"].as_array().unwrap().iter()
+        .flat_map(|t| t["clips"].as_array().unwrap().iter())
+        .find(|c| c["id"] == id).unwrap();
+    let text = c["text"]["text"].as_str().unwrap().to_string();
+    let name = c["name"].as_str().unwrap_or("").to_string();
+    (text, name, s["undoIds"].as_array().unwrap().clone())
+}
+
+#[test]
+fn title_typing_keeps_text_and_name() {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let r = ok(&mut b, "graphics.newText", json!({
+        "text": "Original", "size": 80.0, "seconds": 2.0, "position": [640.0, 600.0]
+    }));
+    let title = r["clip"].as_u64().unwrap();
+    let (orig_text, orig_name, before) = title_state(&b, title);
+    assert_eq!(orig_text, "Original");
+
+    // Första gruppen: spara titel A och byt namn.
+    ok(&mut b, "klipp.beginGroup", json!({}));
+    ok(&mut b, "graphics.setText", json!({"clip": title, "text": "A"}));
+    ok(&mut b, "clip.rename", json!({"clip": title, "name": "Rubrik A"}));
+    ok(&mut b, "klipp.endGroup", json!({}));
+    let (t, n, step) = title_state(&b, title);
+    assert_eq!((t.as_str(), n.as_str()), ("A", "Rubrik A"));
+    assert_eq!(step.len(), before.len() + 1);
+
+    // withLast: fel id vägras utan ändring.
+    ok(&mut b, "klipp.beginGroup", json!({"withLast": true}));
+    let params = json!({"clip": title + 999, "text": "X"});
+    let refused: Value =
+        serde_json::from_str(&b.execute("graphics.setText", &params.to_string())).unwrap();
+    assert_eq!(refused["ok"], false);
+    assert_eq!(title_state(&b, title), ("A".to_string(), "Rubrik A".to_string(), step.clone()));
+    ok(&mut b, "klipp.endGroup", json!({}));
+    assert_eq!(title_state(&b, title), ("A".to_string(), "Rubrik A".to_string(), step.clone()));
+
+    // Nytt försök: AB och nytt namn, fortfarande samma undo-steg.
+    ok(&mut b, "klipp.beginGroup", json!({"withLast": true}));
+    ok(&mut b, "graphics.setText", json!({"clip": title, "text": "AB"}));
+    ok(&mut b, "clip.rename", json!({"clip": title, "name": "Rubrik AB"}));
+    ok(&mut b, "klipp.endGroup", json!({}));
+    let (t, n, ids) = title_state(&b, title);
+    assert_eq!((t.as_str(), n.as_str()), ("AB", "Rubrik AB"));
+    assert_eq!(ids, step);
+
+    // Undo ger originalet.
+    ok(&mut b, "edit.undo", json!({}));
+    assert_eq!(title_state(&b, title), (orig_text, orig_name, before));
+
+    // Redo ger AB med namn.
+    ok(&mut b, "edit.redo", json!({}));
+    assert_eq!(title_state(&b, title), ("AB".to_string(), "Rubrik AB".to_string(), step));
 }

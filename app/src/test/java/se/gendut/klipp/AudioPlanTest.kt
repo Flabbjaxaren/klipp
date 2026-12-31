@@ -9,11 +9,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.AudioPiece
 import se.gendut.klipp.engine.AudioPlanner
 import se.gendut.klipp.engine.AudioRamp
+import se.gendut.klipp.engine.ClipSnap
 import se.gendut.klipp.engine.CompositionBuilder
 import se.gendut.klipp.engine.GainRampProcessor
 import se.gendut.klipp.engine.Snapshot
+import se.gendut.klipp.engine.TransitionSnap
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -160,5 +163,122 @@ class AudioPlanTest {
             se.gendut.klipp.engine.LiveLevel.clear()
         }
         assertEquals(1f, g1.gainAt(1.0), 1e-6f)
+    }
+
+    private fun clip(id: Long, start: Int, dur: Int, srcIn: Int, speed: Int = 1) =
+        ClipSnap(id, id, "sound", start.toDouble(), dur.toDouble(), srcIn.toDouble(), speed.toDouble(), null)
+
+    private fun tr(id: Long, start: Int, dur: Int, from: Long?, to: Long?) =
+        TransitionSnap(id, "constant_power", start.toDouble(), dur.toDouble(), from, to)
+
+    private fun trackOf(clips: List<ClipSnap>, vararg transitions: TransitionSnap) =
+        snap().sequence!!.audio.first().copy(clips = clips, transitions = transitions.toList())
+
+    @Test
+    fun degenerateRampsUseTheirFinalGainWithoutDividingByZero() {
+        for (end in listOf(2.0, 1.0)) {
+            assertEquals(1f, AudioRamp(2.0, end, true).gain(2.0), 0f)
+            assertEquals(0f, AudioRamp(2.0, end, false).gain(2.0), 0f)
+        }
+    }
+
+    private fun gainAt(pieces: List<AudioPiece>, t: Double) =
+        pieces.single { t >= it.start && t < it.end }.gain(t)
+
+    @Test
+    fun brokenTransitionReferencesKeepTheExistingSide() {
+        val t = trackOf(listOf(clip(12, 0, 6, 2)),
+            tr(20, 0, 1, 999, 12), tr(21, 5, 1, 12, 999), tr(22, 2, 1, 998, 999))
+        val plan = AudioPlanner.plan(t) { 30.0 }
+        val p = plan.base.single()
+        assertEquals(2, p.ramps.size)
+        assertTrue(plan.over.isEmpty())
+        assertEquals(0f, p.gain(0.0), 1e-6f)
+        assertEquals(1f, p.gain(2.5), 1e-6f)
+        assertEquals(0f, p.gain(6.0), 1e-6f)
+    }
+
+    @Test
+    fun innerRampsSplitASpedUpClipAtTheRightSourceTimes() {
+        val t = trackOf(listOf(clip(12, 0, 6, 2, 2)), tr(20, 1, 1, null, 12), tr(21, 4, 1, 12, null))
+        val plan = AudioPlanner.plan(t) { 30.0 }
+        assertEquals(listOf(0.0, 1.0, 2.0, 4.0, 5.0), plan.base.map { it.start })
+        assertEquals(listOf(2.0, 4.0, 6.0, 10.0, 12.0), plan.base.map { it.srcIn })
+        assertTrue(plan.base.all { it.speed == 2.0 && it.clip == 12L })
+        val half = sqrt(0.5).toFloat()
+        for ((time, gain) in listOf(0.5 to 1f, 1.5 to half, 3.0 to 1f, 4.5 to half, 5.5 to 1f))
+            assertEquals("gain at $time", gain, gainAt(plan.base, time), 1e-5f)
+    }
+
+    @Test
+    fun unknownLengthKeepsTheWholeTailAndKnownLengthShortensIt() {
+        val t = trackOf(listOf(clip(12, 0, 3, 2, 2), clip(13, 3, 3, 1, 2)), tr(20, 2, 2, 12, 13))
+        fun check(length: Double?, tail: Double) {
+            val plan = AudioPlanner.plan(t) { length }
+            val out = plan.over.single { it.clip == 12L }
+            assertEquals(3.0, out.start, 1e-9)
+            assertEquals(tail, out.dur, 1e-9)
+            assertEquals(8.0, out.srcIn, 1e-9)
+            assertEquals(0f, out.gain(out.end), 1e-6f)
+            val incoming = plan.over.single { it.clip == 13L }
+            assertEquals(2.5, incoming.start, 1e-9)
+            assertEquals(0.5, incoming.dur, 1e-9)
+            assertEquals(0.0, incoming.srcIn, 1e-9)
+        }
+        check(null, 1.0)
+        check(9.0, 0.5)
+    }
+
+    @Test
+    fun zeroLengthCrossfadeAddsNoRampsOrOverlap() {
+        val t = trackOf(listOf(clip(12, 0, 3, 2), clip(13, 3, 3, 5)), tr(20, 3, 0, 12, 13))
+        val plan = AudioPlanner.plan(t) { null }
+        assertEquals(2, plan.base.size)
+        assertTrue(plan.base.all { it.ramps.isEmpty() })
+        assertTrue(plan.over.isEmpty())
+    }
+
+    @Test
+    fun zeroRampBesideAnInnerRampDoesNotChangeTheVolume() {
+        val t = trackOf(listOf(clip(12, 0, 6, 2)), tr(20, 2, 1, 12, null), tr(21, 4, 0, 12, null))
+        val plan = AudioPlanner.plan(t) { 30.0 }
+        assertEquals(listOf(0.0, 2.0, 3.0), plan.base.map { it.start })
+        for (time in listOf(1.0, 3.5, 4.0, 5.0))
+            assertEquals("gain at $time", 1f, gainAt(plan.base, time), 1e-6f)
+    }
+
+    @Test fun invalidMeterTracksDoNotTouchMaster() {
+        val m = se.gendut.klipp.engine.Meters
+        try {
+            m.clear()
+            m.reportMaster(1_000_000L, 0.2f, 0.3f)
+            for (track in intArrayOf(-1, m.TRACKS, m.TRACKS + 1)) {
+                m.report(track, 1_000_000L, 1f)
+                assertEquals(0f, m.read(track, 1_000_000L), 0f)
+            }
+            assertEquals(0.2f to 0.3f, m.master(1_000_000L))
+        } finally {
+            m.playing(false)
+            m.clear()
+        }
+    }
+
+    @Test fun pausedMetersReadZero() {
+        val m = se.gendut.klipp.engine.Meters
+        try {
+            m.clear()
+            m.report(0, 1_000_000L, 0.5f)
+            m.reportMaster(1_000_000L, 0.2f, 0.3f)
+            m.position(1_000_000L)
+            m.playing(true)
+            m.playing(false)
+            org.junit.Assert.assertNull(m.heardUs())
+            assertEquals(0f, m.read(0), 0f)
+            assertEquals(0f to 0f, m.master())
+            assertEquals(0.5f, m.read(0, 1_000_000L), 0f)
+        } finally {
+            m.playing(false)
+            m.clear()
+        }
     }
 }

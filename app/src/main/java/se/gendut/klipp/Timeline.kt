@@ -177,16 +177,22 @@ private class ClipAnim(start: Float, len: Float, track: Float, appear: Float) {
     var rowId: Long? = null
 }
 
+// A gesture can outlive a lock change or one of the clips it started on.
+private fun UiTransition.editable(state: EditorState, before: Map<Long, Clip>): Boolean {
+    fun present(id: Long?) = id == null || (before[id]?.track == track && state.clipsById[id] == before[id] && id !in state.removing)
+    return !state.locked(track) && present(from) && present(to)
+}
+
 private sealed interface Hit {
     data class Body(val id: Long) : Hit
     data class TrimL(val id: Long) : Hit
     data class TrimR(val id: Long) : Hit
     /** Edge of a transition (drag = change duration). */
-    data class TransEdge(val id: Long, val left: Boolean) : Hit
+    data class TransEdge(val original: UiTransition, val left: Boolean) : Hit { val id get() = original.id }
     /** Middle of a transition (tap = select). */
     data class TransBody(val id: Long) : Hit
     /** Fade handle in the selected clip's top corner (drag inward = fade in/out or cross dissolve). */
-    data class Fade(val id: Long, val inEdge: Boolean) : Hit
+    data class Fade(val clip: Clip, val inEdge: Boolean, val original: UiTransition?) : Hit { val id get() = clip.id }
     /** The edit point between two adjacent clips (trim tool: roll). */
     data class Roll(val left: Long, val right: Long) : Hit
     /** A caption in the caption lane: edge (−1 = in, 1 = out) or the whole (0). */
@@ -285,7 +291,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
     /** A caption being cut by a swipe down (until the engine's reply arrives). */
     var captionCutPreview by remember { mutableStateOf<CaptionCut?>(null) }
     /** The last tap on a caption: a second one soon after opens it for writing. */
-    val capTap = remember(state) { arrayOfNulls<CaptionTap>(1) }
+    val capTap = remember(state) { arrayOfNulls<Pair<CaptionTap, UiCaption>>(1) }
     /** In Write: the last tap on an empty stretch of the lane. A second one soon after begins a new line there. */
     val gapTap = remember(state) { arrayOfNulls<GapTap>(1) }
     /** What a line being written is called in the lane until it has a text. */
@@ -415,7 +421,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
     /** The caption whose block a touch at [pos] is on. */
     fun captionUnder(pos: Offset): UiCaption? {
         val cx = pos.x + sx()
-        return captionsInRow(pos).firstOrNull { cx >= it.start * pps && cx <= it.end * pps }
+        return captionsInRow(pos).firstOrNull { cx >= it.start * pps && cx < it.end * pps }
     }
     /** The caption, or its edge, under a touch at [pos] in the caption lane; null = none there. */
     fun captionHit(pos: Offset): Hit.Cap? {
@@ -432,9 +438,11 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
         return captionUnder(pos)?.let { Hit.Cap(it.id, 0) }
     }
     /** The caption [down] opens as the second tap of two, or null. */
-    fun AwaitPointerEventScope.captionSecondTap(down: androidx.compose.ui.input.pointer.PointerInputChange): Long? =
-        captionDoubleTap(capTap[0], down.uptimeMillis, down.position.x, down.position.y,
-            viewConfiguration.doubleTapMinTimeMillis, viewConfiguration.doubleTapTimeoutMillis, 48.dp.toPx())
+    fun AwaitPointerEventScope.captionSecondTap(down: androidx.compose.ui.input.pointer.PointerInputChange): UiCaption? {
+        val (tap, caption) = capTap[0] ?: return null
+        return captionDoubleTap(tap, down.uptimeMillis, down.position.x, down.position.y,
+            viewConfiguration.doubleTapMinTimeMillis, viewConfiguration.doubleTapTimeoutMillis, 48.dp.toPx())?.let { caption }
+    }
     /** A scrub let go (or its fling over): the playhead glides the last bit to the nearest whole frame. */
     suspend fun settleOnFrame() {
         val target = snapFrame(state.playhead.coerceAtLeast(0f))
@@ -972,7 +980,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             val canFade = state.props != null && tool != Tool.RAZOR
                             // the fade handles in the selected clip's top corners
                             if (sel != null && canFade) {
-                                val c = list.firstOrNull { it.id == sel }
+                                val c = list.firstOrNull { it.id == sel && !state.locked(it.track) }
                                 val a = c?.let { anims[it.id] }
                                 if (a != null) {
                                     val ty = yOf(a.track.value)
@@ -985,13 +993,14 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         val nearIn = abs(cx - (x0 + fadeDotInsetPx + fadeReach(state.transitions, null, sel, true) * pps))
                                         val nearOut = abs(cx - (x1 - fadeDotInsetPx - fadeReach(state.transitions, null, sel, false) * pps))
                                         val zone = fadeZonePx * 0.5f
-                                        if (cx >= x0 && nearIn <= zone && nearIn <= nearOut) return Hit.Fade(sel, true)
-                                        if (cx <= x1 && nearOut <= zone) return Hit.Fade(sel, false)
+                                        if (cx >= x0 && nearIn <= zone && nearIn <= nearOut) return Hit.Fade(c, true, state.transitions.firstOrNull { it.to == sel })
+                                        if (cx <= x1 && nearOut <= zone) return Hit.Fade(c, false, state.transitions.firstOrNull { it.from == sel })
                                     }
                                 }
                             }
                             // transitions sit on top of the clips
                             if (canFade) for (tr in state.transitions) {
+                                if (state.locked(tr.track)) continue
                                 val ty = yOf(tr.track.toFloat())
                                 if (y < ty || y > ty + hOf(tr.track.toFloat())) continue
                                 val x0 = tr.start * pps
@@ -1000,8 +1009,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 // neighboring clips when the timeline is zoomed out), inside at most a third of the transition
                                 val outside = transEdgeOutPx
                                 val inside = minOf(transEdgePx, (x1 - x0) / 3f)
-                                if (cx > x0 - outside && cx < x0 + inside && tr.anchor != -1) return Hit.TransEdge(tr.id, true)
-                                if (cx > x1 - inside && cx < x1 + outside && tr.anchor != 1) return Hit.TransEdge(tr.id, false)
+                                if (cx > x0 - outside && cx < x0 + inside && tr.anchor != -1) return Hit.TransEdge(tr, true)
+                                if (cx > x1 - inside && cx < x1 + outside && tr.anchor != 1) return Hit.TransEdge(tr, false)
                                 if (cx > x0 && cx < x1) return Hit.TransBody(tr.id)
                             }
                             // trim tool: the edit point between two adjacent clips = roll. The nearest one on the track under
@@ -1066,9 +1075,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             return Hit.Empty
                         }
                         val hit = hitAtStart()
+                        val fadeClips = if (hit is Hit.Fade || hit is Hit.TransEdge) state.clipsById else emptyMap()
                         if (focus != null && hit !is Hit.Cap && hit !is Hit.CapLane) return@awaitEachGesture
 
                         if (DEBUG_GESTURES) println("TL hit=$hit y=${start.y} x=${start.x}")
+                        // A trim handle may reach over a gap or another caption. Only drags use the handle.
+                        val under = if (hit is Hit.Cap || hit is Hit.CapLane) captionUnder(start) else null
                         // empty part of the caption lane: hold the finger still = selection box (as on an empty area among the tracks)
                         var capLaneLasso = false
                         var capPending: androidx.compose.ui.input.pointer.PointerEvent? = null
@@ -1098,9 +1110,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             val typing0 = state.typingInPanel
                             // (what is typed is saved first: saved after, it would be written over a split's or a swap's text)
                             val flush = focusNow?.flushCaption
-                            if (cap != null) flush?.invoke()
-                            /** [cap] as it is now: null when it was changed under the finger – but the text just saved is no such change. */
-                            fun live(): UiCaption? = state.captions.firstOrNull { it == cap || cap != null && flush != null && it.copy(text = cap.text) == cap }
+                            if (cap != null || under != null) flush?.invoke()
+                            // Saving the draft can change the text during this gesture, but not the timing or track.
+                            fun live(target: UiCaption?): UiCaption? {
+                                if (target == null) return null
+                                val current = state.captions.firstOrNull { it.id == target.id } ?: return null
+                                return current.takeIf { it == target || flush != null && it.copy(text = target.text) == target }
+                            }
                             /** Write shows caption [id], the playhead inside [from]–[to]. */
                             fun showInWrite(id: Long, from: Float, to: Float) {
                                 val at = state.playhead
@@ -1132,7 +1148,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             val groupClips = if (group) state.clips.filter { it.id in state.multi && !state.locked(it.track) } else emptyList()
                             // (magnetic, with clips: the neighbours make room, see EditorState.moveGroup)
                             val groupRange = if (!group) 0f..0f else if (state.magnetic && groupClips.isNotEmpty()) -(state.captions.filter { it.id in groupCaps }.minOfOrNull { it.start } ?: 0f)..Float.MAX_VALUE else state.captionGroupRange(groupCaps)
-                            val groupFloor = groupClips.minOfOrNull { -it.start } ?: -Float.MAX_VALUE
+                            val groupFloor = groupClips.maxOfOrNull { -it.start } ?: -Float.MAX_VALUE
                             val groupCands = if (group) listOf(0f, state.playhead) + state.markers +
                                 state.clips.filter { it.id !in state.multi && it.id !in state.removing }.flatMap { listOf(it.start, it.end) } +
                                 state.captions.filter { it.id !in groupCaps }.flatMap { listOf(it.start, it.end) } else emptyList()
@@ -1164,7 +1180,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             }
                             // Write: the finger held still on a block opens that caption's menu – the block it is on, not the open
                             // one whose edge reaches out over it. Moved first, or with a second finger, it is a drag as before
-                            val held = if (focusNow?.onCaptionHold != null) captionUnder(start) else null
+                            val held = if (focusNow?.onCaptionHold != null) under else null
                             // Keep a deliberate short drag from turning into a hold on devices with a large slop.
                             val dragSlop = if (held == null) viewConfiguration.touchSlop else min(viewConfiguration.touchSlop, 8.dp.toPx())
                             var still = held != null
@@ -1174,7 +1190,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     else withTimeoutOrNull((down.uptimeMillis + viewConfiguration.longPressTimeoutMillis - lastAt).coerceAtLeast(1L)) { awaitPointerEvent() }
                                 if (ev == null) {
                                     // (gone under the finger: no menu, and lifting it does nothing either)
-                                    if (held != null && state.captions.any { it.id == held.id }) {
+                                    if (held != null && live(held) != null) {
                                         haptics.heavy()
                                         focusNow?.onCaptionHold?.invoke(held.id)
                                     }
@@ -1211,7 +1227,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 if (splits && cap != null) {
                                     // a swipe down: the cut under the finger, which can slide it sideways; back up takes it back
                                     ch.consume()
-                                    val now = live() ?: cap
+                                    val now = live(cap) ?: cap
                                     if (!captionCanSplit(now.text)) { dragTip = DragTip(ch.position, Str.t(R.string.capgesture_split_word)); continue }
                                     val at = captionCutAt(cap, (ch.position.x + scroll0) / pps, state.playhead.takeIf { inWrite?.snaps ?: state.magnet }, snapPx / pps)
                                     if (cutBack.update(dy)) haptics.tick()
@@ -1247,7 +1263,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         if (sa != null && (sb == null || abs(sa - ns) <= abs(sb - ns - len))) { d = sa - cap.start; snapped = sa }
                                         else if (sb != null) { d = sb - len - cap.start; snapped = sb }
                                     }
-                                    d = d.coerceIn(groupRange.start, groupRange.endInclusive).coerceAtLeast(groupFloor)
+                                    val limited = d.coerceIn(groupRange.start, groupRange.endInclusive).coerceAtLeast(groupFloor)
+                                    if (limited != d) snapped = null
+                                    d = limited
                                     if (snapped != lastSnapC) { if (snapped != null) haptics.tick(); lastSnapC = snapped; snapLine = snapped }
                                     groupD = d
                                     capGroupDt = groupCaps to d
@@ -1256,7 +1274,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     continue
                                 }
                                 // over the neighbour's middle: the texts change places, the captions stay; back again undoes it
-                                val now = live() ?: cap
+                                val now = live(cap) ?: cap
                                 val swapWith = if (!textEdits) null else captionSwapTarget(now, state.captions, (ch.position.x + scroll0) / pps,
                                     16.dp.toPx() / pps, held = capSwap?.second?.id, back = 10.dp.toPx() / pps)
                                 if (swapWith?.id != capSwap?.second?.id) {
@@ -1320,49 +1338,45 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             }
                             if (!moved) {
                                 if (secondTap != null && (write || !state.groupSelected)) {
+                                    val first = live(secondTap) ?: return
                                     haptics.confirm()
                                     // (a line not saved yet is in the way: the caption is selected, Write says the rest)
-                                    if (!openCaptionWrite(state, secondTap, keyboard = true) && state.captions.any { it.id == secondTap }) state.selectedCaption = secondTap
-                                    if (state.selectedCaption == secondTap) state.followCaptionTrack(secondTap)
+                                    if (!openCaptionWrite(state, first.id, keyboard = true)) state.selectedCaption = first.id
+                                    if (state.selectedCaption == first.id) state.followCaptionTrack(first.id)
                                     return
                                 }
+                                val tapped = live(under)
+                                if (under != null && tapped == null) return
                                 haptics.tick()
+                                val up = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
+                                val quick = up - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis
                                 if (write) {
-                                    // the open caption stays open, another one is opened; an empty stretch changes nothing
-                                    if (cap == null) return
-                                    val t = (start.x + scroll0) / pps
-                                    // (beside the open caption, where its edge can be grabbed: a tap is on the block under the finger
-                                    // all the same – a short one lies wholly within that reach –, or in the gap)
-                                    val tapped = if (focus != null && (t < cap.start || t > cap.end)) captionUnder(start) else cap
                                     if (tapped == null) {
+                                        if (focus == null || cap == null) return
+                                        val t = (start.x + scroll0) / pps
                                         state.playing = false
                                         state.playhead = snapFrame(t.coerceAtLeast(0f))
-                                        val up = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
-                                        if (up - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis)
-                                            gapTap[0] = GapTap(CaptionTap(0, start.x, start.y, up), state.playhead, t.coerceAtLeast(0f))
+                                        if (quick) gapTap[0] = GapTap(CaptionTap(0, start.x, start.y, up), state.playhead, t.coerceAtLeast(0f))
                                         return
                                     }
-                                    val up = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
-                                    if (up - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) capTap[0] = CaptionTap(tapped.id, start.x, start.y, up)
+                                    if (quick) capTap[0] = CaptionTap(tapped.id, start.x, start.y, up) to tapped
                                     // (the open one too when the playhead stands outside it: back into it)
                                     if (state.selectedCaption != tapped.id || !state.pictureHas(tapped)) openCaptionWrite(state, tapped.id, keyboard = false)
                                     if (state.selectedCaption == tapped.id) state.captionTrack = tapped.track
                                     return
                                 }
-                                if (cap != null && state.groupSelected) {
+                                if (tapped != null && state.groupSelected) {
                                     // a group is selected: tap adds or removes the caption
-                                    state.toggleMultiCaption(cap.id)
+                                    state.toggleMultiCaption(tapped.id)
                                     return
                                 }
-                                if (cap != null) {
-                                    // (a finger that rested is no first tap of two)
-                                    val up = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
-                                    if (up - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) capTap[0] = CaptionTap(cap.id, start.x, start.y, up)
-                                    state.selectedCaption = if (state.selectedCaption == cap.id) null else cap.id
+                                if (tapped != null) {
+                                    if (quick) capTap[0] = CaptionTap(tapped.id, start.x, start.y, up) to tapped
+                                    state.selectedCaption = if (state.selectedCaption == tapped.id) null else tapped.id
                                     // (what is written, styled and generated goes to the track of the one selected; let go of, it stays there)
-                                    if (state.selectedCaption != null) state.captionTrack = cap.track
+                                    if (state.selectedCaption != null) state.captionTrack = tapped.track
                                     state.selected = null; state.multi = emptySet(); state.multiCaptions = emptySet(); state.multiTransitions = emptySet(); state.selectedTransition = null; state.selectedCut = null
-                                    if (state.selectedCaption != null && !state.centerPlayhead) state.playhead = cap.start
+                                    if (state.selectedCaption != null && !state.centerPlayhead) state.playhead = tapped.start
                                 }
                                 // an empty stretch of the lane: nothing selected any more, as on an empty stretch of a track –
                                 // it cleared a selected caption only, and a clip stayed selected under the tap (the lane is the
@@ -1371,7 +1385,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 return
                             }
                             // (changed under the finger – an undo, another project: what was shown is of a caption that is no more)
-                            val now = live()
+                            val now = live(cap)
                             if (cap != null && now == null) { dragBack(); return }
                             val cut = captionCutPreview
                             val swap = capSwap
@@ -1391,15 +1405,20 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 haptics.confirm()
                                 val sel = state.selectedCaption
                                 val editing = state.editingCaption
-                                state.props?.swapCaptionTexts(from, to) { done ->
-                                    // the selection goes with the text that was dragged – in Write the playhead too (unless
-                                    // something else was chosen, or Write was left, meanwhile)
-                                    if (state.selectedCaption == sel && state.editingCaption == editing) {
-                                        if (done && write) showInWrite(to.id, to.start, to.start)
-                                        else if (done) state.selectedCaption = to.id
-                                        else if (write && !state.centerPlayhead && !state.playing) state.playhead = ph0
+                                state.props?.let { backend ->
+                                    val valid = state.captionSwapGuard(backend, from, to)
+                                    val phSent = state.playhead
+                                    backend.swapCaptionTexts(from, to) { done ->
+                                        if (valid() && state.selectedCaption == sel && state.editingCaption == editing) {
+                                            if (done && write) {
+                                                if (!state.playing && state.playhead == phSent) showInWrite(to.id, to.start, to.start)
+                                            }
+                                            else if (done) state.selectedCaption = to.id
+                                            else if (write && !state.centerPlayhead && !state.playing && state.playhead == phSent)
+                                                state.playhead = ph0
+                                        }
+                                        if (capSwap === swap) capSwap = null // cleanup even when stale
                                     }
-                                    if (capSwap === swap) capSwap = null
                                 }
                                 scope.launch { delay(1500); if (capSwap === swap) capSwap = null }
                                 return
@@ -2168,7 +2187,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     if (c != null) {
                                         val neighbor = state.clips.firstOrNull { o ->
                                             o.id != c.id && o.track == c.track && o.kind.track == c.kind.track &&
-                                                abs(if (hit.inEdge) o.end - c.start else o.start - c.end) < 0.02f
+                                                o.id !in state.removing && (if (hit.inEdge) meetAtCut(o, c) else meetAtCut(c, o))
                                         }
                                         // the dot moves with the finger from where it was: on from the fade (or crossfade) there is, so
                                         // a short drag gives a short fade
@@ -2476,7 +2495,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 state.trimCommit(orig.copy(length = lastLen), if (tool == Tool.RIPPLE) lastLen - orig.length else 0f)
                             }
                             is Hit.TransEdge -> {
-                                val p = transPreview
+                                val p = transPreview?.takeIf { it.editable(state, fadeClips) && hit.original in state.transitions }
                                 transPreview = null
                                 if (p != null) {
                                     val len = p.end - p.start
@@ -2485,7 +2504,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 }
                             }
                             is Hit.Fade -> {
-                                val p = transPreview
+                                val p = transPreview?.takeIf {
+                                    it.editable(state, fadeClips) &&
+                                        state.transitions.firstOrNull { tr -> if (hit.inEdge) tr.to == hit.id else tr.from == hit.id } == hit.original
+                                }
                                 transPreview = null
                                 if (p != null && p.end - p.start >= FRAME) {
                                     haptics.confirm()
@@ -2881,7 +2903,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                 }
                 // fade handles on the selected video clip
                 val selClip = state.selected?.let { state.clipsById[it] }
-                val sa = selClip?.let { anims[it.id] }
+                val sa = selClip?.takeUnless { state.locked(it.track) }?.let { anims[it.id] }
                 if (focus == null && state.props != null && sa != null && tool != Tool.RAZOR) {
                     val x0 = sa.start.value * pps - sx()
                     val x1 = (sa.start.value + sa.len.value) * pps - sx()
@@ -3059,9 +3081,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                     val text = (if (db > 0.05f) "+" else "") + "%.1f dB".format(db).replace('-', '−')
                     val tw = paint.measureText(text)
                     val pad = 8.dp.toPx()
-                    val bx = (at.x - tw / 2 - pad).coerceIn(4.dp.toPx(), size.width - tw - pad * 2 - 4.dp.toPx())
+                    val edge = 4.dp.toPx()
+                    val w = tw + pad * 2
+                    val right = size.width - w - edge
+                    val bx = if (right >= edge) (at.x - w / 2).coerceIn(edge, right) else (size.width - w) / 2
                     val by = (at.y - 40.dp.toPx()).coerceAtLeast(rulerBasePx + 2.dp.toPx())
-                    drawRoundRect(K.Surface.copy(alpha = 0.93f), Offset(bx, by), Size(tw + pad * 2, 26.dp.toPx()), CornerRadius(13.dp.toPx()))
+                    drawRoundRect(K.Surface.copy(alpha = 0.93f), Offset(bx, by), Size(w, 26.dp.toPx()), CornerRadius(13.dp.toPx()))
                     drawContext.canvas.nativeCanvas.drawText(text, bx + pad, by + 13.dp.toPx() + paint.textSize * 0.36f, paint)
                 }
                 dragTip?.let { tip ->
@@ -3522,8 +3547,8 @@ internal fun Filmstrip(clip: Clip, uri: android.net.Uri, span: () -> Pair<Double
     fun frameOf(k: Long): Double = if (k == Long.MIN_VALUE) (clip.holdAt ?: clip.srcIn).toDouble() else kotlin.math.floor((k + 0.5) * dSrc)
     val times = remember(tiles, dSrc, clip.srcIn, clip.holdAt) { tiles.map { frameOf(it) }.distinct() }
     // loaded frames per source time: a changed tile set loads only the new ones, old ones show meanwhile
-    val frames = remember(uri) { androidx.compose.runtime.mutableStateMapOf<Double, androidx.compose.ui.graphics.ImageBitmap>() }
-    LaunchedEffect(uri, times) {
+    val frames = remember(uri, clip.hold) { androidx.compose.runtime.mutableStateMapOf<Double, androidx.compose.ui.graphics.ImageBitmap>() }
+    LaunchedEffect(uri, clip.hold, times) {
         for (t in times) if (t !in frames) Thumbs.load(ctx, uri, t, exact = clip.hold)?.let { frames[t] = it }
         if (frames.size > 24) frames.keys.retainAll(times.toSet())
     }

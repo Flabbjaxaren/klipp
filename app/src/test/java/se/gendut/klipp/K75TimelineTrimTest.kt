@@ -346,4 +346,109 @@ class K75TimelineTrimTest : K75TimelineBase() {
         assertPlace(1, 3f, 5f)
         assertEquals(listOf(4f, 5f), st.captions.map { it.start })
     }
+
+    private fun captionGroup(first: Float = 1f, init: EditorState.() -> Unit = {}) {
+        show(state(clip(1, V1, first, 3f), clip(2, V2, 7f, 3f)) {
+            hasCaptionLane = true
+            captions = listOf(UiCaption(50, 5f, 7f, "ett"))
+            multi = setOf(1, 2)
+            multiCaptions = setOf(50)
+            init()
+        })
+    }
+
+    private fun dragText(seconds: Float, end: K75TimelineEnd = K75TimelineEnd.UP) =
+        drag(at(6f, "V3", part = 0f).copy(y = y("V3", 0f) - 15f * dp), seconds * pps, end = end)
+
+    private fun previewStart(id: Long): Float {
+        val left = rule.onNodeWithTag("clip:$id", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+        return (left - lanes.fetchSemanticsNode().positionInRoot.x - x(0f)) / pps
+    }
+
+    @Test fun captionGroupPreviewAndDropStopAtTheEarliestClip() {
+        captionGroup()
+        dragText(-4f, K75TimelineEnd.HOLD)
+        assertEquals(4f, st.playhead, 0.02f)
+        assertEquals(0f, previewStart(1), 0.08f)
+        assertEquals(6f, previewStart(2), 0.08f)
+        assertPlace(1, 1f, 3f)
+        assertPlace(2, 7f, 3f)
+        lift()
+        assertPlace(1, 0f, 3f)
+        assertPlace(2, 6f, 3f)
+        assertEquals(4f, st.captions.single().start, 0.02f)
+        assertEquals(st.captions.single().start, st.playhead, 0.02f)
+    }
+
+    @Test fun captionGroupAtZeroKeepsTheOriginalPlayheadOnRelease() {
+        captionGroup(0f) { playhead = 2f }
+        unchanged("left at zero") { dragText(-2f) }
+        assertEquals(5f, st.captions.single().start, 0f)
+        assertEquals(2f, st.playhead, 0f)
+    }
+
+    @Test fun captionGroupLockedClipDoesNotSetTheLimit() {
+        captionGroup { setTrackFlag(V1, "locked", true) }
+        dragText(-3f)
+        assertPlace(1, 1f, 3f)
+        assertPlace(2, 4f, 3f)
+        assertEquals(2f, st.captions.single().start, 0.02f)
+        assertEquals(2f, st.playhead, 0.02f)
+        assertTrue(notices.isNotEmpty())
+    }
+
+    @Test fun captionGroupCancelledRestoresThePictureAndAllTracks() {
+        captionGroup { playhead = 2f }
+        for (end in calledOff) {
+            unchanged("$end") { dragText(3f, end) }
+            assertEquals(2f, st.playhead, 0f)
+            assertEquals(5f, st.captions.single().start, 0f)
+            assertEquals(7f, previewStart(2), 0.08f)
+        }
+    }
+
+    @Test fun captionGroupOnlyTextsStopAtTheirOwnNeighbour() {
+        captionGroup {
+            multi = emptySet()
+            captions = captions + listOf(UiCaption(51, 9f, 10f, "två"), UiCaption(52, 11f, 12f, "tre"))
+            multiCaptions = setOf(50, 51)
+        }
+        dragText(4f)
+        assertEquals(listOf(6f, 10f, 11f), st.captions.map { it.start })
+        assertPlace(1, 1f, 3f)
+        assertEquals(6f, st.playhead, 0.02f)
+    }
+
+    @Test fun captionGroupSnapByStart() {
+        captionGroup { magnet = true; markers = listOf(8f) }
+        dragText(2.8f)
+        assertPlace(1, 4f, 3f)
+        assertEquals(8f, st.captions.single().start, 0.02f)
+    }
+
+    @Test fun captionGroupSnapByEnd() {
+        captionGroup { magnet = true; markers = listOf(10f) }
+        dragText(3.2f)
+        assertPlace(2, 10f, 3f)
+        assertEquals(10f, st.captions.single().end, 0.02f)
+    }
+
+    @Test fun captionGroupMagneticMoveToFirstBoundary() {
+        show(state(clip(1, V1, 0f, 4f), clip(2, V1, 4f, 4f), clip(3, V1, 8f, 3f)) {
+            magnetic = true
+            hasCaptionLane = true
+            captions = listOf(UiCaption(50, 5f, 7f, "text"))
+            multi = setOf(2, 3)
+            multiCaptions = setOf(50)
+        })
+        dragText(-5f, K75TimelineEnd.HOLD)
+        assertEquals(1f, st.playhead, 0.02f)
+        assertEquals(4f, previewStart(3), 0.08f)
+        lift()
+        assertPlace(2, 0f, 4f)
+        assertPlace(3, 4f, 3f)
+        assertPlace(1, 7f, 4f)
+        assertEquals(1f, st.captions.single().start, 0.02f)
+        assertEquals(1f, st.playhead, 0.02f)
+    }
 }

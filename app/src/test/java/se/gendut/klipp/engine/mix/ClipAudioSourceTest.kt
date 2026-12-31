@@ -1,5 +1,11 @@
 package se.gendut.klipp.engine.mix
 
+import java.io.IOException
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import se.gendut.klipp.engine.ChannelLayout
+import se.gendut.klipp.engine.Speaker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -163,4 +169,114 @@ class ClipAudioSourceTest {
     }
 
     private data class Quad(val name: String, val rate: Int, val speed: Double, val expect: List<Int>)
+
+    private class Script(
+        val blocks: List<PcmDecoder.Block>,
+        val seekError: Throwable? = null,
+        val closeError: Throwable? = null,
+    ) : PcmDecoder {
+        var at = 0
+        var closes = 0
+        override fun seek(us: Long) { seekError?.let { throw it } }
+        override fun next() = blocks.getOrNull(at++)
+        override fun close() { closes++; closeError?.let { throw it } }
+    }
+
+    private fun sig(f: Int, c: Int) = (f * 8 + c + 1) / 1024f
+
+    private fun blk(t: Long, from: Int, n: Int, ch: Int = 2, rate: Int = 48_000) =
+        PcmDecoder.Block(t, rate, ch, FloatArray(n * ch) { sig(from + it / ch, it % ch) })
+
+    private fun src(d: PcmDecoder, frames: Long = 8, start: Long = 0, speed: Double = 1.0,
+                    picks: List<Int> = emptyList(), layout: ChannelLayout? = null) =
+        ClipAudioSource(d, start, speed, picks, TrackFormat(48_000, 2), frames, layout = layout)
+
+    @Test fun invalidArgumentsCloseDecoder() {
+        val cases: List<(Script) -> Unit> = listOf(
+            { src(it, start = -1) },
+            { src(it, frames = 0) },
+            { src(it, frames = -1) },
+            { src(it, speed = 0.0) },
+            { src(it, speed = Double.NaN) },
+        )
+        for (make in cases) {
+            val d = Script(emptyList())
+            assertThrows(IllegalArgumentException::class.java) { make(d) }
+            assertEquals(1, d.closes)
+        }
+    }
+
+    @Test fun seekErrorKeepsCloseErrorSuppressed() {
+        val seek = IOException("seek")
+        val close = IllegalStateException("close")
+        val d = Script(emptyList(), seek, close)
+        val thrown = assertThrows(IOException::class.java) { src(d) }
+        assertSame(seek, thrown)
+        assertSame(close, thrown.suppressed.single())
+        assertEquals(1, d.closes)
+    }
+
+    @Test fun doubleCloseClosesOnceAndStopsReading() {
+        val d = Script(emptyList())
+        val s = src(d)
+        s.close()
+        s.close()
+        assertEquals(1, d.closes)
+        assertThrows(IllegalStateException::class.java) { s.read(0, 1, FloatArray(2)) }
+    }
+
+    private fun assertFormatChangeFails(second: PcmDecoder.Block) {
+        val d = Script(listOf(blk(0, 0, 4), second))
+        val s = src(d)
+        val e = assertThrows(IllegalStateException::class.java) { s.read(0, 8, FloatArray(16)) }
+        assertEquals("the file's format changed mid-stream", e.message)
+        s.close()
+        assertEquals(1, d.closes)
+    }
+
+    @Test fun rateChangeMidClipFails() = assertFormatChangeFails(blk(1000, 4, 4, rate = 44_100))
+
+    @Test fun channelChangeMidClipFails() = assertFormatChangeFails(blk(1000, 4, 4, ch = 1))
+
+    @Test fun emptyBlocksLoseNoSamples() {
+        val d = Script(listOf(blk(0, 0, 0), blk(10, 0, 3), blk(100, 3, 0), blk(200, 3, 5)))
+        val out = src(d).use { readAll(it, 8, 2, 5) }
+        assertArrayEquals(FloatArray(16) { sig(it / 2, it % 2) }, out, 0f)
+    }
+
+    private fun three(third: Speaker) = ChannelLayout(
+        listOf(Speaker.FL, Speaker.FR, third),
+        ChannelLayout.Source.USER,
+    )
+
+    /** 17 frames: decoder blocks of 3, reads of 5. */
+    private fun mix(input: FloatArray, width: Int, picks: List<Int>,
+                    layout: ChannelLayout?): FloatArray {
+        val blocks = (0 until 17).chunked(3).map { part ->
+            PcmDecoder.Block(part.first() * 1_000_000L / 48_000, 48_000, width,
+                input.copyOfRange(part.first() * width, (part.last() + 1) * width))
+        }
+        return src(Script(blocks), 17, picks = picks, layout = layout).use { readAll(it, 17, 2, 5) }
+    }
+
+    private fun checkThree(width: Int, picks: List<Int>) {
+        val chosen = if (picks.isEmpty()) listOf(0, 1, 2) else picks
+        val input = FloatArray(17 * width) { sig(it / width, it % width) }
+        val stereo = FloatArray(34) { sig(it / 2, chosen[it % 2]) }
+        val withCentre = FloatArray(34) { stereo[it] + sig(it / 2, chosen[2]) * 0.70710677f }
+        assertArrayEquals(stereo, mix(input, width, picks, three(Speaker.LFE)), 0f)
+        assertArrayEquals(withCentre, mix(input, width, picks, three(Speaker.FC)), 1e-7f)
+        assertArrayEquals(withCentre, mix(input, width, picks, null), 1e-7f)
+
+        // wrong size is ignored: assumed L R C
+        val wrong = ChannelLayout(
+            listOf(Speaker.FL, Speaker.FR),
+            ChannelLayout.Source.USER,
+        )
+        assertArrayEquals(withCentre, mix(input, width, picks, wrong), 1e-7f)
+    }
+
+    @Test fun wholeThreeChannelStream() = checkThree(3, emptyList())
+
+    @Test fun pickedPartOfWiderStream() = checkThree(6, listOf(4, 1, 3))
 }

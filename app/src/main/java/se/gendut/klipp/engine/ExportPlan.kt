@@ -16,6 +16,8 @@ interface EncoderInfo {
     fun rate(mime: String, w: Int, h: Int, fps: Double): Support
     /** Main10 (10-bit SDR) with [mime]. */
     fun tenBit(mime: String): Support
+    /** True only when a single encoder confirms the size and the Main10 profile used for an alternative. */
+    fun supportsMain10Size(mime: String, w: Int, h: Int): Boolean = false
     /** HDR (HLG/PQ, 10-bit HEVC). */
     val hdr: Support
     /** HDR kept as PQ ([pq]) or HLG – checked for the transfer the file gets, not just either (review of 519). */
@@ -51,6 +53,14 @@ object PhoneEncoders : EncoderInfo {
         if (e.isNullOrEmpty()) return Support.UNKNOWN
         return if (VideoPipeline.tenBitProfile(mime) != null) Support.YES else Support.NO
     }
+
+    override fun supportsMain10Size(mime: String, w: Int, h: Int): Boolean = runCatching {
+        val (profile, level) = VideoPipeline.tenBitProfile(mime) ?: return false
+        encoders(mime)?.any { encoder ->
+            EncoderUtil.isSizeSupported(encoder, mime, w, h) &&
+                EncoderUtil.findHighestSupportedEncodingLevel(encoder, mime, profile) == level
+        } == true
+    }.getOrDefault(false)
 
     override val hdr: Support get() = if (EncoderCaps.hdrSupported) Support.YES else Support.NO
     override fun keeps(pq: Boolean): Support = if (EncoderCaps.keeps(pq)) Support.YES else Support.NO
@@ -210,7 +220,10 @@ data class ExportPlan(
                 Support.YES -> Unit
                 Support.UNKNOWN -> warnings += Issue(Kind.SIZE_UNKNOWN, st.codec)
                 Support.NO -> {
-                    val other = if (tenBit) null else sizeCodec(st.codec, w, h, caps)
+                    val other = if (tenBit) caps.codecs.firstOrNull { candidate ->
+                        candidate != st.codec && (candidate == MimeTypes.VIDEO_H265 || candidate == MimeTypes.VIDEO_AV1) &&
+                            caps.supportsMain10Size(candidate, w, h)
+                    } else sizeCodec(st.codec, w, h, caps)
                     if (other != null) {
                         warnings += Issue(Kind.SIZE_OTHER_CODEC, st.codec, other, fix = s.copy(codec = other))
                         st = st.copy(codec = other)

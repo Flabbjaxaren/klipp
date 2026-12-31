@@ -1,6 +1,11 @@
 package se.gendut.klipp
 
 import android.net.Uri
+import java.io.IOException
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertNotEquals
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -57,6 +62,7 @@ class ExportSourcesTest {
     }
 
     @Before fun setUp() {
+        Str.init(c)
         SourceIds.resetForTest(c.filesDir)
         SourceIds.cheapForTest = { 5000L to 1234L }      // the same size and change time throughout
         SourceIds.hashForTest = { sha(content) }
@@ -68,6 +74,7 @@ class ExportSourcesTest {
     }
 
     @After fun tearDown() {
+        ExportSources.setNoRoomForTest(false)
         ExportSources.openForTest = null; ExportSources.afterBlockForTest = null; ExportSources.freeForTest = null
         SourceIds.resetForTest()
     }
@@ -200,5 +207,361 @@ class ExportSourcesTest {
         assertTrue(cu != cv)
         assertEquals(u, ExportSources.originalOf(cu))
         assertEquals(v, ExportSources.originalOf(cv))
+        f.release()
+    }
+
+    private fun freezeJob(job: String, progress: (Int) -> Unit = {}) = runBlocking {
+        ExportSources.freeze(c, listOf(u), mapOf(u to SourceIds.gen(u)), job, progress)
+    }
+    private fun assertClean(job: String) {
+        assertEquals(emptyList<String>(), ExportSources.dir(c).list().orEmpty().toList())
+        File(ExportSources.dir(c), "$job-probe").writeText("x")
+        assertEquals("job prefix released", 1, ExportSources.sweep(c))
+    }
+    private fun refused(job: String) =
+        assertThrows(ExportSources.Refused::class.java) { freezeJob(job) }
+
+    @Test fun noSpacePreflightReleasesJob() {
+        ExportSources.freeForTest = { 0L }
+        try { refused("pre"); assertClean("pre") }
+        finally { ExportSources.setNoRoomForTest(false) }
+    }
+
+    @Test fun unreadablePreflightReleasesJob() {
+        SourceIds.cheapForTest = { null }
+        refused("cheap"); assertClean("cheap")
+    }
+
+    @Test fun finalProgressFailureCleansUp() {
+        SourceIds.cheapForTest = { a.size.toLong() to 1234L }
+        var made = emptyList<File>()
+        assertThrows(IllegalStateException::class.java) {
+            freezeJob("prog") {
+                // Only throw after the verified copy has been published.
+                if (it == 100 && ExportSources.dir(c).listFiles()!!.any { f -> f.extension != "part" }) {
+                    made = ExportSources.dir(c).listFiles()!!.toList()
+                    error("ui")
+                }
+            }
+        }
+        assertEquals(1, made.size)
+        assertNull(ExportSources.originalOf(Uri.fromFile(made[0])))
+        assertClean("prog")
+    }
+
+    @Test fun overlappingJobsOwnTheirFiles() {
+        val x = freezeJob("o1"); val y = freezeJob("o2")
+        val yf = File(y.copies.getValue(u).path!!)
+        assertNotEquals(x.copies[u], y.copies[u])
+        x.release()
+        assertArrayEquals(a, yf.readBytes())
+        assertEquals(u, ExportSources.originalOf(y.copies.getValue(u)))
+        val z = freezeJob("o3")
+        assertEquals(x.copies[u], z.copies[u])
+        x.release()
+        assertTrue(File(z.copies.getValue(u).path!!).exists())
+        assertEquals(u, ExportSources.originalOf(z.copies.getValue(u)))
+        y.release(); z.release()
+    }
+
+    @Test fun persistentIoErrorIsRefused() {
+        ExportSources.openForTest = { object : InputStream() {
+            override fun read(): Int = throw IOException("EIO")
+        } }
+        refused("eio"); assertClean("eio")
+    }
+
+    @Test fun transientIoErrorIsRetried() {
+        var opens = 0
+        ExportSources.openForTest = {
+            if (++opens == 1) object : InputStream() {
+                override fun read(): Int = throw IOException("EIO")
+            } else Live()
+        }
+        val f = freezeJob("retry")
+        assertEquals(3, opens)
+        f.release(); assertClean("retry")
+    }
+
+    @Test fun enospcIsSaidAndCleanedUp() {
+        ExportSources.afterBlockForTest = { _, _ -> throw IOException("write failed: ENOSPC") }
+        assertEquals(Str.t(R.string.export_sources_no_space_during, SourceIds.nameOf(u)), refused("full").message)
+        assertClean("full")
+    }
+
+    @Test fun cancellationDuringVerificationCleansUp() {
+        var opens = 0
+        lateinit var job: Job
+        ExportSources.openForTest = {
+            if (++opens == 1) "other".byteInputStream() else object : InputStream() {
+                override fun read(): Int = error("unexpected byte read")
+                override fun read(b: ByteArray, off: Int, len: Int): Int { job.cancel(); b[off] = 1; return 1 }
+            }
+        }
+        runBlocking {
+            job = launch {
+                ExportSources.freeze(c, listOf(u), mapOf(u to SourceIds.gen(u)), "cancel")
+            }
+            job.join()
+        }
+        assertTrue(job.isCancelled)
+        assertEquals(2, opens)
+        assertClean("cancel")
+    }
+
+    @Test fun unreadableSourceWithoutAnAcceptedHashIsRefused() {
+        val unknown = Uri.parse("content://other/88")
+        assertNull(SourceIds.record(unknown))
+        ExportSources.openForTest = { object : InputStream() {
+            override fun read(): Int = throw IOException("EIO")
+        } }
+        val failure = assertThrows(ExportSources.Refused::class.java) {
+            runBlocking { ExportSources.freeze(c, listOf(unknown), emptyMap(), "unknown") }
+        }
+        assertEquals(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(unknown)), failure.message)
+        assertClean("unknown")
+    }
+
+    @Test fun changedSourceIsRefusedDespiteExtraRead() {
+        val extra = Uri.parse("content://test/extra")
+        runBlocking { SourceIds.verified(c, listOf(extra)) }
+        val known = mapOf(u to SourceIds.gen(u))
+
+        content = content + 1.toByte()
+        val changed = SourceIds.accept(c, u, sha(content))
+        assertNotEquals(known[u], changed)
+        // The extra read was never part of the project snapshot.
+        val extraGen = SourceIds.accept(c, extra, sha(content))
+
+        // Copy the extra read first to exercise cleanup on rejection.
+        val reads = listOf(extra, u)
+        val expected = ExportSources.expectedGenerations(known, reads)
+        assertEquals(mapOf(extra to extraGen, u to known.getValue(u)), expected)
+
+        val error = runCatching {
+            runBlocking { ExportSources.freeze(c, reads, expected, "changed") }
+        }.exceptionOrNull()
+
+        assertTrue(error is SourceChangedException)
+        assertTrue(ExportSources.dir(c).listFiles().orEmpty().isEmpty())
+    }
+
+    private fun swapAt(at: Int) = runCatching {
+        var gets = 0
+        val base = mapOf(u to SourceIds.gen(u))
+        val known = object : Map<Uri, Int> by base {
+            override fun get(key: Uri): Int? {
+                if (++gets == at) { content = b; SourceIds.accept(c, u, sha(b)) }
+                return base[key]
+            }
+        }
+        runBlocking { ExportSources.freeze(c, listOf(u), known, "t") }
+    }
+    private fun bytes(f: ExportSources.Frozen, x: Uri = u) = File(f.copies[x]!!.path!!).readBytes()
+
+    // A change between generation lookup and hash lookup must never make the new bytes eligible.
+    @Test fun snapshotNeverUsesNewBytesUnderAnOldGeneration() {
+        swapAt(2).onSuccess {
+            try { assertArrayEquals(a, bytes(it)) } finally { it.release() }
+        }.onFailure { assertTrue(it is SourceChangedException) }
+    }
+
+    @Test fun changedBeforeIdentityLookupStopsCopy() {
+        assertTrue(swapAt(1).exceptionOrNull() is SourceChangedException)
+        assertClean("t")
+    }
+
+    private val u2 = Uri.parse("content://test/new")
+
+    @Test fun firstCopyEstablishesAnIdentityFromTwoMatchingReads() {
+        val f = runBlocking { ExportSources.freeze(c, listOf(u2), mapOf(u2 to 1), "t") }
+        try {
+            assertEquals(2, reads)
+            assertArrayEquals(a, bytes(f, u2))
+            assertEquals(sha(a), SourceIds.record(u2)?.sha256)
+        } finally { f.release() }
+    }
+
+    @Test fun unstableRetryAfterMatchingVerificationIsRefused() {
+        var n = 0
+        ExportSources.openForTest = { content = when (++n) { 1 -> b; 2 -> a; else -> "third".toByteArray() }; Live() }
+        val failure = refused("unstable")
+        assertEquals(3, n)
+        assertEquals(Str.t(R.string.export_sources_unstable, SourceIds.nameOf(u)), failure.message)
+        assertClean("unstable")
+    }
+
+    @Test fun unknownTotalStillReportsCompletion() {
+        SourceIds.cheapForTest = { 0L to 1234L }
+        val progress = mutableListOf<Int>()
+        val f = freezeJob("zero") { progress.add(it) }
+        try {
+            assertEquals(100, progress.last())
+            assertEquals(0, progress.first())
+            assertArrayEquals(a, bytes(f))
+        } finally { f.release() }
+    }
+
+    // The source is replaced and accepted after the Record was read, as the first copy opens it.
+    @Test fun replacementAcceptedAfterRecordReadStopsExport() {
+        val expected = SourceIds.gen(u)
+        // Precondition: without an accepted hash for a, this would test first-time identification instead.
+        assertEquals(sha(a), SourceIds.record(u)?.sha256)
+
+        var opens = 0
+        ExportSources.openForTest = {
+            if (++opens == 1) {
+                content = b
+                SourceIds.accept(c, u, sha(b))
+            }
+            Live()
+        }
+
+        val error = runCatching {
+            runBlocking { ExportSources.freeze(c, listOf(u), mapOf(u to expected), "t") }
+        }.exceptionOrNull()
+
+        assertTrue("$error", error is SourceChangedException)
+        assertEquals(2, opens)                              // copy + verification read
+        assertNotEquals(expected, SourceIds.gen(u))         // the replacement got a new generation
+        assertEquals(sha(b), SourceIds.record(u)?.sha256)
+        assertClean("t")
+    }
+
+    @Test fun preflightUsesOneObservationPerDistinctExternalSource() {
+        val probes = mutableListOf<Uri>()
+        SourceIds.cheapForTest = { probes += it; a.size.toLong() to 1234L }
+        ExportSources.freeForTest = { ExportSources.MARGIN_BYTES + a.size }
+        val own = Uri.fromFile(File(c.filesDir, "local.mp4"))
+        val f = runBlocking { ExportSources.freeze(c, listOf(u, own, u), mapOf(u to SourceIds.gen(u)), "one") }
+        try {
+            assertEquals(listOf(u), probes)
+            assertFalse(ExportSources.noRoom)
+            assertEquals(setOf(u), f.copies.keys)
+            assertArrayEquals(a, bytes(f))
+        } finally { f.release() }
+    }
+
+    @Test fun preflightMissingFirstObservationIsNotAnEmptySource() {
+        var probes = 0
+        SourceIds.cheapForTest = { if (++probes == 1) null else a.size.toLong() to 1234L }
+        ExportSources.freeForTest = { ExportSources.MARGIN_BYTES }
+        val e = assertThrows(ExportSources.Refused::class.java) { freezeJob("missing").release() }
+        assertEquals(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(u)), e.message)
+        assertEquals(1, probes)
+        assertEquals(0, reads)
+        assertClean("missing")
+    }
+
+    @Test fun preflightRequiresTheEntireMarginEvenForHugeLengths() {
+        for (size in listOf(a.size.toLong(), Long.MAX_VALUE)) {
+            SourceIds.cheapForTest = { size to 1L }
+            ExportSources.freeForTest = { if (size == Long.MAX_VALUE) Long.MAX_VALUE else ExportSources.MARGIN_BYTES + size - 1 }
+            assertThrows(ExportSources.Refused::class.java) { freezeJob("full").release() }
+            assertTrue(ExportSources.noRoom)
+            assertEquals(0, reads)
+            assertClean("full")
+        }
+    }
+
+    @Test fun preflightCannotWrapTheSumOfTwoLengths() {
+        SourceIds.cheapForTest = { (Long.MAX_VALUE / 2 + 5) to 1L }
+        ExportSources.freeForTest = { 1L shl 40 }
+        assertThrows(ExportSources.Refused::class.java) {
+            runBlocking { ExportSources.freeze(c, listOf(u, u2), emptyMap(), "sum").release() }
+        }
+        assertTrue(ExportSources.noRoom)
+        assertEquals(0, reads)
+        assertClean("sum")
+    }
+
+    @Test fun preflightUnknownLengthDiskFullCleansThePreviousCopyToo() {
+        SourceIds.cheapForTest = { -1L to 1L }
+        ExportSources.freeForTest = { ExportSources.MARGIN_BYTES }
+        var previous: File? = null
+        ExportSources.openForTest = { uri ->
+            if (uri == u) Live() else {
+                previous = ExportSources.dir(c).listFiles()!!.single()
+                assertEquals(u, ExportSources.originalOf(Uri.fromFile(previous!!)))
+                object : InputStream() { override fun read(): Int = throw IOException("ENOSPC") }
+            }
+        }
+        val e = assertThrows(ExportSources.Refused::class.java) {
+            runBlocking { ExportSources.freeze(c, listOf(u, u2), emptyMap(), "unknown").release() }
+        }
+        assertEquals(Str.t(R.string.export_sources_no_space_during, SourceIds.nameOf(u2)), e.message)
+        assertNull(ExportSources.originalOf(Uri.fromFile(previous!!)))
+        assertClean("unknown")
+    }
+
+    @Test fun preflightLostPartialFileCannotBecomeAnAlias() {
+        val part = File(ExportSources.dir(c), "lost-0.part")
+        ExportSources.afterBlockForTest = { _, _ -> if (part.exists()) assertTrue(part.delete()) }
+        val e = refused("lost")
+        assertEquals(Str.t(R.string.export_sources_unreadable_copy, SourceIds.nameOf(u)), e.message)
+        assertClean("lost")
+    }
+
+    @Test fun preflightCollisionWithLiveWriterDoesNotRemoveItsPart() {
+        var tried = false
+        ExportSources.afterBlockForTest = { _, _ ->
+            if (!tried) {
+                tried = true
+                assertThrows(IllegalStateException::class.java) { freezeJob("same").release() }
+                assertTrue(File(ExportSources.dir(c), "same-0.part").isFile)
+            }
+        }
+        val f = freezeJob("same")
+        try {
+            assertTrue(tried)
+            assertArrayEquals(a, bytes(f))
+        } finally { f.release() }
+        assertClean("same")
+    }
+
+    @Test fun preflightExistingFileAndReservedAliasAreNeverReplaced() {
+        val d = ExportSources.dir(c)
+        val stem = sha(a).take(16)
+        val taken = File(d, "$stem-77")
+        val reserved = Uri.fromFile(File(d, "$stem-1-77"))
+        ExportSources.afterBlockForTest = { _, _ ->
+            if (!taken.exists()) {
+                taken.writeText("other job")
+                ExportSources.aliasForTest(reserved, u2)
+            }
+        }
+        try {
+            val f = freezeJob("safe")
+            try {
+                assertEquals(Uri.fromFile(File(d, "$stem-2-77")), f.copies.getValue(u))
+                assertArrayEquals(a, bytes(f))
+            } finally { f.release() }
+            assertEquals("other job", taken.readText())
+            assertEquals(u2, ExportSources.originalOf(reserved))
+        } finally {
+            ExportSources.aliasForTest(reserved, null)
+            taken.delete()
+        }
+    }
+
+    @Test fun preflightMissingInputOnEitherReadLeavesNoCopy() {
+        val missing = Uri.fromFile(File(c.filesDir.parentFile!!.parentFile, "absent-source.mp4"))
+        assertFalse(ExportSources.appOwned(c, missing))
+        for (first in listOf(true, false)) {
+            var attempts = 0
+            ExportSources.openForTest = { if (++attempts == 1 && !first) Live() else null }
+            val e = assertThrows(ExportSources.Refused::class.java) {
+                runBlocking { ExportSources.freeze(c, listOf(missing), emptyMap(), "absent").release() }
+            }
+            assertEquals(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(missing)), e.message)
+            assertEquals(2, attempts)
+            assertClean("absent")
+        }
+    }
+
+    @Test fun preflightOpaqueFileAndMalformedPathsAreNotAppOwned() {
+        assertFalse(ExportSources.appOwned(c, Uri.parse("file:opaque")))
+        assertFalse(ExportSources.appOwned(c, Uri.parse("file:///bad%00path")))
+        assertFalse(ExportSources.appOwned(c, Uri.fromFile(File(c.dataDir.parentFile, c.dataDir.name + "-other/foo"))))
     }
 }

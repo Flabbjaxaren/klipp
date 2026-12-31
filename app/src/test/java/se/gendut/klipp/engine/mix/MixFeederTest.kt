@@ -386,4 +386,99 @@ class MixFeederTest {
         }
         assertEquals(log.opened, log.closed)
     }
+
+    private class Ramp(val gateAt: Long, val fail: Boolean = false) : PcmSource {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val closes = java.util.concurrent.atomic.AtomicInteger()
+        override fun read(at: Long, frames: Int, dest: FloatArray) {
+            if (at >= gateAt) {
+                entered.countDown()
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                if (fail) throw RuntimeException("late decoder failure")
+            }
+            for (i in 0 until frames) dest[i] = (at + i) / 10_000f
+        }
+        override fun close() { closes.incrementAndGet() }
+    }
+
+    private fun rampPlan(total: Long, src: Ramp) =
+        MixPlan(fmt, total, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, total, { src })), null, { 1f })))
+
+    private fun await(l: java.util.concurrent.CountDownLatch) =
+        assertTrue(l.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+    private fun assertRead(f: MixFeeder, at: Int, ask: Int, expected: Int) {
+        val buf = FloatArray(ask)
+        assertEquals(expected, f.read(at.toLong(), ask, buf))
+        for (i in 0 until expected) assertEquals((at + i) / 10_000f, buf[i], 1e-6f)
+    }
+
+    @Test(timeout = 15_000) fun onlyForwardHitsInsideBufferConsume() {
+        val src = Ramp(256)
+        val f = MixFeeder(rampPlan(1000, src), aheadFrames = 512, block = 64, settleMs = 0)
+        try {
+            assertTrue(!f.waiting)
+            assertRead(f, 0, 16, 0)
+            assertRead(f, 1000, 16, 0)
+            f.seek(0)
+            await(src.entered)
+            assertEquals(256, f.buffered)
+            assertRead(f, 0, 16, 16)
+            assertRead(f, 100, 16, 16)
+            for (miss in listOf(50, 256, 300)) assertRead(f, miss, 16, 0)
+            assertRead(f, 116, 16, 16) // the misses did not consume samples
+            assertRead(f, 250, 16, 6)
+            assertRead(f, 256, 16, 0)
+            assertTrue(f.waiting)
+            assertRead(f, 1000, 16, -1)
+        } finally {
+            f.close(); src.release.countDown()
+        }
+        assertTrue(f.awaitEnded(5000))
+        assertEquals(1, src.closes.get())
+    }
+
+    @Test(timeout = 15_000) fun endGivesShortReadThenMinusOne() {
+        val src = Ramp(Long.MAX_VALUE)
+        MixFeeder(rampPlan(200, src), block = 64, settleMs = 0).use { f ->
+            f.seek(0)
+            val out = play(f, 0, 300)
+            assertArrayEquals(FloatArray(200) { it / 10_000f }, out, 1e-6f)
+            assertRead(f, 200, 16, -1)
+            assertRead(f, 201, 16, -1)
+            assertTrue(!f.waiting)
+        }
+    }
+
+    @Test(timeout = 15_000) fun decoderErrorWhileOpenIsReported() = lateError(closeFirst = false)
+
+    @Test(timeout = 15_000) fun decoderErrorAfterCloseIsSilent() = lateError(closeFirst = true)
+
+    private fun lateError(closeFirst: Boolean) {
+        val src = Ramp(0, fail = true)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val told = java.util.concurrent.CountDownLatch(1)
+        val f = MixFeeder(rampPlan(1000, src), settleMs = 0,
+            onFailed = { _, _ -> calls.incrementAndGet(); told.countDown() })
+        try {
+            f.seek(0)
+            await(src.entered)
+            if (closeFirst) {
+                f.close()
+                assertRead(f, 0, 16, -1)
+                f.close()
+            }
+            src.release.countDown()
+            if (!closeFirst) await(told)
+        } finally {
+            f.close(); src.release.countDown()
+        }
+        assertTrue(f.awaitEnded(5000))
+        assertEquals(if (closeFirst) 0 else 1, calls.get())
+        assertTrue(!f.waiting)
+        assertEquals(if (closeFirst) null else "late decoder failure", f.failed?.message)
+        assertEquals(1, src.closes.get())
+        assertRead(f, 0, 16, -1)
+    }
 }

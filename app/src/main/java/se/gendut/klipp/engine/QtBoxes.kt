@@ -68,7 +68,7 @@ object QtBoxes {
             1L -> { if (h.size < 16) return null; size = b.getLong(8); body = pos + 16 }
             0L -> size = limit - pos
         }
-        if (size < body - pos || pos + size > limit) return null
+        if (size < body - pos || size > limit - pos) return null
         return Box(type, pos, body, pos + size)
     }
 
@@ -90,12 +90,12 @@ object QtBoxes {
                     }
                 }
                 in CONTAINERS -> walk(src, box.body, box.end, st, depth + 1, track)
-                "hdlr" -> if (track != null && track.handler == null) {
+                "hdlr" -> if (track != null && track.handler == null && box.end - box.body >= 12) {
                     // version/flags, pre_defined (QuickTime: component type), then the handler type
                     val b = src.read(box.body, 12)
                     if (b.size >= 12) track.handler = fourcc(b, 8)
                 }
-                "stsd" -> if (track != null && track.entry == null) {
+                "stsd" -> if (track != null && track.entry == null && box.end - box.body >= 16) {
                     // version/flags, entry count, then the first entry: size, format
                     val b = src.read(box.body, 16)
                     if (b.size >= 16) track.entry = fourcc(b, 12)
@@ -157,7 +157,7 @@ object QtBoxes {
         for (i in 0 until n.coerceAtMost(4096)) {
             if (bb.remaining() < 8) break
             val size = bb.int
-            if (size < 8 || size - 8 > bb.remaining() + 4) break
+            if (size < 8 || size - 8 > bb.remaining() - 4) break
             bb.position(bb.position() + 4) // namespace ("mdta")
             val name = ByteArray(size - 8).also { bb.get(it) }
             out += String(name, Charsets.UTF_8)

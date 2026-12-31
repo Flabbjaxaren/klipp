@@ -833,34 +833,47 @@ object ZoomPreset {
 }
 
 /**
- * Pictures' sizes, read once per file: keyed by the file's address. They were keyed by the project's media item id, and
+ * Pictures' sizes, keyed by file address and content generation. They were keyed by the project's media item id, and
  * a new project starts its ids at 1 again (an Undo can reuse one too) – a portrait clip took a landscape clip's size from
  * the project before and was filled to over 300 %; a relinked or newly developed file kept its old size.
  */
 class PictureSizes(private val load: (android.net.Uri) -> Pair<Int, Int>?) {
-    private val sizes = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
-    fun of(uri: android.net.Uri?): Pair<Int, Int>? {
-        uri ?: return null
-        val k = uri.toString()
-        return sizes[k] ?: load(uri)?.also { sizes[k] = it }
+    private class Entry(val gen: Int, val size: Pair<Int, Int>)
+    private val sizes = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+    private fun entry(u: android.net.Uri): Entry? {
+        val k = u.toString()
+        repeat(2) {
+            val g = SourceIds.gen(u)
+            sizes[k]?.let { if (it.gen == g) return it }
+            val s = load(u)
+            if (SourceIds.gen(u) == g) return s?.let { Entry(g, it).also { e -> sizes[k] = e } }
+        }
+        return null // The file keeps changing.
     }
+    private fun current(u: android.net.Uri, e: Entry?) = e?.takeIf { it.gen == SourceIds.gen(u) }?.size
+    private fun read(uris: Collection<android.net.Uri?>) =
+        uris.filterNotNull().distinctBy { it.toString() }.map { it to entry(it) }
+
+    fun of(uri: android.net.Uri?) = uri?.let { current(it, entry(it)) }
 
     /**
-     * The sizes of [uris] by address, each file read at most once in this call. A refit looked each clip up on its own,
+     * The sizes of [uris] by address, one read per file unless the source changes during the read. A refit looked each clip up on its own,
      * so a file that can't be read (offline, revoked, broken – never kept, see [of]) was read again for every clip
      * that uses it. Blocking: call off the main thread ([byItem]).
      */
     fun ofAll(uris: Collection<android.net.Uri?>): Map<String, Pair<Int, Int>?> =
-        uris.filterNotNull().distinctBy { it.toString() }.associate { it.toString() to of(it) }
+        read(uris).associate { (u, e) -> u.toString() to current(u, e) }
 
     /**
      * The sizes of items' files ([addr]: item → its file's address), read on [io]. A Fill / Fit or format change
      * read them on the main thread – the edit runs in the UI's scope – and a file not yet read was opened there with a
      * metadata reader, then decoded for its bounds; now the main thread only waits for the table.
      */
-    suspend fun byItem(addr: Map<Long, android.net.Uri?>, io: kotlinx.coroutines.CoroutineDispatcher): Map<Long, Pair<Int, Int>?> =
-        withContext(io) {
-            val s = ofAll(addr.values)
-            addr.mapValues { (_, u) -> u?.let { s[it.toString()] } }
+    suspend fun byItem(addr: Map<Long, android.net.Uri?>, io: kotlinx.coroutines.CoroutineDispatcher): Map<Long, Pair<Int, Int>?> {
+        return withContext(io) {
+            val found = ofAll(addr.values)
+            addr.mapValues { (_, u) -> u?.let { found[it.toString()] } }
         }
+    }
 }

@@ -110,10 +110,7 @@ object Proxies {
         formatGen++
         val pending = (listOfNotNull(runningJob) + queue).map { it.uri }
         if (pending.isNotEmpty()) se.gendut.klipp.CrashReport.note("proxy format changed: ${pending.size} remade (${runningJob?.uri?.lastPathSegment ?: "none"} stopped)")
-        running?.let { t -> runCatching { t.cancel() } }
-        runningJob?.let { j -> File(fileFor(context, j.uri, j.sig).path + ".tmp").delete() }
-        running = null; runningJob = null
-        runningBoost?.close(); runningBoost = null
+        cancelRunning()?.let { j -> File(fileFor(context, j.uri, j.sig).path + ".tmp").delete() }
         queue.clear()
         pending.forEach { progress.remove(key(it)) }
         checked.clear()
@@ -416,19 +413,28 @@ object Proxies {
         "${statusOf(uri)}; running ${runningJob?.uri?.lastPathSegment ?: "none"}, place in queue ${queue.indexOfFirst { it.uri == uri }} of ${queue.size}, " +
             "held by export ${BackgroundWork.exporting}, preview ${BackgroundWork.previewFirst}, RAW $held"
 
-    private fun stopHeld(why: String = if (BackgroundWork.exporting) "the export" else "the preview") {
-        val t = running ?: return
+    private fun releaseRunning() {
+        val boost = runningBoost
+        running = null; runningJob = null; runningBoost = null
+        boost?.close()
+    }
+
+    private fun cancelRunning(): Job? {
+        val t = running
         val job = runningJob
-        running = null; runningJob = null
-        runCatching { t.cancel() }
-        runningBoost?.close(); runningBoost = null
+        // Detach first. A listener called by cancel must not touch the next job's file.
+        releaseRunning()
+        t?.let { runCatching { it.cancel() } }
+        return job
+    }
+
+    private fun stopHeld(why: String = if (BackgroundWork.exporting) "the export" else "the preview") {
+        val job = cancelRunning() ?: return
         val c = app
-        if (job != null) {
-            if (c != null) File(fileFor(c, job.uri, job.sig).path + ".tmp").delete()
-            progress[key(job.uri)] = -1
-            queue.addFirst(job)
-        }
-        se.gendut.klipp.CrashReport.note("proxy stopped for $why: ${job?.uri?.lastPathSegment}")
+        if (c != null) File(fileFor(c, job.uri, job.sig).path + ".tmp").delete()
+        progress[key(job.uri)] = -1
+        queue.addFirst(job)
+        se.gendut.klipp.CrashReport.note("proxy stopped for $why: ${job.uri.lastPathSegment}")
     }
 
     private fun next() {
@@ -481,8 +487,8 @@ object Proxies {
             .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(ten != null))
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    boost.close()
-                    running = null; runningJob = null; runningBoost = null
+                    if (runningBoost !== boost) return
+                    releaseRunning()
                     if (tmp.renameTo(out)) {
                         se.gendut.klipp.CrashReport.note("proxy done: ${u.lastPathSegment} (${job.sig}) ${out.length() shr 20} MB")
                         if (dragging && pinned == null) pinned = ready.toMap()
@@ -498,8 +504,8 @@ object Proxies {
                 }
 
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                    boost.close()
-                    running = null; runningJob = null; runningBoost = null
+                    if (runningBoost !== boost) return
+                    releaseRunning()
                     se.gendut.klipp.CrashReport.note("proxy error: ${exportException.errorCodeName} ${exportException.message}")
                     tmp.delete()
                     if (job.hdr && k !in glTried) {
@@ -525,7 +531,12 @@ object Proxies {
             })
             .build()
         running = t; runningJob = job; runningBoost = boost
-        runCatching { t.start(comp, tmp.absolutePath) }.onFailure { boost.close(); running = null; failed += k; progress.remove(k); next(); return }
+        runCatching { t.start(comp, tmp.absolutePath) }.onFailure {
+            if (runningBoost !== boost) return
+            cancelRunning()
+            tmp.delete()
+            failed += k; progress.remove(k); next(); return
+        }
         val holder = ProgressHolder()
         main.post(object : Runnable {
             override fun run() {
@@ -550,7 +561,7 @@ object Proxies {
     /** Delete all proxy files (they are recreated when needed). */
     fun clear(context: Context) {
         formatGen++; clearGen++
-        running?.cancel(); running = null
+        cancelRunning()
         queue.clear(); progress.clear(); failed.clear(); checked.clear()
         pinned = null
         ready.clear()
@@ -588,9 +599,7 @@ object Proxies {
         dropSerial++
         for (s in sources) dropped[s] = dropSerial
         runningJob?.takeIf { it.uri.toString() in sources }?.let { j ->
-            running?.let { t -> runCatching { t.cancel() } }
-            running = null; runningJob = null
-            runningBoost?.close(); runningBoost = null
+            cancelRunning()
             File(fileFor(context, j.uri, j.sig).path + ".tmp").delete()
         }
         queue.removeAll { it.uri.toString() in sources }

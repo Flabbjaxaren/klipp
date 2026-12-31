@@ -40,8 +40,8 @@ object TauTrace {
 
     /** Lines from number [from] (counted from the trace's start) on, at most [max]; and the number after the last. */
     fun read(from: Int, max: Int): Pair<List<String>, Int> = synchronized(lock) {
-        val i = (from - dropped).coerceAtLeast(0)
-        val part = if (i >= lines.size) emptyList() else lines.subList(i, minOf(lines.size, i + max)).toList()
+        val i = (from.coerceAtLeast(0) - dropped).coerceAtLeast(0)
+        val part = if (i >= lines.size) emptyList() else lines.subList(i, i + max.coerceIn(0, lines.size - i)).toList()
         part to (dropped + i + part.size)
     }
 }

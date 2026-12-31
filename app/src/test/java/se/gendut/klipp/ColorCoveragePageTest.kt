@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -406,5 +407,170 @@ class ColorCoveragePageTest {
         } finally {
             StillStore.stills.clear()
         }
+    }
+
+    private val rgbTag = "curve"
+    private val hslTag = "hslCurve"
+    private val tight = listOf(0f to .1f, .498f to .2f, .50f to .5f, .502f to .8f, 1f to .9f)
+    private val spread = listOf(0f to .2f, .5f to .5f, 1f to .8f)
+
+    private fun GradeNode.channel(k: String) = when (k) {
+        "Y" -> curveY.points
+        "R" -> curveR.points
+        "G" -> curveG.points
+        else -> curveB.points
+    }
+
+    private fun GradeNode.withChannel(k: String, p: List<Pair<Float, Float>>) = when (k) {
+        "Y" -> copy(curveY = Curve(p))
+        "R" -> copy(curveR = Curve(p))
+        "G" -> copy(curveG = Curve(p))
+        else -> copy(curveB = Curve(p))
+    }
+
+    private fun rgb(k: String, p: List<Pair<Float, Float>>): GradeNode {
+        val start = GradeNode(1).withChannel(k, p)
+        curves(start, -1)
+        if (k != "Y") tap2("curveCh:${"YRGB".indexOf(k)}")
+        rule.waitForIdle()
+        return start
+    }
+
+    private fun hsl(kind: HslKind, p: List<Pair<Float, Float>>): GradeNode {
+        val start = GradeNode(1, hsl = HslCurves().with(kind, HslCurve(p)))
+        curves(start, kind.ordinal)
+        return start
+    }
+
+    private fun TouchInjectionScope.at(x: Float, y: Float) = Offset(width * x, height * (1 - y))
+
+    private fun doubleTap(tag: String, x: Float, y: Float) {
+        repeat(2) {
+            rule.onNodeWithTag(tag).performTouchInput { down(at(x, y)); up() }
+            rule.waitForIdle()
+        }
+    }
+
+    /** Drar långt ovanför rutan, med ytterligare en rörelse där ute. */
+    private fun dragOut(tag: String, x: Float, y: Float) {
+        rule.onNodeWithTag(tag).performTouchInput {
+            down(at(x, y))
+            moveTo(Offset(width * x, -120.dp.toPx()))
+            moveTo(Offset(width * (x + .1f), -160.dp.toPx()))
+            up()
+        }
+        rule.waitForIdle()
+    }
+
+    private fun assertPoints(expected: List<Pair<Float, Float>>, actual: List<Pair<Float, Float>>) {
+        assertEquals(expected.size, actual.size)
+        expected.zip(actual).forEach { (e, a) ->
+            assertEquals(e.first, a.first, .003f)
+            assertEquals(e.second, a.second, .01f)
+        }
+    }
+
+    private fun tightRgbDrag(k: String) {
+        val start = rgb(k, tight)
+        draw(rgbTag, .50f to .5f, .7f to .65f)
+        assertPoints(tight.toMutableList().apply { set(2, .5f to .65f) }, node.channel(k))
+        assertEquals(tight[2].first, node.channel(k)[2].first, 0f)
+        assertEquals(start, node.withChannel(k, tight)) // inget annat ändrat
+    }
+
+    @Test fun tightLumaPointsMoveOnlyInY() = tightRgbDrag("Y")
+
+    @Test fun tightBluePointsMoveOnlyInY() = tightRgbDrag("B")
+
+    private fun tightHslDrag(kind: HslKind) {
+        val start = hsl(kind, tight)
+        draw(hslTag, .50f to .5f, .3f to .65f)
+        assertPoints(tight.toMutableList().apply { set(2, .5f to .65f) }, node.hsl[kind].points)
+        assertEquals(tight[2].first, node.hsl[kind].points[2].first, 0f)
+        assertEquals(start, node.copy(hsl = node.hsl.with(kind, HslCurve(tight))))
+    }
+
+    @Test fun tightHuePointsMoveOnlyInY() = tightHslDrag(HslKind.HUE_SAT)
+
+    @Test fun tightLumaAxisPointsMoveOnlyInY() = tightHslDrag(HslKind.LUM_SAT)
+
+    @Test fun firstHuePointWithACloseNeighbourDoesNotCrash() {
+        val p = listOf(.001f to .5f, .003f to .8f, .6f to .5f)
+        hsl(HslKind.HUE_SAT, p)
+        draw(hslTag, .001f to .5f, .2f to .35f)
+        assertEquals(p.first().first, hueSat().first().first, 0f)
+        assertPoints(listOf(.001f to .35f, p[1], p[2]), hueSat())
+    }
+
+    @Test fun anRgbEndPointKeepsItsXAndCannotBeDraggedAway() {
+        rgb("Y", spread)
+        draw(rgbTag, .002f to .2f, .4f to .35f)
+        assertPoints(listOf(0f to .35f, spread[1], spread[2]), node.channel("Y"))
+        dragOut(rgbTag, .002f, .35f)
+        assertEquals(3, node.channel("Y").size)
+        assertEquals(0f, node.channel("Y")[0].first, .003f)
+    }
+
+    @Test fun aLumaAxisEndPointIsLocked() {
+        hsl(HslKind.LUM_SAT, spread)
+        doubleTap(hslTag, .998f, .8f)
+        assertPoints(spread, node.hsl[HslKind.LUM_SAT].points)
+        dragOut(hslTag, .998f, .8f)
+        assertEquals(3, node.hsl[HslKind.LUM_SAT].points.size)
+        assertEquals(1f, node.hsl[HslKind.LUM_SAT].points[2].first, .003f)
+    }
+
+    @Test fun doubleTapRemovesAMiddlePoint() {
+        val start = rgb("R", spread)
+        doubleTap(rgbTag, .5f, .5f)
+        assertPoints(listOf(spread[0], spread[2]), node.channel("R"))
+        assertEquals(start, node.withChannel("R", spread))
+    }
+
+    @Test fun doubleTapKeepsAnRgbEndPoint() {
+        rgb("Y", spread)
+        doubleTap(rgbTag, .002f, .2f)
+        assertPoints(spread, node.channel("Y"))
+    }
+
+    @Test fun draggingFarOutRemovesOnlyOnePoint() {
+        val p = listOf(.1f to .1f, .35f to .35f, .65f to .65f, .9f to .9f)
+        val start = rgb("G", p)
+        dragOut(rgbTag, .35f, .35f)
+        assertPoints(listOf(p[0], p[2], p[3]), node.channel("G"))
+        assertEquals(start, node.withChannel("G", p))
+    }
+
+    @Test fun draggingFarOutRemovesAHuePoint() {
+        val p = listOf(.2f to .2f, .5f to .5f, .8f to .8f)
+        hsl(HslKind.HUE_SAT, p)
+        dragOut(hslTag, .5f, .5f)
+        assertPoints(listOf(p[0], p[2]), hueSat())
+    }
+
+    @Test fun anRgbPointStopsShortOfItsNeighbours() {
+        rgb("Y", spread)
+        draw(rgbTag, .5f to .5f, 1.02f to .5f)
+        assertPoints(listOf(spread[0], .99f to .5f, spread[2]), node.channel("Y"))
+        draw(rgbTag, .99f to .5f, -.02f to .5f)
+        assertPoints(listOf(spread[0], .01f to .5f, spread[2]), node.channel("Y"))
+    }
+
+    @Test fun aCancelledDragCommitsNothing() {
+        val start = rgb("Y", spread)
+        rule.onNodeWithTag(rgbTag).performTouchInput {
+            down(at(.50f, .5f))
+            moveTo(at(.7f, .65f))
+            cancel()
+        }
+        rule.waitForIdle()
+        assertEquals(start, node)
+    }
+
+    @Test fun doubleTapDeletesOnlyTheChosenHue() {
+        val p = listOf(.2f to .2f, .5f to .5f, .8f to .8f)
+        hsl(HslKind.HUE_SAT, p)
+        doubleTap(hslTag, .5f, .5f)
+        assertPoints(listOf(p[0], p[2]), hueSat())
     }
 }

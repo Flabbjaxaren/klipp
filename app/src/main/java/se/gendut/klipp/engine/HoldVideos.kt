@@ -111,6 +111,19 @@ object HoldVideos {
     /** The effect that draws a freeze frame's picture over the carrier (first, after the pre-roll drop); null for a picture's video. */
     fun frameEffect(played: File): androidx.media3.common.Effect? = if (HoldFrames.isFrame(played)) HoldFrame(played) else null
 
+    internal var failureRevision by mutableIntStateOf(0)
+        private set
+
+    /** Main thread. Whether the layer can still expect this missing video to arrive. */
+    internal fun canPrepare(still: File, sec: Double): Boolean {
+        val len = lengthFor(sec) ?: return false
+        val out = if (isHold(still)) {
+            if (len > LiveCuts.GAP_LENGTH_S) return false
+            frameFor(still)
+        } else outFor(still, len, shortFor(still))
+        return out.path !in failed
+    }
+
     /** Makes what a still of [sec] from [still] plays as ([file]) in the background if it isn't there. */
     fun ensure(still: File, sec: Double) {
         val len = lengthFor(sec) ?: return
@@ -144,7 +157,7 @@ object HoldVideos {
         running = null
         pending -= job.out.path
         busy = pending.size
-        if (ok) revision++ else failed += job.out.path
+        if (ok) revision++ else if (failed.add(job.out.path)) failureRevision++
         next(c)
     }
 

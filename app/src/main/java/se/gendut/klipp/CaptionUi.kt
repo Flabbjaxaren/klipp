@@ -402,7 +402,10 @@ fun CaptionStyleContent(
             if (kind == null) backend.setCaptionStyle(track, mapOf("restoreOwn" to true)) else backend.setCaptionStyle(track, mapOf("preset" to kind.name))
         }
         CaptionStyleTab.TEXT -> CaptionTextPart(st, set)
-        CaptionStyleTab.COLOR -> CaptionColorPart(st, set)
+        CaptionStyleTab.COLOR -> CaptionColorPart(st) { change ->
+            haptics.tick()
+            backend.editCaptionStyle(track, change)
+        }
         CaptionStyleTab.PLACE -> CaptionPlacement(backend, track, st, fitZone, onFitZone, set)
         CaptionStyleTab.WORDS -> CaptionWordsPart(backend, track, st, set)
     }
@@ -570,20 +573,20 @@ private fun CaptionTextPart(st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
 
 /** The colors, one of them at a time: the text's, the outline's (with its thickness) and the plate behind the text. */
 @Composable
-private fun CaptionColorPart(st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
+private fun CaptionColorPart(st: CaptionStyle, edit: ((CaptionStyle) -> Map<String, Any>) -> Unit) {
     var mode by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         Segmented(listOf(stringResource(R.string.captionstyle_color_text) to null, stringResource(R.string.captionui_outline) to null, stringResource(R.string.captionstyle_color_plate) to null),
             mode, { "capColor:" + listOf("text", "outline", "plate")[it] }) { mode = it }
     }
     when (mode) {
-        0 -> ColorRow(st.color, CAPTION_COLORS, "capTextColor") { set(mapOf("color" to CaptionStyle.hex(it))) }
+        0 -> ColorRow(st.color, CAPTION_COLORS, "capTextColor") { rgb -> edit { mapOf("color" to CaptionStyle.hex(rgb)) } }
         1 -> {
-            ColorRow(st.outlineColor, OUTLINE_COLORS, "capOutlineColor") { set(mapOf("outlineColor" to CaptionStyle.hex(it))) }
+            ColorRow(st.outlineColor, OUTLINE_COLORS, "capOutlineColor") { rgb -> edit { mapOf("outlineColor" to CaptionStyle.hex(rgb)) } }
             val off = stringResource(R.string.captionui_off)
-            PropSlider(stringResource(R.string.captionstyle_outline_width), st.outline, 0f, 12f, 0f, { if (it < 0.05f) off else "%.1f".format(it) }, "capOutline", lane = false) { set(mapOf("outline" to it.toDouble())) }
+            PropSlider(stringResource(R.string.captionstyle_outline_width), st.outline, 0f, 12f, 0f, { if (it < 0.05f) off else "%.1f".format(it) }, "capOutline", lane = false) { value -> edit { mapOf("outline" to value.toDouble()) } }
         }
-        else -> CaptionPlatePart(st, set)
+        else -> CaptionPlatePart(st, edit)
     }
 }
 

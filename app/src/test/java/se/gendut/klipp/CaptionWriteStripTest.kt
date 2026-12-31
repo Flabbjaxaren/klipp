@@ -46,11 +46,22 @@ class CaptionWriteStripTest {
         var by = 0f
         override fun moveCaption(id: Long, dt: Float) { log += "move $id"; by = dt }
         override fun trimCaption(id: Long, inEdge: Boolean, dt: Float) { log += "trim $id"; by = dt }
+        /** Holds the answer to a swap until [answer] is called. */
+        var hold = false
+        var pending: ((Boolean) -> Unit)? = null
+
         override fun swapCaptionTexts(a: UiCaption, b: UiCaption, done: (Boolean) -> Unit) {
             log += "swap ${a.id} ${b.id}"
-            st.captions = st.captions.map { c -> when (c.id) { a.id -> c.copy(text = b.text); b.id -> c.copy(text = a.text); else -> c } }
-            done(true)
+            val reply = { ok: Boolean ->
+                if (ok) st.captions = st.captions.map { c ->
+                    when (c.id) { a.id -> c.copy(text = b.text); b.id -> c.copy(text = a.text); else -> c }
+                }
+                done(ok)
+            }
+            if (hold) pending = reply else reply(true)
         }
+
+        fun answer(ok: Boolean) { val p = checkNotNull(pending); pending = null; p(ok) }
     }
 
     private var editing by mutableStateOf(true)
@@ -295,5 +306,156 @@ class CaptionWriteStripTest {
         drag(at(4f, 35f), at(4f, 91f))
         drag(at(4f, 35f), at(9.5f, 35f))
         assertTrue(be.log.toString(), be.log.none { it.startsWith("split") || it.startsWith("swap") })
+    }
+
+    private fun heldSwap(): Backend = write().also {
+        it.hold = true
+        drag(at(4f), at(9.5f))
+        assertTrue("swap is waiting", it.pending != null)
+    }
+    private fun onUi(block: () -> Unit) { rule.runOnUiThread(block); rule.waitForIdle() }
+
+    @Test fun aLateSwapIsFollowed() {
+        val be = heldSwap()
+        onUi { be.answer(true) }
+        assertOpen(2, be)
+        assertEquals(7f, be.st.playhead, 1e-3f)
+    }
+
+    private fun assertLateSwapIgnored(ok: Boolean, change: (Backend) -> Unit) {
+        val be = heldSwap()
+        val ph = be.st.playhead
+        assertEquals("the drag moved the playhead", 2f, ph, 1e-3f)
+        onUi { change(be); be.answer(ok) }
+        assertOpen(1, be)
+        assertEquals(ph, be.st.playhead, 1e-3f)
+    }
+    private fun Backend.alter(id: Long, f: (UiCaption) -> UiCaption) {
+        st.captions = st.captions.map { if (it.id == id) f(it) else it }
+    }
+
+    @Test fun aRetimedSourceIsNotFollowed() = assertLateSwapIgnored(true) { be -> be.alter(1) { it.copy(end = 5f) } }
+    @Test fun aRetimedTargetIsNotFollowed() = assertLateSwapIgnored(true) { be -> be.alter(2) { it.copy(end = 10f) } }
+    @Test fun aTargetOnAnotherTrackIsNotFollowed() = assertLateSwapIgnored(true) { be -> be.alter(2) { it.copy(track = 8) } }
+    @Test fun aRefusalForAnOldBackendLeavesThePlayhead() =
+        assertLateSwapIgnored(false) { be -> be.st.props = Backend(be.st) }
+
+    @Test fun aLateRefusalPutsThePlayheadBack() {
+        val be = heldSwap()
+        onUi { be.answer(false) }
+        assertOpen(1, be)
+        assertEquals(3f, be.st.playhead, 1e-3f)
+    }
+
+    @Test fun aLateRefusalKeepsANewerSeek() {
+        val be = heldSwap()
+        onUi { be.st.playhead = 6.5f }
+        onUi { be.answer(false) }
+        assertEquals(6.5f, be.st.playhead, 1e-3f)
+    }
+
+    @Test fun aLateSuccessKeepsANewerSeek() {
+        val be = heldSwap()
+        onUi { be.st.playhead = 6.5f }
+        onUi { be.answer(true) }
+        assertOpen(1, be)
+        assertEquals(6.5f, be.st.playhead, 1e-3f)
+    }
+
+    private fun joined(strip: Boolean = true) = write(strip).also { be ->
+        rule.runOnUiThread { be.alter(2) { it.copy(start = 6f) } }
+        rule.waitForIdle()
+    }
+
+    @Test fun boundaryTapAndTrimHaveDifferentTargets() {
+        val be = joined()
+        drag(at(6f), at(4.5f))
+        assertEquals(listOf("trim 1"), be.edits())
+        assertOpen(1, be)
+        tap(at(6f))
+        assertOpen(2, be)
+        assertEquals(6f, be.st.playhead, 0.001f)
+        tap(at(5.96f))
+        assertOpen(1, be)
+    }
+
+    @Test fun boundaryDoubleTapOpensTheIncomingCaption() {
+        val be = joined()
+        touch { down(at(6f)); advanceEventTime(30); up(); advanceEventTime(100); down(at(6f)); advanceEventTime(30); up() }
+        assertOpen(2, be)
+        assertEquals(2L, be.st.captionWrite.keyboard)
+    }
+
+    @Test fun boundaryEndWithNoNeighbourSeeksToTheGap() {
+        val be = write()
+        tap(at(6f))
+        assertOpen(1, be)
+        assertEquals(6f, be.st.playhead, 0.001f)
+        assertTrue(be.edits().isEmpty())
+    }
+
+    @Test fun boundaryInFullTimelineSelectsTheNextCaption() {
+        val be = joined(strip = false)
+        rule.runOnIdle { be.st.editingCaption = false }
+        tap(at(6f, 35f))
+        assertEquals(2L, be.st.selectedCaption)
+        assertEquals(6f, be.st.playhead, 0.001f)
+        tap(at(5.96f, 35f))
+        assertEquals(1L, be.st.selectedCaption)
+    }
+
+    @Test fun boundaryBodyDragWithoutHandlesMovesOnlyTheIncomingCaption() {
+        val be = joined()
+        rule.runOnIdle { be.st.selectedCaption = null }
+        drag(at(6f), at(7.5f))
+        assertEquals(listOf("move 2"), be.edits())
+        assertOpen(2, be)
+    }
+
+    @Test fun boundaryRetimedWhileDownCannotHijackATap() {
+        val be = write()
+        touch { down(at(9f)) }
+        rule.runOnIdle { be.alter(2) { it.copy(start = 10f) } }
+        touch { advanceEventTime(30); up() }
+        assertOpen(1, be)
+        assertEquals(3f, be.st.playhead, 0.001f)
+    }
+
+    @Test fun boundaryRetimedBetweenTapsDoesNotOpenTheKeyboard() {
+        val be = write()
+        touch { down(at(4f)); advanceEventTime(30); up() }
+        rule.runOnIdle { be.alter(1) { it.copy(end = 3.5f) } }
+        touch { advanceEventTime(100); down(at(4f)); advanceEventTime(30); up() }
+        assertEquals(null, be.st.captionWrite.keyboard)
+        assertOpen(1, be)
+    }
+
+    @Test fun boundaryTapDiscardsARemovedOrRelocatedTarget() {
+        val be = write()
+        for (replacement in listOf(listOf(a, other), listOf(a, b.copy(track = 8), other))) {
+            rule.runOnIdle { be.st.captions = listOf(a, b, other) }
+            touch { advanceEventTime(1000); down(at(9f)) }
+            rule.runOnIdle { be.st.captions = replacement }
+            touch { advanceEventTime(30); up() }
+            assertOpen(1, be)
+            assertEquals(3f, be.st.playhead, 0f)
+        }
+    }
+
+    @Test fun boundaryDoubleTapAllowsSavingTheText() {
+        val be = write()
+        touch { down(at(4f)); advanceEventTime(30); up() }
+        typed = "Rättat"
+        touch { advanceEventTime(100); down(at(4f)); advanceEventTime(30); up() }
+        assertEquals("Rättat", be.st.captions.first().text)
+        assertEquals(1L, be.st.captionWrite.keyboard)
+    }
+
+    @Test fun boundaryGroupTapTogglesOnlyTheCaptionUnderTheHandle() {
+        val be = joined(strip = false)
+        rule.runOnIdle { be.st.editingCaption = false; be.st.multi = setOf(3) }
+        tap(at(6f, 35f))
+        assertEquals(setOf(2L), be.st.multiCaptions)
+        assertEquals(setOf(3L), be.st.multi)
     }
 }

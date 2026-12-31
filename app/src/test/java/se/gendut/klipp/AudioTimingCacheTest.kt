@@ -60,6 +60,103 @@ class AudioTimingCacheTest {
         return AudioStreams.timing(u)!!
     }
 
+    private fun mediaIn(sub: String, name: String, from: String = name): Uri {
+        val f = File(File(dir, sub).apply { mkdirs() }, name)
+        f.writeBytes(javaClass.classLoader!!.getResource("audio_timing/$from")!!.readBytes())
+        return Uri.fromFile(f)
+    }
+
+    /** Pairs of media id and reverse flag. */
+    private fun timeline(clips: List<Pair<Long, Boolean>>, names: Map<Long, String>): Snapshot {
+        val s = snap(); val q = s.sequence!!; val t = q.audio.first()
+        val proto = t.clips.first(); val m = s.media.first()
+        val list = names.map { (id, n) -> m.copy(id = id, name = n) }
+        val track = t.copy(clips = clips.mapIndexed { i, (id, rev) ->
+            proto.copy(id = proto.id + i, item = id, reverse = rev, start = i * proto.duration)
+        })
+        return s.copy(media = list, sequence = q.copy(audio = listOf(track) + q.audio.drop(1)))
+    }
+
+    private fun failure(s: Snapshot, uris: Map<Long, Uri>): Throwable? =
+        runBlocking { runCatching { AudioStreams.await(ctx, s, { uris[it] }) } }.exceptionOrNull()
+
+    private fun uncertain(e: Throwable?): List<Pair<String, String>> =
+        (e as? AudioStreams.TimingUncertainException)?.files ?: throw AssertionError("expected TimingUncertainException, got $e")
+
+    private fun missing(e: Throwable?): List<Triple<String, Int, String>> =
+        (e as? AudioStreams.MissingStreamsException)?.missing ?: throw AssertionError("expected MissingStreamsException, got $e")
+
+    /** Only the player sees the gap. */
+    private fun readersDisagree() {
+        AudioStreams.deviceScanForTest = { _, _ -> report(AudioTiming.Verdict.REGULAR) }
+    }
+
+    @Test fun sameSourcePlainAndReversedGivesNoIdenticalReports() {
+        readersDisagree()
+        val gap = media("gap.mp4")
+        val e = failure(timeline(listOf(1L to false, 1L to true), mapOf(1L to "Take")), mapOf(1L to gap))
+        val files = uncertain(e)
+        assertEquals(Timing.UNCERTAIN, AudioStreams.timing(gap))
+        assertEquals(2, files.size)
+        assertTrue(files[1].second.endsWith(" – " + files[0].second))
+        assertEquals("identical reports: $files", files.distinct(), files)
+        assertTrue(files.all { it.first == "Take" })
+    }
+
+    @Test fun twoDifferentFilesWithTheSameNameAreBothKept() {
+        readersDisagree()
+        val a = mediaIn("a", "gap.mp4"); val b = mediaIn("b", "gap.mp4")
+        val e = failure(timeline(listOf(1L to false, 2L to false), mapOf(1L to "Take", 2L to "Take")), mapOf(1L to a, 2L to b))
+        val files = uncertain(e)
+        assertEquals(Timing.UNCERTAIN, AudioStreams.timing(a))
+        assertEquals(Timing.UNCERTAIN, AudioStreams.timing(b))
+        assertEquals("merged by name: $files", 2, files.count { it.first == "Take" })
+    }
+
+    @Test fun mediaMissingFromListFallsBackToLastPathSegment() {
+        readersDisagree()
+        val gap = media("gap.mp4")
+        val e = failure(timeline(listOf(1L to false), mapOf(99L to "Other")), mapOf(1L to gap))
+        assertEquals("gap.mp4", uncertain(e).single().first)
+    }
+
+    @Test fun emptyNameFallsBackToLastPathSegment() {
+        readersDisagree()
+        val gap = media("gap.mp4")
+        val e = failure(timeline(listOf(1L to false), mapOf(1L to "")), mapOf(1L to gap))
+        assertEquals("gap.mp4", uncertain(e).single().first)
+    }
+
+    @Test fun uriWithoutLastSegmentFallsBackToTheUriString() {
+        readersDisagree()
+        AudioStreams.playerScanForTest = { _, _ -> throw java.io.IOException("gone") }
+        val u = Uri.parse("content://authority")
+        assertNull(u.lastPathSegment)
+        val e = failure(timeline(listOf(1L to false), mapOf(1L to "")), mapOf(1L to u))
+        assertEquals(u.toString(), missing(e).single().first)
+    }
+
+    @Test fun unreadableFilePlainAndReversedIsReportedOncePerSourceRound() {
+        AudioStreams.deviceScanForTest = { _, _ -> throw java.io.IOException("removed") }
+        val junk = File(dir, "junk.mp4").apply { writeBytes(ByteArray(16)) }.let { Uri.fromFile(it) }
+        val e = failure(timeline(listOf(1L to false, 1L to true), mapOf(1L to "Junk")), mapOf(1L to junk))
+        val m = missing(e)
+        assertEquals("duplicates: $m", 1, m.size)
+        assertEquals("Junk", m[0].first)
+        assertEquals(-1, m[0].second)
+    }
+
+    @Test fun reversedOnlyIrregularMakesNoStandInAndIsNotMissing() {
+        val gap = media("gap.mp4")
+        val made = ArrayList<Int>()
+        AudioStreams.decodeForTest = { _, _, k, out -> made += k; out.writeBytes(ByteArray(100)) }
+        val e = failure(timeline(listOf(1L to true), mapOf(1L to "Take")), mapOf(1L to gap))
+        assertTrue("a stand-in for a reversed-only file: $made", made.isEmpty())
+        assertNull(e)
+        assertEquals(Timing.IRREGULAR, AudioStreams.timing(gap))
+        assertNull(AudioStreams.standIn(gap, 0))
+    }
+
     @Test fun onlyWhatIsVerifiedCountsAsInTimeAConflictIsUncertain() {
         val ok = Result.success(report(AudioTiming.Verdict.REGULAR))
         val off = Result.success(report(AudioTiming.Verdict.IRREGULAR))

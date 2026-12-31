@@ -62,6 +62,7 @@ class ProjectCoverageMemoryEngine {
     private var serial = 0L
     private var depth = 0
     private var groupBefore = ""
+    private var joined: Step? = null
     private var selection = emptySet<Long>()
     private var copied = emptyList<Copied>()
     private var source: Long? = null
@@ -72,6 +73,9 @@ class ProjectCoverageMemoryEngine {
     val gaps = CopyOnWriteArrayList<String>()
     /** Set: the engine's state can't be read. */
     @Volatile var snapshotError: String? = null
+
+    @Volatile var snapshotFailures = 0
+    @Volatile var beforeSnapshot: (() -> Unit)? = null
 
     fun calls(id: String): List<JSONObject> = calls.filter { it.id == id }.map { it.params }
     /** From now on [id] is refused with [message] (when [on] says so), until [accept]. */
@@ -163,7 +167,12 @@ class ProjectCoverageMemoryEngine {
     private fun clearHistory() { done.clear(); undone.clear() }
 
     @Synchronized fun snapshot(): String {
+        beforeSnapshot?.invoke()
         snapshotError?.let { return JSONObject().put("error", it).toString() }
+        if (snapshotFailures > 0) {
+            snapshotFailures--
+            return JSONObject().put("error", "busy").toString()
+        }
         val o = copyOf(content)
         o.put("playhead", playhead.toDouble() / TICKS_PER_SECOND).put("canUndo", done.isNotEmpty()).put("canRedo", undone.isNotEmpty())
             .put("undoIds", JSONArray(done.map { it.id })).put("redoIds", JSONArray(undone.map { it.id })).put("editSerial", serial)
@@ -220,12 +229,25 @@ class ProjectCoverageMemoryEngine {
             "history.clear" -> clearHistory()
             "playhead.set" -> playhead = p.getLong("time").coerceAtLeast(0)
             "klipp.beginGroup" -> {
-                if (p.optBoolean("withLast")) unmodelled("a group joined to the last step")
-                if (depth++ == 0) groupBefore = content.toString()
+                if (depth++ == 0) {
+                    joined = if (p.optBoolean("withLast")) done.lastOrNull() else null
+                    groupBefore = content.toString()
+                }
             }
             "klipp.endGroup" -> {
                 check(depth > 0) { "no group is open" }
-                if (--depth == 0) record(groupBefore, p.optString("label"))
+                if (--depth == 0) {
+                    val saved = joined
+                    joined = null
+                    if (saved == null) record(groupBefore, p.optString("label"))
+                    else {
+                        if (done.lastOrNull() !== saved) unmodelled("history changed inside a joined group")
+                        val label = if (p.isNull("label")) saved.label else p.getString("label")
+                        val after = content.toString()
+                        done[done.lastIndex] = Step(saved.id, label, saved.before, after)
+                        if (after != groupBefore) { serial++; undone.clear() }
+                    }
+                }
             }
             "klipp.clearRedo" -> undone.clear()
             "klipp.setLabel" -> edit { for (c in p.getJSONArray("clips").longs()) clip(c).put("label", p.opt("label")); null }
@@ -522,6 +544,9 @@ class ProjectCoverageMemoryEngine {
     private fun textParam(c: JSONObject, p: JSONObject) {
         val t = c.optJSONObject("text") ?: refuse("the clip is no title")
         when (val k = p.getString("param")) {
+            "position" -> p.getJSONArray("value").let { at ->
+                t.put("x", at.getDouble(0)).put("y", at.getDouble(1))
+            }
             "size" -> t.put("size", p.getDouble("value"))
             "name" -> t.put("name", p.getString("value"))
             "fill_color" -> p.getString("value").removePrefix("#").toInt(16).let { v ->

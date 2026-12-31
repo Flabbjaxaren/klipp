@@ -314,4 +314,180 @@ class K75ExportingCompositionTest {
         CompositionBuilder.buildFull(s, uriOf, output = silent)
         assertEquals(before, TauTrace.read(0, 1000).first)
     }
+
+    private fun highPrecision(on: Boolean = true, block: () -> Unit) {
+        val source = Spektra.open
+        val was = androidx.media3.effect.KlippPrecision.highPrecision
+        Spektra.open = { File("src/main/assets/spektrafilm/$it").inputStream() }
+        androidx.media3.effect.KlippPrecision.highPrecision = on
+        try { block() } finally {
+            androidx.media3.effect.KlippPrecision.highPrecision = was
+            Spektra.open = source
+        }
+    }
+
+    private fun fxFor(nodes: List<GradeNode>, hdr: Boolean = false, mode: Int = gl): List<List<androidx.media3.common.Effect>> {
+        Perf.hdrForTest(uriOf(1)!!, hdr)
+        Perf.hdrForTest(uriOf(2)!!, false)
+        val g = ClipGrade(nodes)
+        val powers = if (hdr && mode == gl && HlgMatch.compatible(g, g)) mapOf(2L to 1.2f) else emptyMap()
+        val b = CompositionBuilder.buildFull(one(clip(1, 0.0, 2.0), clip(2, 2.0, 2.0)), uriOf,
+            hdrMode = mode, output = silent.copy(hlg = true), grades = mapOf(1L to g, 2L to g),
+            hlgNotes = HlgBuildNotes(powers))!!
+        return items(b.composition).map { fx(it) }
+    }
+
+    @Test fun drtAfterSeveralPrintsStillConvertsOnce() = highPrecision {
+        fxFor(listOf(GradeNode(1, film = Film()), GradeNode(2, film = Film()),
+            GradeNode(3, drt = Drt()))).forEach { f ->
+            val films = f.filterIsInstance<FilmEffect>()
+            assertEquals(listOf(true, false), films.map { it.expandPrint })
+            assertEquals(listOf(true, true), films.map { it.wide })
+            assertEquals(1, f.count { it is SdrHlg.Effect && !it.toSdr })
+        }
+    }
+
+    @Test fun slog3IsNotSdrMatched() = highPrecision {
+        val log = Film(input = OpenDrt.Input.SLOG3.key)
+        val f = fxFor(listOf(GradeNode(1, film = log)), hdr = true)[1]
+        assertTrue(f.none { it is SdrHlg.FilmInput || it is SdrHlg.MatchedVideo })
+        assertTrue(f.filterIsInstance<FilmEffect>().single().expandPrint)
+    }
+
+    @Test fun lowPrecisionDoesNotExpand() = highPrecision(false) {
+        for ((hdr, mode) in listOf(false to gl, true to gl, true to mediaCodec)) {
+            val f = fxFor(listOf(GradeNode(1, film = Film())), hdr, mode)[0]
+            assertEquals(false, f.filterIsInstance<FilmEffect>().single().expandPrint)
+            assertTrue(f.none { it is SdrHlg.Effect })
+            assertEquals(2, f.count { it is GradeNodeEffect })
+        }
+    }
+
+    @Test fun effectsOnlyKeepsTheVideoConversionAfterTheFilm() = highPrecision {
+        val g = GradeNode(1, film = Film(effectsOnly = true))
+        val sdr = fxFor(listOf(g), hdr = true)[1]
+        assertEquals(1, sdr.count { it is FilmEffect })
+        assertEquals(1, sdr.count { it === SdrHlg.Video })
+        assertTrue(sdr.none { it is SdrHlg.FilmInput || it is SdrHlg.MatchedVideo })
+        assertTrue(sdr.indexOfFirst { it is FilmEffect } < sdr.indexOfFirst { it === SdrHlg.Video })
+    }
+
+    @Test fun aPrintIsMatchedOnlyOnTheSdrSideBeforeTheFilm() = highPrecision {
+        for (mode in listOf(gl, mediaCodec)) {
+            val (hdr, sdr) = fxFor(listOf(GradeNode(1, film = Film())), true, mode)
+            assertTrue(hdr.none { it is SdrHlg.FilmInput || it is SdrHlg.MatchedVideo || it === SdrHlg.Video })
+            assertEquals(mode == gl, hdr.filterIsInstance<FilmEffect>().single().expandPrint)
+            assertEquals(if (mode == gl) 1 else 0, hdr.count { it is SdrHlg.Effect && !it.toSdr })
+            assertEquals(if (mode == gl) 1 else 2, hdr.count { it is GradeNodeEffect })
+            assertEquals(if (mode == gl) 1 else 0, sdr.count { it is SdrHlg.FilmInput })
+            assertTrue(sdr.filterIsInstance<FilmEffect>().single().expandPrint)
+            if (mode == gl) assertTrue(sdr.indexOfFirst { it is SdrHlg.FilmInput } < sdr.indexOfFirst { it is FilmEffect })
+            assertEquals(listOf(false), sdr.filterIsInstance<SdrHlg.Effect>().map { it.toSdr })
+            assertTrue(sdr.none { it === SdrHlg.Video || it is SdrHlg.MatchedVideo })
+        }
+    }
+
+    @Test fun wideFilmKeepsHdrAndMatchesOnlySdr() = highPrecision {
+        Perf.hdrForTest(uriOf(1)!!, true)
+        Perf.hdrForTest(uriOf(2)!!, false)
+        val grade = ClipGrade(listOf(GradeNode(1, film = Film())))
+        val b = CompositionBuilder.buildFull(
+            one(clip(1, 0.0, 2.0), clip(2, 2.0, 2.0)), uriOf,
+            hdrMode = gl, output = silent.copy(hlg = true, wideFilm = true),
+            grades = mapOf(1L to grade, 2L to grade),
+            hlgNotes = HlgBuildNotes(mapOf(2L to 1.2f)))!!
+        val (hdr, sdr) = items(b.composition).map { fx(it) }
+
+        val hdrFilm = hdr.filterIsInstance<FilmEffect>().single()
+        assertTrue(hdrFilm.wide)
+        assertFalse(hdrFilm.expandPrint)
+        assertEquals(VideoHdr.Kind.HLG, hdrFilm.filmSource)
+        assertEquals(2, hdr.count { it is KlippHlgPass })
+        assertTrue(hdr.none { it is SdrHlg.FilmInput })
+
+        val sdrFilm = sdr.filterIsInstance<FilmEffect>().single()
+        assertTrue(sdrFilm.wide)
+        assertTrue(sdrFilm.expandPrint)
+        assertNull(sdrFilm.filmSource)
+        assertEquals(1, sdr.count { it is SdrHlg.FilmInput })
+        assertEquals(listOf(false),
+            sdr.filterIsInstance<SdrHlg.Effect>().map { it.toSdr })
+        assertTrue(sdr.none { it is KlippHlgPass })
+    }
+
+    private fun mask(tracked: Boolean) = LayerMask(keys = listOf(
+        MaskKey(1.0, 0f, .5f, .2f, .2f, tracked = tracked),
+        MaskKey(5.0, 1f, .5f, .2f, .2f, tracked = tracked),
+    ))
+
+    private fun maskItem(preview: Boolean, rangeStart: Double = 0.0, clipStart: Double = 0.0): EditedMediaItem {
+        val s = one(clip(1, clipStart, 2.0, sourceIn = 1.0, speed = 2.0))
+        val grade = ClipGrade(nodes = listOf(GradeNode(1, sat = 1.2f)),
+            layer = LayerFx(mask = mask(true), crop = mask(false)))
+        val composition = CompositionBuilder.buildFull(s, uriOf, grades = mapOf(1L to grade),
+            output = if (preview) null else silent,
+            range = if (rangeStart == 0.0) null else rangeStart..1.6)!!.composition
+        return items(composition).single { uri(it) == uriOf(1) }
+    }
+
+    // Inspect the callbacks wired to the actual GPU passes, without a GL context.
+    private fun field(o: Any, name: String) = o.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(o)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun checkClocks(item: EditedMediaItem, pts: Long, imageTime: Double, slotTime: Double) {
+        val effect = fx(item).filterIsInstance<LayerFxEffect>().single()
+        val image = field(effect, "clock") as (Long) -> Double?
+        val slot = field(effect, "slotClock") as (Long) -> Double?
+        val grade = fx(item).filterIsInstance<GradeNodeEffect>().single().clock!!
+        assertEquals(imageTime, image(pts)!!, 1e-8)
+        assertEquals(imageTime, grade(pts)!!, 1e-8)
+        assertEquals(slotTime, slot(pts)!!, 1e-8)
+        val layer = field(effect, "fx") as LayerFx
+        assertEquals(((imageTime - 1) / 4).toFloat(), layer.mask!!.atFor(image(pts), slot(pts)).cx, 1e-6f)
+        assertEquals(((slotTime - 1) / 4).toFloat(), layer.crop!!.atFor(image(pts), slot(pts)).cx, 1e-6f)
+        assertNull(image(1_000_000_000_000_000L))
+        assertNull(slot(1_000_000_000_000_000L))
+    }
+
+    @Test fun previewTracksTheImageButAnimatesTheCropOnTheNearestFrame() {
+        val item = maskItem(preview = true)
+        // A 40 ms frame includes the half-slot plus the decoder's 1 ms lead.
+        for (offset in listOf(0L, 1_000_000_000_000L)) {
+            checkClocks(item, offset + 61_000L, 1.122, 1.080)
+            checkClocks(item, offset + 61_001L, 1.122002, 1.160)
+        }
+    }
+
+    @Test fun previewUsesFrameAlignedStart() {
+        val item = maskItem(preview = true, clipStart = .051)
+        // The playable snapshot snaps this cut to 40 ms, retaining the source in-point.
+        checkClocks(item, 52_000L, 1.024, 1.0)
+    }
+
+    @Test fun previewDoesNotUseAnAnimationSlotBeforeTheSelectedRange() {
+        // A selected range is sliced after frame alignment. Its first usable slot is 80 ms.
+        val item = maskItem(preview = true, rangeStart = .051)
+        checkClocks(item, 1_000L, 1.104, 1.160)
+    }
+
+    private fun checkHeldFrames(rangeStart: Double) {
+        val item = maskItem(preview = false, rangeStart = rangeStart)
+        val planner = field(fx(item).filterIsInstance<KlippFrameFill>().single(), "planner") as FillPlanner
+        val start = 1.0 + 2.0 * rangeStart
+        planner.next(0L)
+        planner.next(40_000L)
+        // No incoming picture between 40 and 400 ms. The crop still moves on each output frame.
+        val slots = planner.next(400_000L).toList()
+        assertEquals((2L..10L).map { it * 40_000L }, slots)
+        for (pts in slots) {
+            val source = if (pts < 400_000L) 40_000L else 400_000L
+            checkClocks(item, pts, start + source / 500_000.0, start + pts / 500_000.0)
+        }
+        val last = planner.end().last()
+        assertEquals(if (rangeStart == 0.0) 1_960_000L else 1_160_000L, last)
+        checkClocks(item, last, start + .8, start + last / 500_000.0)
+    }
+
+    @Test fun exportTracksHeldFramesUntilTheLastSlot() = checkHeldFrames(0.0)
+    @Test fun renderSelectionKeepsOriginalMaskTimes() = checkHeldFrames(0.4)
 }

@@ -76,7 +76,12 @@ class CaptionNavigationTest {
         override fun setCaptionText(id: Long, text: String, session: Any?) = soon {
             if (!refuse) st.captions = st.captions.map { if (it.id == id) it.copy(text = text) else it }
         }
-        override fun trimCaption(id: Long, inEdge: Boolean, dt: Float) { log += "trim $id $inEdge" }
+        val sent = ArrayList<String>()
+        override fun splitCaption(id: Long, at: Float) { sent += "split $id ${Math.round(at * 100)}" }
+        override fun trimCaption(id: Long, inEdge: Boolean, dt: Float) {
+            log += "trim $id $inEdge"
+            sent += "trim $id $inEdge ${Math.round(dt * 100)}"
+        }
         override fun saveWrittenCaption(slot: CaptionSlot, text: String, track: Long?, newTrackName: String, done: (Long?, Long?) -> Unit) = soon {
             if (refuse) done(null, null)
             else {
@@ -515,5 +520,85 @@ class CaptionNavigationTest {
     @Test fun from360PlusIsInTheHead() {
         typing(1)
         checkHead(listOf("captionCancel", "captionPrev", "captionNext", "captionNewAfter", "captionWriteMore", "captionDone"))
+    }
+
+    private fun ready(): EditorState {
+        val st = state()
+        st.captions = st.captions.map { if (it.id == 1L) it.copy(text = "Ett ord") else it }
+        st.captionWrite.showProject(st, "A")
+        panel(st.apply { openCaptionWrite(this, 1, keyboard = true); keyboard(true) })
+        ui { st.playhead = 1.4f }
+        return st
+    }
+    private fun press(tag: String) {
+        rule.onNodeWithTag(tag).assertIsEnabled().performClick()
+        rule.waitForIdle()
+    }
+    private fun stopped(change: (EditorState) -> Unit) {
+        val st = ready()
+        st.engine.hold = true
+        press("captionSetStart")
+        assertEquals(emptyList<String>(), st.engine.sent)
+        ui { change(st) }
+        ui { st.engine.answer() }
+        assertEquals(emptyList<String>(), st.engine.sent)
+    }
+
+    @Test fun startSendsDelta() {
+        val st = ready()
+        press("captionSetStart")
+        assertEquals(listOf("trim 1 true 40"), st.engine.sent)
+    }
+    @Test fun endSendsDelta() {
+        val st = ready()
+        press("captionSetEnd")
+        assertEquals(listOf("trim 1 false -60"), st.engine.sent)
+    }
+    @Test fun splitUsesTimeOfPressAfterSave() {
+        val st = ready()
+        st.engine.hold = true
+        write("Nytt ord")
+        press("captionWriteSplit")
+        assertEquals(emptyList<String>(), st.engine.sent)
+        ui { st.playhead = 1.8f }
+        ui { st.engine.answer() }
+        assertEquals("Nytt ord", st.textOf(1))
+        assertEquals(listOf("split 1 140"), st.engine.sent)
+    }
+    @Test fun refusedTextPreventsSplit() {
+        val st = ready()
+        st.engine.refuse = true
+        st.engine.hold = true
+        write("Nytt ord")
+        press("captionWriteSplit")
+        ui { st.engine.answer() }
+        assertEquals("Ett ord", st.textOf(1))
+        assertEquals(emptyList<String>(), st.engine.sent)
+    }
+    @Test fun changedTimeStopsTrim() = stopped { st ->
+        st.captions = st.captions.map { if (it.id == 1L) it.copy(end = 1.8f) else it }
+    }
+    @Test fun changedTextStopsTrim() = stopped { st ->
+        st.captions = st.captions.map { if (it.id == 1L) it.copy(text = "Annat ord") else it }
+    }
+    @Test fun changedSelectionStopsTrim() = stopped { st -> st.selectedCaption = 2 }
+
+    @Test fun changedProjectStopsLateAnswer() = pendingTrimAcrossProjects(false)
+    @Test fun reopeningTheOriginalProjectStopsLateAnswer() = pendingTrimAcrossProjects(true)
+
+    private fun pendingTrimAcrossProjects(reopen: Boolean) {
+        val st = ready()
+        st.engine.hold = true
+        press("captionSetStart")
+        ui {
+            assertTrue(st.captionWrite.showProject(st, "B"))
+            st.editingCaption = false
+        }
+        if (reopen) ui { assertTrue(st.captionWrite.showProject(st, "A")) }
+        ui { assertTrue(openCaptionWrite(st, 1, keyboard = true)) }
+        assertEquals(1L, st.selectedCaption)
+        assertTrue(st.editingCaption)
+        ui { st.engine.answer() }
+        assertEquals(emptyList<String>(), st.engine.sent)
     }
 }

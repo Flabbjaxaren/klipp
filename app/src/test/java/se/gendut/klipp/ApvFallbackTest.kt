@@ -160,4 +160,90 @@ class ApvFallbackTest {
         assertEquals(listOf(waiting), ProRes.apvUndecided(listOf(waiting, allowed)))
         assertEquals(ProRes.Status.Queued, ProRes.statusOf(allowed))
     }
+
+    /** Probes an MP4 fixture with an APV track and leaves the ask pending on the paused looper. */
+    private fun pending(name: String): Uri {
+        ProRes.apvDecoderForTest = false
+        val u = Uri.fromFile(apvFile(name))
+        assertFalse(ProRes.probe(ctx, u))
+        assertTrue(ProRes.isApvSource(u))
+        assertTrue("ask must still be pending", u.toString() !in ProRes.apvAsk.keys)
+        return u
+    }
+    private fun assertAsked(vararg u: Uri) =
+        assertEquals(u.map { it.toString() }.toSet(), ProRes.apvAsk.keys.toSet())
+
+    @Test fun acceptDropsOnlyItsOwnPendingAsk() {
+        val a = pending("race-accept-a.mp4"); val b = pending("race-accept-b.mp4")
+        ProRes.acceptApv(ctx, listOf(a.toString()))
+        idle()
+        assertAsked(b)
+        assertEquals(listOf(b), ProRes.apvUndecided(listOf(a, b)))
+    }
+
+    @Test fun skipDropsPendingAskAlsoAfterAFreshProbe() {
+        val a = pending("race-skip-a.mp4"); val b = pending("race-skip-b.mp4")
+        ProRes.skipApv(listOf(a.toString()))
+        idle()
+        assertAsked(b)
+        ProRes.lookAgain(a) // clears `seen`, so the next probe really runs again
+        ProRes.probe(ctx, a)
+        idle()
+        assertAsked(b)
+        assertEquals(listOf(a, b), ProRes.apvUndecided(listOf(a, b)))
+    }
+
+    @Test fun finishedFileDropsPendingAsk() {
+        val a = pending("race-ready-a.mp4"); val b = pending("race-ready-b.mp4")
+        val done = File(ctx.cacheDir, "race-done.mov").apply { writeText("x") }
+        ProRes.putForTest(a, done)
+        idle()
+        assertAsked(b)
+        assertEquals(listOf(b), ProRes.apvUndecided(listOf(a, b)))
+    }
+
+    @Test fun replacedSourceDropsPendingAsk() {
+        val a = pending("race-replace-a.mp4"); val b = pending("race-replace-b.mp4")
+        File(a.path!!).writeBytes(box("moov", track("vide", "hvc1")))
+        ProRes.sourceChanged(ctx, a) // no new probe before the old post runs
+        idle()
+        assertAsked(b)
+    }
+
+    @Test fun exportAsksAgainAfterAFailedCopy() {
+        val a = pending("race-fail-a.mp4"); val b = pending("race-fail-b.mp4")
+        ProRes.acceptApv(ctx, listOf(a.toString(), b.toString()))
+        idle()
+        ProRes.failures[a.toString()] = "test failure"
+        assertEquals(listOf(a), ProRes.apvUndecided(listOf(a, b)))
+        ProRes.askApv(listOf(a)) { "retry.mp4" }
+        assertAsked(a)
+    }
+
+    private fun shown(name: String) = pending(name).also { idle() }
+    private fun nonApv(u: Uri) = File(u.path!!).writeBytes(box("moov", track("vide", "hvc1")))
+
+    @Test fun sourceChangedDropsOnlyItsShownAsk() {
+        val a = shown("k-a.mp4"); val b = shown("k-b.mp4")
+        nonApv(a); ProRes.sourceChanged(ctx, a); idle()
+        assertAsked(b)
+    }
+    @Test fun newApvBeforeOldPostKeepsAsk() {
+        val a = shown("k-new.mp4")
+        ProRes.sourceChanged(ctx, a)
+        assertFalse(ProRes.probe(ctx, a))
+        assertTrue(ProRes.isApvSource(a))
+        idle(); assertAsked(a)
+    }
+    @Test fun reprobeAsNonApvDropsShownAsk() {
+        val a = shown("k-probe-a.mp4"); val b = shown("k-probe-b.mp4")
+        nonApv(a); ProRes.lookAgain(a); ProRes.probe(ctx, a); idle()
+        assertAsked(b)
+    }
+    @Test fun skipSurvivesSourceChange() {
+        val a = pending("k-skip.mp4")
+        ProRes.skipApv(listOf(a.toString()))
+        ProRes.sourceChanged(ctx, a); ProRes.probe(ctx, a); idle()
+        assertAsked()
+    }
 }

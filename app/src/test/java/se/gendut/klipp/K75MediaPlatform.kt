@@ -67,12 +67,23 @@ class K75MediaBehaviour {
     @Volatile var silent = false
     /** It never says that its stream ended. */
     @Volatile var noEnd = false
+    @Volatile var noInputBuffer = false
+    @Volatile var inputBusy = 0
+    @Volatile var signals = intArrayOf()
+    @Volatile var noOutput = false
+    @Volatile var nullEos = false
     /** The picture (from 0) that never comes out. */
     @Volatile var loses = -1
     /** Where its parameter sets are: "format", "buffer" or "none". */
     @Volatile var csd = "format"
     /** The profile its output format states. */
     @Volatile var profile = MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+    @Volatile var stride: Int? = null
+    @Volatile var slice: Int? = null
+    @Volatile var inputCapacity: Int? = null
+    @Volatile var duplicateAt = -1
+    @Volatile var partialAt = -1
+    @Volatile var endAt = -1
     /** The format of its input pictures; null: it only has input buffers. */
     @Volatile var imageFormat: Int? = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010
     /** stop() hangs until this opens. */
@@ -86,9 +97,14 @@ object K75MediaPlatform {
     val muxers = CopyOnWriteArrayList<K75MediaMuxerShadow>()
     val transforms = CopyOnWriteArrayList<K75MediaTransformerShadow>()
     val openExtractors = AtomicInteger()
+    val openContexts = AtomicInteger()
+    val openSurfaces = AtomicInteger()
     val openDisplays = AtomicInteger()
     /** The uniforms each picture was drawn with, by name. */
     val draws = CopyOnWriteArrayList<Map<String, List<Float>>>()
+    enum class Fault { NONE, CHOOSE_FALSE, CHOOSE_EMPTY, MAKE_CURRENT, LINK }
+    @Volatile var muxerFault: (String) -> Unit = {}
+    @Volatile var fault = Fault.NONE
     @Volatile var shadersCompile = true
     @Volatile var onTransform: (K75MediaTransformerShadow) -> Unit = {}
     /** The byte every read of the framebuffer gives, in turn. */
@@ -106,7 +122,9 @@ object K75MediaPlatform {
     fun reset() {
         behaviours.clear(); codecs.clear(); muxers.clear(); transforms.clear(); draws.clear(); readBytes.clear()
         uniformNames.clear(); uniforms.clear()
-        openExtractors.set(0); openDisplays.set(0); reads.set(0)
+        openExtractors.set(0); openDisplays.set(0); openContexts.set(0); openSurfaces.set(0); reads.set(0)
+        muxerFault = {}
+        fault = Fault.NONE
         shadersCompile = true
         onTransform = {}
         ShadowMediaCodecList.reset()
@@ -227,6 +245,9 @@ class K75MediaCodecShadow {
     private val outs = ArrayDeque<Out>()
     private val held = HashMap<Int, Out>()
     private var started = false
+    internal var refused = 0
+    internal var signalled = 0
+    private var waits = 0
     private var formatSaid = false
     private var next = 0
     private var given = 0
@@ -261,7 +282,7 @@ class K75MediaCodecShadow {
 
     @Implementation fun start() {
         started = true
-        if (video && b.csd == "buffer") outs += Out(byteArrayOf(0, 0, 0, 1, 7), 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
+        if (video && (b.csd == "buffer" || b.csd == "both")) outs += Out(byteArrayOf(0, 0, 0, 1, 7), 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
     }
 
     @Implementation fun stop() {
@@ -277,7 +298,11 @@ class K75MediaCodecShadow {
     private fun emit(ptsUs: Long, size: Int) {
         val n = frames++
         if (n == b.loses) return
-        outs += Out(ByteArray(size), ptsUs, if (n == 0 || !video) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+        var flags = if (n == 0 || !video) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+        if (n == b.partialAt) flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        if (n == b.endAt) flags = flags or MediaCodec.BUFFER_FLAG_END_OF_STREAM
+        outs += Out(ByteArray(size), ptsUs, flags)
+        if (n == b.duplicateAt) outs += Out(ByteArray(size), ptsUs, flags)
     }
 
     private fun ended(ptsUs: Long) { if (!b.noEnd) outs += Out(ByteArray(0), ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM) }
@@ -286,14 +311,16 @@ class K75MediaCodecShadow {
 
     @Implementation fun dequeueInputBuffer(timeoutUs: Long): Int {
         live()
+        if (waits < b.inputBusy) { waits++; refused++; return MediaCodec.INFO_TRY_AGAIN_LATER }
+        waits = 0
         if (input == null) {
             val size = if (video) format.getInteger(MediaFormat.KEY_WIDTH) * format.getInteger(MediaFormat.KEY_HEIGHT) * 3 else 8192
-            input = ByteBuffer.allocateDirect(size)
+            input = ByteBuffer.allocateDirect(b.inputCapacity ?: size)
         }
         return 0
     }
 
-    @Implementation fun getInputBuffer(index: Int): ByteBuffer? { live(); return input!!.apply { clear() } }
+    @Implementation fun getInputBuffer(index: Int): ByteBuffer? { live(); return if (b.noInputBuffer) null else input!!.apply { clear() } }
 
     @Implementation fun getInputImage(index: Int): Image? {
         live()
@@ -301,7 +328,10 @@ class K75MediaCodecShadow {
         return K75MediaImage(f, format.getInteger(MediaFormat.KEY_WIDTH), format.getInteger(MediaFormat.KEY_HEIGHT), if (f == K75MediaPlatform.P010) 2 else 1)
     }
 
-    @Implementation fun getInputFormat(): MediaFormat = format
+    @Implementation fun getInputFormat(): MediaFormat = format.apply {
+        b.stride?.let { setInteger(MediaFormat.KEY_STRIDE, it) }
+        b.slice?.let { setInteger(MediaFormat.KEY_SLICE_HEIGHT, it) }
+    }
 
     @Implementation fun queueInputBuffer(index: Int, offset: Int, size: Int, presentationTimeUs: Long, flags: Int) {
         live()
@@ -318,6 +348,7 @@ class K75MediaCodecShadow {
             return MediaCodec.INFO_TRY_AGAIN_LATER
         }
         if (!formatSaid) { formatSaid = true; return MediaCodec.INFO_OUTPUT_FORMAT_CHANGED }
+        if (signalled < b.signals.size) return b.signals[signalled++]
         val o = outs.removeFirstOrNull() ?: return MediaCodec.INFO_TRY_AGAIN_LATER
         if (given++ == b.failAtSample) b.outputError?.let { throw it }
         val i = next++
@@ -326,7 +357,11 @@ class K75MediaCodecShadow {
         return i
     }
 
-    @Implementation fun getOutputBuffer(index: Int): ByteBuffer? = ByteBuffer.wrap(held.getValue(index).data)
+    @Implementation fun getOutputBuffer(index: Int): ByteBuffer? {
+        val o = held.getValue(index)
+        if (b.noOutput) return null
+        return if (b.nullEos && o.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) null else ByteBuffer.wrap(o.data)
+    }
     @Implementation fun releaseOutputBuffer(index: Int, render: Boolean) { checkNotNull(held.remove(index)) { "output $index isn't out" } }
 
     @Implementation fun getOutputFormat(): MediaFormat {
@@ -334,7 +369,7 @@ class K75MediaCodecShadow {
         if (!video) return MediaFormat.createAudioFormat(mime, format.getInteger(MediaFormat.KEY_SAMPLE_RATE), format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
         return MediaFormat.createVideoFormat(mime, format.getInteger(MediaFormat.KEY_WIDTH), format.getInteger(MediaFormat.KEY_HEIGHT)).apply {
             setInteger(MediaFormat.KEY_PROFILE, b.profile)
-            if (b.csd == "format") setByteBuffer("csd-0", ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1, 9)))
+            if (b.csd == "format" || b.csd == "both") setByteBuffer("csd-0", ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1, if (signalled > 0) 8 else 9)))
         }
     }
 }
@@ -363,6 +398,7 @@ class K75MediaMuxerShadow {
     }
 
     @Implementation fun addTrack(format: MediaFormat): Int {
+        K75MediaPlatform.muxerFault("add:" + format.getString(MediaFormat.KEY_MIME))
         check(!started) { "Muxer is not initialized." }
         fun int(k: String) = if (format.containsKey(k)) format.getInteger(k) else 0
         tracks += K75MediaMovie.Track(format.getString(MediaFormat.KEY_MIME)!!, int(MediaFormat.KEY_WIDTH), int(MediaFormat.KEY_HEIGHT))
@@ -373,19 +409,23 @@ class K75MediaMuxerShadow {
 
     @Implementation fun writeSampleData(track: Int, data: ByteBuffer, info: MediaCodec.BufferInfo) {
         check(started && !stopped) { "Can't write, muxer is not started" }
+        K75MediaPlatform.muxerFault(
+            if (info.size == 0 && info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) "eos"
+            else "write:$track")
         require(track in tracks.indices) { "trackIndex is invalid" }
         require(info.size >= 0 && info.offset + info.size <= data.capacity() && info.presentationTimeUs >= 0) { "bufferInfo must specify a valid buffer offset, size and presentation time" }
         samples += K75MediaMovie.Sample(track, info.presentationTimeUs, info.size, info.flags)
     }
 
     @Implementation fun stop() {
+        K75MediaPlatform.muxerFault("stop")
         check(started && !stopped) { "Can't stop due to wrong state." }
         stopped = true
         val out = K75MediaMovie(rotation, tracks, samples).bytes()
         path?.writeBytes(out) ?: FileOutputStream(fd!!).write(out)
     }
 
-    @Implementation fun release() { released = true }
+    @Implementation fun release() { released = true; K75MediaPlatform.muxerFault("release") }
 }
 
 /** Reads a [K75MediaMovie]. */
@@ -444,11 +484,17 @@ class K75MediaEglShadow {
             K75MediaPlatform.openDisplays.incrementAndGet(); return true
         }
         @JvmStatic @Implementation fun eglChooseConfig(d: EGLDisplay?, attrs: IntArray?, a: Int, configs: Array<EGLConfig?>?, c: Int, size: Int, num: IntArray?, n: Int): Boolean {
-            configs!![c] = handle(); num!![n] = 1; return true
+            val f = K75MediaPlatform.fault
+            configs!![c] = handle()
+            num!![n] = if (f == K75MediaPlatform.Fault.CHOOSE_EMPTY) 0 else 1
+            return f != K75MediaPlatform.Fault.CHOOSE_FALSE
         }
-        @JvmStatic @Implementation fun eglCreateContext(d: EGLDisplay?, c: EGLConfig?, share: EGLContext?, attrs: IntArray?, a: Int): EGLContext = handle()
-        @JvmStatic @Implementation fun eglCreateWindowSurface(d: EGLDisplay?, c: EGLConfig?, win: Any?, attrs: IntArray?, a: Int): EGLSurface = handle()
-        @JvmStatic @Implementation fun eglMakeCurrent(d: EGLDisplay?, draw: EGLSurface?, read: EGLSurface?, c: EGLContext?): Boolean = true
+        @JvmStatic @Implementation fun eglCreateContext(d: EGLDisplay?, c: EGLConfig?, share: EGLContext?, attrs: IntArray?, a: Int): EGLContext = handle<EGLContext>().also { K75MediaPlatform.openContexts.incrementAndGet() }
+        @JvmStatic @Implementation fun eglCreateWindowSurface(d: EGLDisplay?, c: EGLConfig?, win: Any?, attrs: IntArray?, a: Int): EGLSurface = handle<EGLSurface>().also { K75MediaPlatform.openSurfaces.incrementAndGet() }
+        @JvmStatic @Implementation fun eglDestroySurface(d: EGLDisplay?, surface: EGLSurface?): Boolean { K75MediaPlatform.openSurfaces.decrementAndGet(); return true }
+        @JvmStatic @Implementation fun eglDestroyContext(d: EGLDisplay?, context: EGLContext?): Boolean { K75MediaPlatform.openContexts.decrementAndGet(); return true }
+        @JvmStatic @Implementation fun eglMakeCurrent(d: EGLDisplay?, draw: EGLSurface?, read: EGLSurface?, c: EGLContext?): Boolean =
+            K75MediaPlatform.fault != K75MediaPlatform.Fault.MAKE_CURRENT || draw === EGL14.EGL_NO_SURFACE
         @JvmStatic @Implementation fun eglSwapBuffers(d: EGLDisplay?, s: EGLSurface?): Boolean {
             K75MediaPlatform.surfaceCodec.get()!!.frame(K75MediaPlatform.presentation.get()!! / 1000)
             return true
@@ -481,6 +527,10 @@ class K75MediaGlShadow {
         @JvmStatic @Implementation fun glGetShaderInfoLog(shader: Int): String = "line 1: no"
         @JvmStatic @Implementation fun glGetProgramInfoLog(program: Int): String = ""
         @JvmStatic @Implementation fun glGetProgramiv(program: Int, what: Int, out: IntArray, at: Int) {
+            if (what == GLES20.GL_LINK_STATUS && K75MediaPlatform.fault == K75MediaPlatform.Fault.LINK) {
+                out[at] = 0
+                return
+            }
             out[at] = when (what) { GLES20.GL_ACTIVE_ATTRIBUTE_MAX_LENGTH, GLES20.GL_ACTIVE_UNIFORM_MAX_LENGTH -> 32; GLES20.GL_ACTIVE_UNIFORMS -> 2; else -> 1 }
         }
         @JvmStatic @Implementation fun glGetActiveAttrib(program: Int, index: Int, size: Int, a: IntArray?, ao: Int, b: IntArray?, bo: Int, type: IntArray?, to: Int, name: ByteArray, no: Int) =

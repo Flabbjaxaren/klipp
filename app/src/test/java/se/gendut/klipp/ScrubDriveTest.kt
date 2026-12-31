@@ -431,4 +431,46 @@ class ScrubDriveTest {
         for (ms in 110L..400L step 10) d.sample(ms, 2.72, 67, true, beforeSplit = true)
         assertEquals(PLAYER, d.mode)
     }
+
+    private fun swap(ms: Long) =
+        ScrubSwap(listOf<(Long) -> Boolean>({ it == 1L }, { it == 2L }, { it == 3L }), ms)
+
+    @Test fun lastDistinctSurfaceReleasesTheWaitingLayer() {
+        val gate = swap(60_000)
+        val worker = java.util.concurrent.FutureTask<Unit> { gate.beforeSwap(1) }
+        val thread = Thread(worker).apply { isDaemon = true; start() }
+        try {
+            val end = System.nanoTime() + 5_000_000_000
+            while (thread.state != Thread.State.TIMED_WAITING) {
+                check(thread.isAlive && System.nanoTime() < end)
+                Thread.yield()
+            }
+            gate.beforeSwap(0)
+            gate.beforeSwap(1)
+            assertTrue(gate.arrive(2))
+            assertFalse(worker.isDone)
+            gate.beforeSwap(3)
+            worker.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            gate.cancel()
+            thread.join(5_000)
+        }
+    }
+
+    @Test fun aMissedFrameFreesEveryOtherSurface() {
+        val gate = swap(0)
+        gate.beforeSwap(1)
+        assertFalse(gate.arrive(2))
+        assertFalse(gate.arrive(3))
+    }
+
+    @Test fun anInterruptedLayerKeepsItsInterruptAndReleasesTheOthers() {
+        val gate = swap(60_000)
+        try {
+            Thread.currentThread().interrupt()
+            gate.beforeSwap(1)
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertFalse(gate.arrive(2))
+        } finally { Thread.interrupted() }
+    }
 }

@@ -249,6 +249,93 @@ class K75ControllerProjectsTest {
         assertEquals(setOf("film"), ids())
     }
 
+    private val oldStamp = 1_600_000_000_000L
+
+    /** A project that is not open, and one version of it: valid side files without meta. */
+    private fun legacy(): File {
+        desk.openFilm()
+        fx.write("old", media = desk.links(1L to desk.uri("beach.mp4"), 2L to desk.uri("forest.mp4")))
+        assertNotEquals("old", fx.controller.currentId)
+        val side = JSONObject(fx.side("old").readText()).apply { remove("meta") }
+        fx.side("old").writeText(side.toString())
+        assertFalse(JSONObject(fx.side("old").readText()).has("meta"))
+        val versions = File(fx.dir, "versions/old").apply { mkdirs() }
+        val prior = JSONObject(fx.project("old").readText()).put("playhead", 25)
+        File(versions, "$oldStamp.fcproj").writeText(prior.toString())
+        File(versions, "$oldStamp.media.json").writeText(side.toString())
+        val v = fx.controller.versions("old").single()
+        assertEquals(oldStamp, v.stamp)
+        assertEquals(0, v.clips)
+        assertEquals(0.0, v.duration, 0.0)
+        fx.messages.clear()
+        return File(fx.dir, "old.jpg")
+    }
+
+    private fun contents() = files().associateWith { File(fx.dir, it).readBytes().toList() }
+
+    private fun makeAndCheck(restore: Boolean, thumb: ByteArray?) {
+        val before = contents()
+        val known = ids()
+        fx.messages.clear()
+        fx.run { if (restore) restoreVersion("old", oldStamp) else duplicateProject("old") }
+        val made = (ids() - known).single()
+        val fallback = Str.t(R.string.projectcontroller_project_fallback_name)
+        val time = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(oldStamp))
+        val name = if (restore) Str.t(R.string.projectcontroller_version_name, fallback, time)
+            else Str.t(R.string.projectcontroller_copy_name, fallback)
+        assertEquals(name, fx.controller.listProjects().first { it.id == made }.name)
+        assertEquals(
+            if (restore) listOf(Str.t(R.string.projectcontroller_version_restored, name)) else emptyList<String>(),
+            fx.messages.toList())
+        val source = if (restore) File(fx.dir, "versions/old/$oldStamp.fcproj") else fx.project("old")
+        assertEquals(source.readText(), fx.project(made).readText())
+        assertEquals(if (restore) 25 else 0, JSONObject(fx.project(made).readText()).getInt("playhead"))
+        val side = JSONObject(File(fx.dir, "$made.media.json").readText())
+        side.remove("meta")
+        assertEquals(File(fx.dir, "old.media.json").readText(), side.toString())
+        val after = contents()
+        before.forEach { (path, bytes) -> assertEquals(path, bytes, after[path]) }
+        val expected = mutableSetOf("$made.fcproj", "$made.media.json")
+        if (thumb != null) {
+            expected += "$made.jpg"
+            assertEquals(thumb.toList(), after["$made.jpg"])
+        }
+        assertEquals(expected, after.keys - before.keys)
+    }
+
+    @Test fun legacyCopyAndRestoreKeepContentAndThumbnail() {
+        val jpg = legacy()
+        val bytes = byteArrayOf(1, 2, 3)
+        jpg.writeBytes(bytes)
+        makeAndCheck(false, bytes)
+        makeAndCheck(true, bytes)
+    }
+
+    @Test fun anUnreadableThumbnailDoesNotLoseTheProject() {
+        val jpg = legacy()
+        assertTrue(jpg.mkdir())
+        makeAndCheck(false, null)
+        makeAndCheck(true, null)
+        assertTrue(jpg.isDirectory)
+    }
+
+    @Test fun aWriteFailureAfterTheThumbnailLeavesOnlyTheSource() {
+        legacy().writeBytes(byteArrayOf(1, 2, 3))
+        val before = contents()
+        val known = ids()
+        for (restore in listOf(false, true)) {
+            fx.messages.clear()
+            SaveFaults.arm(SaveFaults.At.NEW_PROJECT_FILE)
+            fx.run { if (restore) restoreVersion("old", oldStamp) else duplicateProject("old") }
+            val message = if (restore) R.string.projectcontroller_version_failed
+                else R.string.projectcontroller_duplicate_failed
+            assertTrue(fx.messages.single().startsWith(startOf(message)))
+            assertEquals(before, contents())
+            assertEquals(known, ids())
+        }
+    }
+
     @Test fun anEarlierVersionComesBackAsItsOwnProject() {
         desk.openFilm()
         fx.call { save() }

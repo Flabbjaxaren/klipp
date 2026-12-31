@@ -78,14 +78,14 @@ object GradedThumbs {
  * before stays until the next one is made: a grade changing never shows the ungraded picture in between.
  */
 @Composable
-internal fun rememberClipThumb(uri: Uri?, at: Double, clip: Long, gs: GradeState?): ImageBitmap? {
+internal fun rememberClipThumb(uri: Uri?, at: Double, clip: Long, gs: GradeState?, exact: Boolean = false): ImageBitmap? {
     val ctx = LocalContext.current
     val look = LocalTimelineLook.current
     val shown = remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(uri, at, clip, gs) {
-        val raw = uri?.let { Thumbs.load(ctx, it, at) }
+    LaunchedEffect(uri, at, clip, gs, exact) {
+        val raw = uri?.let { Thumbs.load(ctx, it, at, exact = exact) }
         if (uri == null || raw == null || gs == null) { shown.value = raw; return@LaunchedEffect }
-        val place = "$uri@${Math.round(at * 1000.0)}"
+        val place = if (exact) "$uri@${(at * 1_000_000).toLong()}us" else "$uri@${Math.round(at * 1000.0)}"
         snapshotFlow {
             val g = gs.shown(clip)
             // (a film's sizes are the clip's own; asked for only where there is a film – and again when it becomes known)

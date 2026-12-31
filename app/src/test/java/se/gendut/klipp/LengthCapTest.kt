@@ -78,4 +78,44 @@ class LengthCapTest {
         assertTrue(fromFile.all { e -> e.effects.audioProcessors.first() is LengthCap })
         dir.deleteRecursively()
     }
+
+    @Test fun floatStereoKeepsWindowAndContentAtOffsetBoundary() {
+        val cap = LengthCap(2_001)
+        cap.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        cap.flush(AudioProcessor.StreamMetadata(1_000)) // 48.048 frames -> 49
+        var sample = 0
+        for (keep in listOf(30, 19, 0)) {
+            val b = ByteBuffer.allocateDirect(8 + 30 * 8 + 8).order(ByteOrder.nativeOrder())
+            b.position(8)
+            val expected = FloatArray(keep * 2)
+            repeat(60) { i ->
+                val v = sample++ / 256f
+                b.putFloat(v)
+                if (i < expected.size) expected[i] = v
+            }
+            b.limit(b.position()).position(8)
+            cap.queueInput(b)
+            assertEquals(248, b.position())
+            assertEquals(248, b.limit())
+            val out = cap.output.order(ByteOrder.nativeOrder())
+            assertEquals(keep * 8, out.remaining())
+            val actual = FloatArray(keep * 2) { out.float }
+            org.junit.Assert.assertArrayEquals(expected, actual, 0f)
+        }
+    }
+
+    @Test fun unsupportedPcmIsRejected() {
+        org.junit.Assert.assertThrows(AudioProcessor.UnhandledAudioFormatException::class.java) {
+            LengthCap(1_000).configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_24BIT))
+        }
+    }
+
+    @Test fun resetAndOutsideOffsetsGiveFullLength() {
+        val cap = LengthCap(1_001)
+        for (offset in longArrayOf(-1, 1_001, 1_002)) {
+            assertEquals(49, run(cap, listOf(100), offset))
+            cap.reset()
+            assertEquals(49, run(cap, listOf(100)))
+        }
+    }
 }

@@ -47,7 +47,12 @@ class ExportGuardTest {
         val deleted = mutableListOf<Uri>()
         /** Called while listing: an export starting in the middle of the sweep. */
         var whileListing: () -> Unit = {}
-        override fun pending(c: android.content.Context, uri: Uri) = rows[uri]
+        var whileLookingUp: () -> Unit = {}
+        var refused: Uri? = null
+        override fun pending(c: android.content.Context, uri: Uri): Boolean? {
+            whileLookingUp()
+            return rows[uri]
+        }
         override fun ownPending(c: android.content.Context, before: Long): List<Uri> {
             whileListing()
             return rows.filter { (u, p) -> p && (added[u] ?: 0) < before }.keys.toList()
@@ -55,8 +60,9 @@ class ExportGuardTest {
         /** Documents in a chosen folder: whole, half or not to be told; [stuck]: the provider keeps them. */
         val docs = mutableMapOf<Uri, Boolean?>()
         var stuck = false
-        override fun whole(c: android.content.Context, uri: Uri, length: Long) = docs[uri]
-        override fun delete(c: android.content.Context, uri: Uri) { if (stuck) error("kept"); deleted += uri; rows.remove(uri) }
+        var whileAsking: () -> Unit = {}
+        override fun whole(c: android.content.Context, uri: Uri, length: Long): Boolean? { whileAsking(); return docs[uri] }
+        override fun delete(c: android.content.Context, uri: Uri) { if (stuck || uri == refused) error("kept"); deleted += uri; rows.remove(uri) }
     }
 
     private val doc = Uri.parse("content://com.example.documents/tree/a/document/b")
@@ -227,6 +233,151 @@ class ExportGuardTest {
                 assertEquals(listOf(old), f.deleted)
                 assertEquals(next, ExportGuard.file(c))
             } finally { ExportGuard.end(c) }
+        }
+    }
+
+    private val other = Uri.parse("content://com.example.documents/tree/a/document/c")
+    private val junk = listOf("null", "7", "\"x\"", "[]", "{}", """{"uri":null}""", """{"uri":7}""", """{"uri":""}""")
+
+    private fun prefs() = c.getSharedPreferences("export_guard", android.content.Context.MODE_PRIVATE)
+    private fun left() = org.json.JSONArray(prefs().getString("left", "[]"))
+    private fun uris() = left().let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("uri") } }
+
+    private fun addJunk() {
+        val valid = left().let { a -> (0 until a.length()).map { a.get(it).toString() } }
+        prefs().edit().putString("left", (junk + valid).joinToString(",", "[", "]")).commit()
+    }
+
+    @Test fun writingDropsBadEntriesAndKeepsValidOnes() {
+        Str.init(c)
+        ExportGuard.leave(c, doc, 1000); ExportGuard.leave(c, other, 1000); addJunk()
+        ExportGuard.begin(c, "Hel"); ExportGuard.writing(c, doc, 1000)
+        try { assertEquals(listOf(other.toString()), uris()) } finally { ExportGuard.end(c) }
+    }
+
+    @Test fun recoveryHandlesBadEntriesAndKeepsTheRest() {
+        Str.init(c)
+        val f = FakeEntries(mutableMapOf()).apply { docs[doc] = false; stuck = true }
+        withEntries(f) {
+            ExportGuard.leave(c, doc, 1000); addJunk()
+            ExportGuard.interrupted(c)
+            assertEquals(listOf(doc.toString()), uris())
+            assertEquals(1, left().getJSONObject(0).getInt("tries"))
+            f.stuck = false
+            ExportGuard.interrupted(c)
+            assertEquals(listOf(doc), f.deleted)
+            assertTrue(uris().isEmpty())
+        }
+    }
+
+    @Test fun anotherInstallationsEntryIsNotTouched() {
+        Str.init(c)
+        val f = FakeEntries(mutableMapOf()).apply { docs[doc] = false }
+        prefs().edit().putString("left", """[null,{"uri":"$doc","length":1000,"install":"other"}]""").commit()
+        withEntries(f) {
+            ExportGuard.interrupted(c)
+            assertTrue(f.deleted.isEmpty())
+            assertTrue(uris().isEmpty())
+        }
+    }
+
+    @Test fun lateRecoveryKeepsTheNewFileAtAReusedUri() {
+        Str.init(c)
+        val f = FakeEntries(mutableMapOf()).apply { docs[doc] = false }
+        withEntries(f) {
+            ExportGuard.begin(c, "Gammal"); ExportGuard.writing(c, doc, 1000)
+            val work = ExportGuard.captureInterrupted(c)
+            ExportGuard.begin(c, "Ny"); ExportGuard.writing(c, doc, 2000)
+            try {
+                assertEquals(false, work()?.saved)
+                assertEquals(doc, ExportGuard.file(c))
+                assertTrue(f.deleted.isEmpty())
+            } finally { ExportGuard.end(c) }
+        }
+    }
+
+    @Test fun aUriReusedWhileTheProviderAnswersIsNotDeleted() {
+        Str.init(c)
+        val f = FakeEntries(mutableMapOf()).apply { docs[doc] = false }
+        f.whileAsking = { ExportGuard.begin(c, "Ny"); ExportGuard.writing(c, doc, 2000) }
+        withEntries(f) {
+            ExportGuard.leave(c, doc, 1000)
+            try {
+                ExportGuard.interrupted(c)
+                assertEquals(doc, ExportGuard.file(c))
+                assertTrue(f.deleted.isEmpty())
+            } finally { ExportGuard.end(c) }
+        }
+    }
+
+    private fun reusedMovie(beforeLookup: Boolean, pending: Boolean) {
+        Str.init(c)
+        val address = Uri.parse("content://media/external/video/media/410")
+        val f = FakeEntries(mutableMapOf(address to true))
+        withEntries(f) {
+            ExportGuard.begin(c, "Old")
+            ExportGuard.writing(c, address)
+            val recover = ExportGuard.captureInterrupted(c)
+            var looked = false
+            fun startNew() {
+                ExportGuard.begin(c, "New")
+                ExportGuard.writing(c, address)
+                f.rows[address] = pending
+            }
+            if (beforeLookup) startNew()
+            f.whileLookingUp = {
+                looked = true
+                if (!beforeLookup) startNew()
+            }
+            try {
+                assertEquals(ExportGuard.Notice("Old", false), recover())
+                assertEquals(!beforeLookup, looked)
+                assertTrue(f.deleted.isEmpty())
+                assertEquals(pending, f.rows[address])
+                assertEquals(address, ExportGuard.file(c))
+                assertEquals("New", ExportGuard.marked)
+            } finally { ExportGuard.end(c) }
+        }
+    }
+
+    @Test fun reusedMovieBeforeRecoveryIsNotEvenQueried() = reusedMovie(true, true)
+    @Test fun reusedMovieDuringLookupIsNotDeleted() = reusedMovie(false, true)
+    @Test fun reusedMovieDuringLookupCannotMakeThePreviousExportSuccessful() = reusedMovie(false, false)
+
+    @Test fun sweepSkipsAReusedAddressAndContinuesAfterARefusedDelete() {
+        Str.init(c)
+        fun movie(n: Int) = Uri.parse("content://media/external/video/media/$n")
+        val f = FakeEntries(linkedMapOf(movie(420) to true, movie(421) to true, movie(422) to true))
+        f.whileListing = {
+            ExportGuard.begin(c, "New")
+            ExportGuard.writing(c, movie(420))
+        }
+        f.refused = movie(421)
+        withEntries(f) {
+            try {
+                assertEquals(1, ExportGuard.sweep(c, 1000))
+                assertEquals(listOf(movie(422)), f.deleted)
+                assertEquals(setOf(movie(420), movie(421)), f.rows.keys)
+                assertEquals(movie(420), ExportGuard.file(c))
+            } finally { ExportGuard.end(c) }
+        }
+    }
+
+    @Test fun savedAudioNoticeRestoresItsAddressOnlyForTheRightInstallation() {
+        val old = ExportGuard.notice
+        val audio = ExportGuard.Notice("Mix", true, place = "Klipp", detail = "48 kHz",
+            fileUri = Uri.parse("content://media/external/audio/media/430"), fileMime = "audio/wav")
+        try {
+            ExportGuard.keep(c, audio)
+            assertEquals(audio, ExportGuard.interrupted(c))
+            assertNull(ExportGuard.interrupted(c))
+            ExportGuard.keep(c, audio)
+            prefs().edit().putString("noticeInstall", "other").commit()
+            assertNull(ExportGuard.interrupted(c))
+            assertFalse(prefs().contains("noticeUri"))
+        } finally {
+            ExportGuard.dismiss(c)
+            ExportGuard.notice = old
         }
     }
 }

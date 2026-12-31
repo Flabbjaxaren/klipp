@@ -205,4 +205,23 @@ class CaptionHoldTest {
         assertNull(captionForActions(st, 7))
         assertFalse(st.captionLaneOpen)
     }
+
+    @Test fun boundaryHoldTargetsTheCaptionThatStartsHere() {
+        val st = write(a, b.copy(start = 6f))
+        touch { down(at(6f)) }
+        holdStill()
+        touch { up() }
+        assertEquals(listOf(2L), held)
+        assertAsBefore(st)
+    }
+
+    @Test fun boundaryHoldDoesNotFollowARetimedCaption() {
+        val st = write()
+        touch { down(at(9f)) }
+        rule.runOnIdle { st.captions = listOf(a, b.copy(start = 10f)) }
+        holdStill()
+        touch { up() }
+        assertTrue(held.isEmpty())
+        assertAsBefore(st)
+    }
 }

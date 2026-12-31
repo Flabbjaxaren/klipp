@@ -63,4 +63,23 @@ class CaptionImportEmptyProjectTest {
         assertEquals("nothing else is undone", before, film.seq)
         assertEquals(steps, film.controller.snapshot.undoIds)
     }
+
+    @Test fun oneFailedHistoryReadStillAllowsImportInAnEmptyProject() {
+        film.run { newProject() }
+        film.engine.answer("captions.import") { JSONObject().put("captions", 1) }
+        film.engine.snapshotFailures = 1
+        film.run { importCaptionsFrom(srt("1\n00:00:00,000 --> 00:00:01,000\nHej\n")) }
+        assertNotNull(film.controller.snapshot.sequence)
+        assertEquals(1, film.engine.calls("captions.import").size)
+    }
+
+    @Test fun unreadableHistoryStopsImportBeforeProvisionalFormat() {
+        film.run { newProject() }
+        film.engine.snapshotFailures = 2
+        film.run { importCaptionsFrom(srt("1\n00:00:00,000 --> 00:00:01,000\nHej\n")) }
+        assertEquals(0, film.engine.snapshotFailures)
+        assertNull(film.controller.snapshot.sequence)
+        assertNull(film.controller.projectSession.openFormat)
+        assertTrue(film.engine.calls("captions.import").isEmpty())
+    }
 }

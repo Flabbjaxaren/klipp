@@ -32,6 +32,8 @@ import org.robolectric.annotation.GraphicsMode
 import se.gendut.klipp.engine.BlendMode
 import se.gendut.klipp.engine.ClipGrade
 import se.gendut.klipp.engine.LayerFx
+import se.gendut.klipp.engine.Perf
+import se.gendut.klipp.engine.LiveCuts
 import se.gendut.klipp.engine.Matte
 import se.gendut.klipp.engine.ProjectMatte
 
@@ -108,6 +110,59 @@ class K75LayersUpperTest {
         stage.untilColor(Color.rgb(78, 78, 29))
         gs.set(102, ClipGrade(), record = false)
         stage.untilColor(Color.rgb(100, 200, 150))
+    }
+
+    // SDK 30 renders the move with layer geometry. RuntimeShader on newer devices needs a GPU.
+    private fun pushedLogo(reverse: Boolean, color: Int = Color.BLUE, vararg values: Pair<String, Any>) {
+        stage.open(mapOf(1L to stage.plain(Color.RED, "jpg"), 2L to stage.plain(color)),
+            listOf(stage.clip(100, 1, 0.0, 4.0)), listOf(stage.clip(102, 2, 1.0, 2.0, *values))) { q ->
+            fun edge(id: Int, start: Double, end: String) = org.json.JSONObject().put("id", id).put("effect", "push")
+                .put("start", start).put("duration", 1.0).put(end, 102).put("reverse", reverse)
+            q.getJSONArray("video").getJSONObject(1)
+                .put("transitions", org.json.JSONArray().put(edge(900, 1.0, "to")).put(edge(901, 2.0, "from")))
+        }
+    }
+
+    private fun checkPush(reverse: Boolean) {
+        pushedLogo(reverse)
+        stage.go(2f)
+        layers()
+        fun x(at: Float) = if (reverse) 1f - at else at
+        stage.untilColor(Color.BLUE, x(0.1f))
+        stage.assertColor("joined edges", Color.BLUE, x(0.9f))
+        stage.go(1.08f)
+        stage.untilColor(behind, x(0.1f))
+        stage.assertColor("arriving", Color.BLUE, x(0.9f))
+        stage.go(2.6f)
+        stage.untilColor(Color.BLUE, x(0.1f))
+        stage.assertColor("leaving", behind, x(0.9f))
+        stage.go(3f)
+        stage.untilColor(behind, x(0.1f))
+        stage.go(1.08f)
+        stage.untilColor(Color.BLUE, x(0.9f))
+        stage.assertColor("after seeking back", behind, x(0.1f))
+        stage.go(0.96f)
+        stage.untilColor(behind, x(0.9f))
+    }
+
+    @Test @Config(sdk = [30]) fun pushEntersFromTheRightAndLeavesToTheLeft() = checkPush(false)
+
+    @Test @Config(sdk = [30]) fun reversedPushChangesBothDirections() = checkPush(true)
+
+    @Test @Config(sdk = [30]) fun aPlacedMultiplyPictureStaysMixedWhilePushed() {
+        pushedLogo(false, Color.rgb(100, 200, 150), "scale" to 50.0, "x" to 640.0, "y" to 360.0)
+        val gs = GradeState()
+        gs.set(102, ClipGrade(layer = LayerFx(blend = BlendMode.MULTIPLY)), record = false)
+        val mixed = Color.rgb(78, 78, 29)
+        stage.go(2f)
+        layers(gs)
+        stage.untilColor(mixed, 0.32f)
+        stage.go(1.08f)
+        stage.untilColor(behind, 0.32f)
+        stage.assertColor("still mixed", mixed, 0.65f)
+        stage.assertColor("outside the logo", behind, 0.85f)
+        stage.assertColor("above", behind, 0.65f, 0.1f)
+        stage.assertColor("below", behind, 0.65f, 0.9f)
     }
 
     @Test fun aPictureOnTheLowestTrackIsThePlayersAndADamagedOneIsLeftOut() {
@@ -300,5 +355,109 @@ class K75LayersUpperTest {
         assertTrue(p.state.playing)
         p.state.playing = false
         stage.frames(2)
+    }
+
+    @Test fun straightCutsFollowTheRendererAndTheCurrentProjectsFiles() {
+        val before = LiveCuts.oneRenderer
+        var root: View? = null
+        fun open(id: String, opacity: Double = 100.0, mark: (android.net.Uri) -> Unit = {}) {
+            val a = stage.film(1)
+            val b = stage.film(2)
+            mark(b)
+            stage.open(mapOf(1L to a, 2L to b),
+                listOf(stage.clip(100, 1, 0.0, 3.0), stage.clip(101, 2, 3.0, 3.0, "opacity" to opacity)), id = id)
+            stage.go(2.5f)
+        }
+        fun check(what: String, expected: Int) {
+            stage.until(what) { root?.let { textures(it).size } == expected }
+            stage.frames(6)
+            assertEquals(what, expected, textures(checkNotNull(root)).size)
+            assertTrue("the handoff never blocks the upper layers", p.state.layersReady.isEmpty())
+            assertTrue(p.state.dragSeeks.isEmpty())
+        }
+        try {
+            LiveCuts.oneRenderer = false
+            open("cut-sdr")
+            stage.show(behind) {
+                root = LocalView.current
+                UpperLayers(p.controller, p.state)
+            }
+            stage.until("handoff at a straight SDR cut") { root?.let { textures(it).size } == 1 }
+            check("SDR", 1)
+            LiveCuts.oneRenderer = true
+            check("one renderer", 0)
+            LiveCuts.oneRenderer = false
+            check("back to two", 1)
+
+            fun relink(file: android.net.Uri) {
+                p.controller.projectSession.uris[2L] = file
+                p.call { refresh(force = true) }
+                assertEquals(file, p.controller.uriOf(2L))
+            }
+            val hdr = stage.film(3)
+            Perf.hdrForTest(hdr, true)
+            relink(hdr)
+            check("same cut relinked to HDR", 0)
+            relink(stage.film(4))
+            check("relinked to SDR", 1)
+            val outgoing = stage.film(1)
+            Perf.hdrForTest(outgoing, true)
+            p.controller.projectSession.uris[1L] = outgoing
+            p.call { refresh(force = true) }
+            check("outgoing HDR does not affect the incoming SDR surface", 1)
+
+            // Same ids and times in all projects. The choice depends on the files linked now.
+            open("cut-hdr") { u ->
+                Perf.hdrForTest(u, true)
+                assertEquals(true, Perf.cachedHdr(u))
+            }
+            check("HDR", 0)
+            open("cut-light")
+            check("light", 1)
+            open("cut-prores") { u ->
+                Perf.rememberCodec(u, Perf.Codec("video/prores", 20_000_000L, true))
+                assertTrue(Perf.heavy(Perf.cachedCodec(u)))
+            }
+            check("ProRes even with a hardware decoder", 0)
+            open("cut-light-again")
+            check("light again", 1)
+            open("cut-opacity", 50.0)
+            check("translucent", 0)
+        } finally {
+            LiveCuts.oneRenderer = before
+        }
+    }
+
+    @Test
+    @Config(shadows = [K75LayersStills::class, ProjectCoverageEngineShadow::class, K90EngineExtractorShadow::class])
+    fun aLateHdrProbeWithdrawsTheExtraPlayerWithoutAnotherEdit() {
+        val before = LiveCuts.oneRenderer
+        val b = stage.film(2)
+        var root: View? = null
+        try {
+            LiveCuts.oneRenderer = false
+            stage.open(mapOf(1L to stage.film(1), 2L to b),
+                listOf(stage.clip(100, 1, 0.0, 3.0), stage.clip(101, 2, 3.0, 3.0)))
+            stage.go(2.5f)
+            stage.show(behind) {
+                root = LocalView.current
+                UpperLayers(p.controller, p.state)
+            }
+            stage.until("unprobed cut") { root?.let { textures(it).size } == 1 }
+            assertNull(Perf.cachedHdr(b))
+            val revision = p.controller.revision
+            val format = android.media.MediaFormat.createVideoFormat("video/hevc", 1920, 1080)
+            format.setInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER, android.media.MediaFormat.COLOR_TRANSFER_HLG)
+            K90EnginePhone.files[b.toString()] = listOf(format)
+            kotlinx.coroutines.runBlocking { Perf.prefetchHdr(p.context, listOf(b)) }
+            stage.until("HLG detected") { Perf.cachedHdr(b) == true }
+            stage.until("no second decoder for HLG") { textures(checkNotNull(root)).isEmpty() }
+            stage.frames(6)
+            assertTrue(textures(checkNotNull(root)).isEmpty())
+            assertEquals(revision, p.controller.revision)
+        } finally {
+            LiveCuts.oneRenderer = before
+            K90EnginePhone.files.remove(b.toString())
+        }
     }
 }

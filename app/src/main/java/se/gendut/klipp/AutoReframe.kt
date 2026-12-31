@@ -8,6 +8,7 @@ import se.gendut.klipp.engine.ProjectController
 import se.gendut.klipp.engine.Reframe
 import se.gendut.klipp.engine.Window
 import se.gendut.klipp.engine.WindowTracker
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
@@ -29,6 +30,7 @@ object AutoReframe {
     internal var job: kotlinx.coroutines.Job? = null
 
     /** [notify]: the result also as a toast (started from the clip's menu, where the card isn't open). */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun start(ctx: Context, controller: ProjectController, clipId: Long, notify: ((String) -> Unit)? = null) {
         val (c, _, _) = controller.find(clipId) ?: return
         // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
@@ -42,12 +44,13 @@ object AutoReframe {
         messageFor = clipId
         progress = 0f
         message = null
-        notify?.invoke(Str.t(R.string.reframe_working))
-        job = scope.launch {
+        // Run cleanup even when cancelled before the first dispatch.
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
             val self = coroutineContext.job
-            fun ours() = job === self || job == null
+            fun ours() = job === self
             try {
+                self.ensureActive()
                 val speed = kotlin.math.abs(c.speed).coerceAtLeast(0.01)
                 val lo = c.sourceIn; val hi = c.sourceIn + c.duration * speed
                 val aspect = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { StabService.aspectOf(ctx, uri) }
@@ -55,7 +58,7 @@ object AutoReframe {
                 val centers = java.util.concurrent.ConcurrentLinkedQueue<Triple<Double, Float, Float>>()
                 // the window covers the whole picture: the face nearest its middle is the one followed
                 WindowTracker.track(ctx, uri, lo, lo, hi, Window(shape = 2, cx = 0.5f, cy = 0.5f, rx = 0.5f, ry = 0.5f),
-                    { p -> scope.launch { if (ours()) progress = p } }, onSample = { s ->
+                    { p -> scope.launch { if (ours() && self.isActive) progress = p } }, onSample = { s ->
                         val pts = s.pts
                         // (the frame at the clip's end is the next clip's: its face would pull the pan's end)
                         if (s.q > 0f && pts != null && pts.size >= 10 && Reframe.inClip(s.t, hi)) {
@@ -64,6 +67,7 @@ object AutoReframe {
                             centers += Triple(s.t, x / 5, y / 5)
                         }
                     }, onRestart = { centers.clear() }, forwardOnly = true, face = true)
+                self.ensureActive()
                 val snapshot = controller.snapshot
                 val q = snapshot.sequence ?: return@launch
                 val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, c::keyTimeAt,
@@ -72,25 +76,37 @@ object AutoReframe {
                     ?: error(Str.t(R.string.reframe_no_face))
                 // (another project was opened, or the clip was moved, retimed or relinked meanwhile: the keyframes would not fit it)
                 if (!controller.applyReframe(clipId, plan, epoch = epoch, expect = c, file = file)) {
-                    message = Str.t(R.string.analysis_not_kept)
-                    notify?.invoke(message!!)
+                    if (ours()) {
+                        message = Str.t(R.string.analysis_not_kept)
+                        notify?.invoke(message!!)
+                    }
                     return@launch
                 }
-                message = Str.t(R.string.reframe_done, plan.keys.size)
-                notify?.invoke(message!!)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
-                throw e
+                if (ours()) {
+                    message = Str.t(R.string.reframe_done, plan.keys.size)
+                    notify?.invoke(message!!)
+                }
             } catch (e: Throwable) {
-                message = Str.t(R.string.reframe_failed, e.message ?: e.javaClass.simpleName)
-                notify?.invoke(message!!)
+                val cancelled = e is kotlinx.coroutines.CancellationException
+                if (ours()) {
+                    if (cancelled || !self.isActive) {
+                        message = Str.t(if (left === self) R.string.analysis_left_project else R.string.masktrack_canceled)
+                    } else {
+                        message = Str.t(R.string.reframe_failed, e.message ?: e.javaClass.simpleName)
+                        notify?.invoke(message!!)
+                    }
+                }
+                if (cancelled) throw e
+                self.ensureActive()
             } finally {
-                if (ours()) { progress = null; target = null }
+                if (ours()) { job = null; progress = null; target = null }
             }
         }
+        // (after the assignment: a callback that cancels or starts again meets this job)
+        notify?.invoke(Str.t(R.string.reframe_working))
     }
 
-    fun cancel() { job?.cancel(); job = null }
+    fun cancel() { job?.cancel() }
 
     /**
      * A start refused for [why] (a freeze frame). A reframe running on another clip is left to finish: it was stopped
@@ -98,7 +114,10 @@ object AutoReframe {
      * keeps its progress, and its own message comes when it ends.
      */
     internal fun refuse(why: String, notify: ((String) -> Unit)?, clipId: Long) {
-        if (job?.isActive != true) { message = why; messageFor = clipId }
+        if (job?.isActive != true) {
+            job = null; target = null; progress = null
+            message = why; messageFor = clipId
+        }
         notify?.invoke(why)
     }
 
@@ -115,6 +134,6 @@ object AutoReframe {
     /** The project is being left: a reframe running for it stops, and the last one's message goes. */
     fun leave() {
         message = null
-        if (job?.isActive == true) { left = job; cancel() }
+        job?.let { left = it; cancel() }
     }
 }

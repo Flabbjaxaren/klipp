@@ -130,6 +130,47 @@ class K75RealSyncTest {
         assertFalse(state.playing)
     }
 
+    // ---------------------------------------------------------------- caption preview
+
+    private val previewFps get() = fix.controller.snapshot.fps.takeIf { it > 0.0 } ?: 25.0
+
+    private fun preview(limit: Float = 5f) =
+        CaptionPreview(UiCaption(90L, 2f, 3f, "A", track = 1L), limit, previewFps, "film")
+
+    private fun playPreviewAt(shown: CaptionPreview) {
+        state.captionPreview = shown
+        state.playhead = shown.start
+        state.playing = true
+        rule.k75Step(50)
+    }
+
+    @Test fun aPreviewIsNotMovedIntoTheLoopWhenFilesAreMissing() {
+        sync()
+        loop = 0.25..0.75
+        val line = preview()
+        playPreviewAt(line)
+        assertEquals(1, errors.size)
+        assertFalse(state.playing)
+        assertEquals(line.start, state.playhead, 0f)
+        assertNull(state.captionPreview)
+        assertEquals(Long.MAX_VALUE, playback.loopBoundaryUs)
+    }
+
+    @Test fun thePlayAfterAFailedPreviewObeysTheLoopAgain() {
+        sync()
+        loop = 0.25..0.75
+        val line = preview()
+        playPreviewAt(line)
+        assertFalse(state.playing)
+        state.playhead = 4f
+        state.playing = true
+        rule.k75Step()
+        assertNull(state.captionPreview)
+        assertEquals(0.25f, state.playhead, 0f)
+        assertEquals("both attempts are said", 2, errors.size)
+    }
+
+
     // ---------------------------------------------------------------- scrub
 
     @Test fun aScrubLastsUntilTheFingerLeaves() {
@@ -311,4 +352,74 @@ class K75RealSyncTest {
         rule.k75Step()
         assertAtRest()
     }
+
+    @Test fun identicalSnapshotFromNewVisitNotifiesOnce() {
+        sync {
+            fix.k75Open("film", fix.k75Files())
+        }
+        rule.k75Step()
+        val c = fix.controller
+        fix.call { refresh() }
+        rule.k75Step()
+        val revision = c.revision
+        val epoch = c.snapshotEpoch
+        val project = c.snapshotProject
+        assertTrue(revision > 0)
+        var calls = 0
+        playback.beforePictureChange = { _, _ -> calls++; false }
+
+        org.robolectric.util.ReflectionHelpers.setField(c, "projectEpoch", epoch + 1)
+        fix.call { refresh() }
+        rule.k75Step()
+        assertEquals(revision, c.revision)
+        assertEquals(project, c.snapshotProject)
+        assertEquals(epoch + 1, c.snapshotEpoch)
+        assertEquals(1, calls)
+
+        fix.call { refresh() }
+        rule.k75Step()
+        assertEquals(1, calls)
+    }
+
+    private fun lateRead(force: Boolean, fails: Boolean) {
+        sync { fix.k75Open("film", fix.k75Files()) }
+        val c = fix.controller
+        fix.call { refresh() }
+        rule.k75Step()
+        val revision = c.revision
+        val epoch = c.snapshotEpoch
+        val putBack = state.putBack
+        val messages = fix.messages.toList()
+        var calls = 0
+        playback.beforePictureChange = { _, _ -> calls++; false }
+        try {
+            fix.engine.beforeSnapshot = {
+                fix.engine.beforeSnapshot = null
+                org.robolectric.util.ReflectionHelpers.setField(c, "projectEpoch", epoch + 1)
+                if (fails) fix.engine.snapshotFailures = 1
+            }
+            fix.call { refresh(force = force) }
+            rule.k75Step()
+            assertNull(fix.engine.beforeSnapshot)
+            assertEquals(epoch + 1, c.projectEpoch)
+            assertEquals(epoch, c.snapshotEpoch)
+            assertEquals(revision, c.revision)
+            assertEquals(putBack, state.putBack)
+            assertEquals(messages, fix.messages.toList())
+            assertFalse(org.robolectric.util.ReflectionHelpers.getField<Boolean>(c, "snapshotLost"))
+            assertEquals(0, calls)
+
+            fix.call { refresh() }
+            rule.k75Step()
+            assertEquals(epoch + 1, c.snapshotEpoch)
+            assertEquals(1, calls)
+        } finally {
+            fix.engine.beforeSnapshot = null
+            fix.engine.snapshotFailures = 0
+        }
+    }
+
+    @Test fun anOldSnapshotCannotSchedulePlayback() = lateRead(force = true, fails = false)
+    @Test fun anOldSnapshotCannotUndoADrag() = lateRead(force = false, fails = false)
+    @Test fun aLateFailureCannotMarkTheNewProjectUnreadable() = lateRead(force = true, fails = true)
 }

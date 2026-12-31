@@ -130,7 +130,8 @@ class GradeState {
     /** Titles pinned by their corners (title id → pin), see CornerPin. */
     val pins = androidx.compose.runtime.mutableStateMapOf<Long, se.gendut.klipp.engine.CornerPin>()
     var live by mutableStateOf<Pair<Long, ClipGrade>?>(null)
-    private var liveToken = 0
+    internal var liveToken = 0
+        private set
     var clipboard by mutableStateOf<ClipGrade?>(null)
     /** The color page's selected tool (the tab). */
     var editor by mutableStateOf(0)
@@ -352,7 +353,8 @@ class GradeState {
         return n
     }
     /** Which project's grades these are: another number each time a project's grades are loaded ([load]). */
-    var session = 0
+    // Even two empty grade sets need fresh UI callbacks after a project switch.
+    var session by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
     /**
@@ -449,7 +451,7 @@ class GradeState {
     }
 
     fun setPin(title: Long, p: se.gendut.klipp.engine.CornerPin?) {
-        val before = pins[title]
+        val before = heldPin?.takeIf { it.first == title }?.second ?: pins[title]
         putPin(title, p)
         if (before != p) history?.invoke(Str.t(R.string.colorpage_history_pin), { putPin(title, before) }, { putPin(title, p) })
     }
@@ -457,8 +459,12 @@ class GradeState {
     /** The corners while they are dragged (no undo step; [commitPin] when the finger lifts). */
     fun livePin(title: Long, p: se.gendut.klipp.engine.CornerPin) {
         if (heldPin?.first != title) heldPin = pins[title]?.let { title to it }
-        putPin(title, p)
+        putPin(title, p, live = true)
     }
+
+    /** A replacement, undo or project switch takes ownership away from an unfinished gesture. */
+    internal fun isPinDrag(title: Long, before: se.gendut.klipp.engine.CornerPin) =
+        heldPin?.let { it.first == title && it.second === before } == true
 
     /** A drag called off: the pin (and its tracking) as it was. */
     fun cancelPin(title: Long, before: se.gendut.klipp.engine.CornerPin) { heldPin = null; putPin(title, before) }
@@ -476,7 +482,8 @@ class GradeState {
         if (before != p) history?.invoke(Str.t(R.string.colorpage_history_pin), { putPin(title, before) }, { putPin(title, p) })
     }
 
-    private fun putPin(title: Long, p0: se.gendut.klipp.engine.CornerPin?) {
+    private fun putPin(title: Long, p0: se.gendut.klipp.engine.CornerPin?, live: Boolean = false) {
+        if (!live && heldPin?.first == title) heldPin = null
         val p = p0?.let { if (it.track != null && it.track in stale) it.copy(track = null) else it }
         for (t in listOfNotNull(pins[title]?.track, p?.track)) made.getOrPut(t.clip) { java.util.Collections.newSetFromMap(java.util.IdentityHashMap()) }.add(t)
         if (p == null) pins.remove(title) else pins[title] = p
@@ -782,7 +789,8 @@ private fun ScrubThumb(state: EditorState, c: ColorClip, gs: GradeState, graded:
 @Composable
 private fun ClipThumb(n: Int, c: ColorClip, gs: GradeState, selected: Boolean, graded: Boolean, onClick: () -> Unit) {
     // the clip as the monitor shows it: with its grade and the timeline's look (see GradedThumbs)
-    val img = rememberClipThumb(c.uri, c.srcIn + 0.2, c.id, gs)
+    val sourceLength = (c.end - c.start).coerceAtLeast(0f) * abs(c.speed)
+    val img = rememberClipThumb(c.uri, c.sourceAtOffset(minOf(0.2, sourceLength / 2)), c.id, gs, exact = c.hold != null)
     val ring by animateColorAsState(if (selected) K.Primary else K.Primary.copy(alpha = 0f), label = "ct")
     val shape = RoundedCornerShape(10.dp)
     Box(
@@ -1086,7 +1094,7 @@ private fun AdjustPanel(node: GradeNode, live: (GradeNode) -> Unit, commit: (Gra
  * LUT doesn't redraw the previews.
  */
 @Composable
-internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: ColorClip, nodeId: Int, active: Boolean): LutPreview? {
+internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: ColorClip, nodeId: Int, active: Boolean): LutPreview? = key(current.id, current.uri, current.gen) {
     val ctx = LocalContext.current
     val lutTick = remember(current) { derivedStateOf { (current.srcAt(state.playhead) * 2).roundToInt() } }.value
     val lutFrame by produceState<Bitmap?>(null, current.uri, lutTick, active, state.playing) {
@@ -1101,7 +1109,7 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
     val lutBase = gs.of(current.id).let { g -> g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(lut = null, lutMix = 1f) else it }) }
     // (a film elsewhere in the chain: its sizes are the clip's own, not the small frame's – see ClipGrade.applyTo)
     val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(current.uri)
-    return remember(lutFrame, lutBase, nodeId, filmRef) {
+    remember(lutFrame, lutBase, nodeId, filmRef) {
         val frame = lutFrame ?: return@remember null
         val sec = current.srcAt(state.playhead)
         val gate = kotlinx.coroutines.sync.Semaphore(2)
@@ -1128,7 +1136,7 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
  * wide and the grain a good third too weak – a format, filter or grain card did not show what choosing it gives.
  */
 @Composable
-internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: ColorClip, nodeId: Int, active: Boolean): Pair<FilmPreview?, FilmPreview?> {
+internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: ColorClip, nodeId: Int, active: Boolean): Pair<FilmPreview?, FilmPreview?> = key(current.id, current.uri, current.gen) {
     val ctx = LocalContext.current
     val tick = remember(current) { derivedStateOf { (current.srcAt(state.playhead) * 2).roundToInt() } }.value
     val frames by produceState<FilmFrames?>(null, current.uri, tick, active, state.playing) {
@@ -1159,16 +1167,13 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
     }
     val base = gs.of(current.id).let { g -> g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(film = null) else it }) }
     val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(current.uri)
-    // the frame of this clip and place only: the one before stays in the state until the new one is read, and made into
-    // previews with this clip's grade – and kept under this place's key – another clip chosen showed the clip before in
-    // every card, for as long as the playhead stood (the vivo, 2026-12-13). Until this place's frame is there the
-    // previews before stay as they are (the cards keep their pictures; nothing is made of a frame and a grade that
-    // don't belong together)
+    // While seeking within this source, keep the last complete cards until the next frame is ready.
+    // The outer key drops both frames and cards if the clip, file or contents change.
     val own = frames?.takeIf { it.uri == current.uri && it.tick == tick }
     val kept = remember { arrayOfNulls<Pair<FilmPreview?, FilmPreview?>>(1) }
     val made = remember(own, base, nodeId, filmRef) {
         val (small, big, rect, sec) = own ?: return@remember null
-        val where = "${current.uri}|$tick|$filmRef"
+        val where = "${current.uri}|${current.gen}|$tick|$sec|$filmRef"
         val gate = kotlinx.coroutines.sync.Semaphore(2)
         fun make(frame: Bitmap, crop: android.graphics.Rect?): FilmPreview = { film ->
             val key = FilmPreviewCache.Key(where, base, nodeId, film, crop != null)
@@ -1190,7 +1195,7 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
         make(small, null) to make(big, rect)
     }
     if (made != null) kept[0] = made
-    return made ?: kept[0] ?: (null to null)
+    made ?: kept[0] ?: (null to null)
 }
 
 /** The film cards' frame: the clip's picture at a place ([tick], [sec] in the source), small, and bigger with its brightest part. */
@@ -1800,7 +1805,7 @@ fun HslCurveEditor(
                             if (idx < 0) continue
                             val lo = if (idx > 0) list[idx - 1].first + 0.005f else 0f
                             val hi = if (idx < list.lastIndex) list[idx + 1].first - 0.005f else 1f
-                            list[idx] = (if (end) list[idx].first else x.coerceIn(lo, hi)) to y
+                            list[idx] = (if (end) list[idx].first else curveDragX(x, list[idx].first, lo, hi)) to y
                             pts = list.toList()
                             live(with(node, pts))
                             c.consume()
@@ -1874,6 +1879,11 @@ fun HslCurveEditor(
         }
     }
 }
+
+// A point can be closer to its neighbours than the normal drag margins allow.
+// In that case keep its horizontal position and still allow vertical adjustment.
+private fun curveDragX(x: Float, old: Float, lo: Float, hi: Float): Float =
+    if (lo <= hi) x.coerceIn(lo, hi) else old
 
 /** Curves: Y affects all channels, R/G/B each separately. Tap = new point, drag = move, drag out of the box = delete. */
 @Composable
@@ -1969,7 +1979,7 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
                             if (idx < 0) continue
                             val lo = if (idx > 0) list[idx - 1].first + 0.01f else 0f
                             val hi = if (idx < list.lastIndex) list[idx + 1].first - 0.01f else 1f
-                            list[idx] = (if (end) list[idx].first else x.coerceIn(lo, hi)) to y
+                            list[idx] = (if (end) list[idx].first else curveDragX(x, list[idx].first, lo, hi)) to y
                             pts = list.toList()
                             live(with(node, channel, Curve(pts)))
                             c.consume()
@@ -2067,7 +2077,7 @@ private fun CurveChannel(name: String, color: Color, on: Boolean, used: Boolean,
  * grade, PixelCopy) four times per second – falls back to stills if that fails.
  */
 @Composable
-internal fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, look: se.gendut.klipp.engine.Look, modifier: Modifier = Modifier) {
+internal fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, look: se.gendut.klipp.engine.Look, modifier: Modifier = Modifier) = key(c, kind) {
     val ctx = LocalContext.current
     val grade = gs.shown(c.id)
     // fifths of a second in the source – changes rarely, so the scope doesn't recompose every frame
@@ -2087,7 +2097,10 @@ internal fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int,
         live = false
     }
     var playingImg by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(state.playing, kind) {
+    // Keep the loop alive during a drag, but use the latest settings on each fallback read.
+    val latestGrade by rememberUpdatedState(grade)
+    val latestLook by rememberUpdatedState(look)
+    LaunchedEffect(state.playing) {
         if (!state.playing) { playingImg = null; return@LaunchedEffect }
         while (state.playing) {
             val shot = gs.capture?.invoke()
@@ -2099,9 +2112,11 @@ internal fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int,
                 val uri = c.uri
                 val s2 = c.srcAt(state.playhead)
                 val frame = uri?.let { Frames.load(ctx, it, s2, exact = false) }
-                if (frame != null) playingImg = withContext(Dispatchers.Default) {
+                val currentGrade = latestGrade
+                val currentLook = latestLook
+                playingImg = if (frame == null) null else withContext(Dispatchers.Default) {
                     val small = Bitmap.createScaledBitmap(frame.asAndroidBitmap(), 256, (256f * frame.height / frame.width).roundToInt().coerceAtLeast(1), true)
-                    ScopeMath.render(look.applyTo(grade?.at(s2)?.applyTo(small, filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(uri)) ?: small), kind).asImageBitmap()
+                    ScopeMath.render(currentLook.applyTo(currentGrade?.at(s2)?.applyTo(small, filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(uri)) ?: small), kind).asImageBitmap()
                 }
                 live = false
             }
@@ -2130,8 +2145,13 @@ internal fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int,
 /** Source time (s) for the playhead in a clip on the color page. */
 internal fun ColorClip.srcAt(playhead: Float): Double {
     hold?.let { return it }
-    val rel = (playhead.coerceIn(start, end) - start).toDouble() * abs(speed)
-    return if (reverse) srcIn + (end - start) * abs(speed) - rel else srcIn + rel
+    return sourceAtOffset((playhead.coerceIn(start, end) - start).toDouble() * abs(speed))
+}
+
+/** Offset in source seconds from the first picture shown, in playback order. */
+internal fun ColorClip.sourceAtOffset(seconds: Double): Double {
+    hold?.let { return it }
+    return if (reverse) srcIn + (end - start) * abs(speed) - seconds else srcIn + seconds
 }
 
 /**

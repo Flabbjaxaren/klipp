@@ -237,4 +237,123 @@ class K75MediaCrawImportTest {
         }
         nothingLeft()
     }
+
+    private val faults = listOf<K75MediaBehaviour.() -> Unit>(
+        { loses = 0 }, { loses = 1 }, { loses = 3 },
+        { partialAt = 0 }, { partialAt = 3 }, { duplicateAt = 2 },
+        { endAt = 0 }, { endAt = 1 },
+    )
+
+    private fun encoders(fault: K75MediaBehaviour.() -> Unit, vararg bad: String) {
+        K75MediaPlatform.reset()
+        bad.forEach {
+            K75MediaPlatform.addHevc(it)
+            K75MediaPlatform.behaviour(it).fault()
+        }
+    }
+
+    @Test fun incompleteVideoFallsBack() = faults.forEach { fault ->
+        encoders(fault, "k75.bad")
+        K75MediaPlatform.addHevc("k75.good")
+        develop()
+        assertEquals(listOf("k75.bad", "k75.good"), K75MediaPlatform.codecs.map { it.name })
+        assertEquals(listOf(0L, 40_000L, 80_000L, 120_000L), K75MediaMovie.of(out).times("video"))
+        nothingLeft("take.mp4")
+        assertTrue(out.delete())
+    }
+
+    @Test fun allIncompleteKeepsOldOutput() = faults.forEach { fault ->
+        encoders(fault, "k75.a", "k75.b")
+        out.writeText("old")
+        val e = assertThrows(IOException::class.java) { develop() }
+        assertEquals("No HEVC Main10 input worked at 64×48", e.message)
+        assertTrue(e.suppressed.size >= 2)
+        assertTrue(e.suppressed.all { it.message!!.contains("video picture") || it.message!!.contains("Incomplete video") })
+        assertEquals(setOf("k75.a", "k75.b"), K75MediaPlatform.codecs.map { it.name }.toSet())
+        assertEquals("old", out.readText())
+        nothingLeft("take.mp4")
+    }
+
+    @Test fun onePictureMustArrive() {
+        take.times = listOf(take.T0)
+        encoders({}, "k75.ok")
+        develop()
+        assertEquals(1, K75MediaMovie.of(out).times("video").size)
+        assertTrue(out.delete())
+        encoders({ loses = 0 }, "k75.bad")
+        assertThrows(IOException::class.java) { develop() }
+        nothingLeft()
+    }
+
+    @Test fun aLongerSoundTrackDoesNotCountAsExtraPictures() {
+        K75MediaPlatform.addHevc("k75.hevc")
+        K75MediaPlatform.addAac("k75.aac")
+        take.audioFrames = 12_000
+        develop()
+        val m = K75MediaMovie.of(out)
+        assertEquals(4, m.times("video").size)
+        assertEquals(250_000L, m.endOf("audio"))
+        assertEquals(listOf("k75.hevc", "k75.aac"), K75MediaPlatform.codecs.map { it.name })
+        nothingLeft("take.mp4")
+    }
+
+    @Test fun releaseFailureDoesNotHideTheMissingPicture() {
+        encoders({ loses = 2 }, "k75.bad")
+        K75MediaPlatform.muxerFault = { if (it == "release") error("failed to release") }
+        val error = assertThrows(IOException::class.java) { develop() }
+        assertTrue(error.suppressed.isNotEmpty())
+        for (attempt in error.suppressed) {
+            assertTrue(attempt.message!!.contains("Incomplete video"))
+            assertEquals("failed to release", attempt.suppressed.single().message)
+        }
+        nothingLeft()
+    }
+
+    @Test fun busyEncodersAndNewBuffersLoseNothing() {
+        K75MediaPlatform.addHevc("k75.hevc"); K75MediaPlatform.addAac("k75.aac")
+        take.rotation = -90
+        take.audioFrames = 4800
+        listOf("k75.hevc", "k75.aac").forEach {
+            K75MediaPlatform.behaviour(it).apply {
+                inputBusy = 3
+                signals = intArrayOf(android.media.MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED)
+            }
+        }
+        develop()
+        val m = K75MediaMovie.of(out)
+        assertEquals(270, m.rotation)
+        assertEquals(listOf(0L, 40_000L, 80_000L, 120_000L), m.times("video"))
+        assertEquals(listOf(0L, 42_666L, 85_333L), m.times("audio"))
+        // Three waits for each picture or PCM block and for the final EOS buffer.
+        assertEquals(2, K75MediaPlatform.codecs.size)
+        assertEquals(mapOf("k75.hevc" to 15, "k75.aac" to 12), K75MediaPlatform.codecs.associate { it.name to it.refused })
+        nothingLeft("take.mp4")
+    }
+
+    private fun keepsOld(codec: String, words: String, fault: K75MediaBehaviour.() -> Unit) {
+        K75MediaPlatform.reset()
+        K75MediaPlatform.addHevc("k75.hevc"); K75MediaPlatform.addAac("k75.aac")
+        take.audioFrames = 4800
+        K75MediaPlatform.behaviour(codec).fault()
+        out.writeText("old")
+        val e = assertThrows(Exception::class.java) { develop() }
+        fun messages(t: Throwable): List<String> = listOfNotNull(t.message) +
+            (listOfNotNull(t.cause) + t.suppressed).flatMap(::messages)
+        assertTrue("$words: $e", messages(e).any { words in it })
+        assertEquals("old", out.readText())
+        assertTrue(K75MediaPlatform.codecs.isNotEmpty())
+        nothingLeft("take.mp4")
+    }
+
+    @Test fun missingAacInputKeepsOldFile() =
+        keepsOld("k75.aac", "No audio encoder input buffer") { noInputBuffer = true }
+
+    @Test fun tinyAacInputKeepsOldFile() =
+        keepsOld("k75.aac", "Audio encoder buffer is too small") { inputCapacity = 1 }
+
+    @Test fun missingVideoInputKeepsOldFile() =
+        keepsOld("k75.hevc", "No direct encoder input buffer") { noInputBuffer = true }
+
+    @Test fun missingVideoOutputKeepsOldFile() =
+        keepsOld("k75.hevc", "No encoder output buffer") { noOutput = true }
 }

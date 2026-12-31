@@ -212,23 +212,28 @@ class K75ControllerDesk(private val fx: ProjectCoverageFixture) {
     }
 
     /** The kind goes by the extension, as the controller passes it on: a video, a sound, a picture – or nothing (.bad). */
+    var importReceipts = true
+    var rejectImport: (Int) -> Boolean = { false }
+    var importReceipt: (JSONObject) -> Unit = {}
     private fun import(p: JSONObject, c: JSONObject): JSONObject {
+        val accepted = JSONArray()
         val items = JSONArray()
         val errors = JSONArray()
         val paths = p.getJSONArray("paths")
         for (i in 0 until paths.length()) {
             val path = paths.getString(i)
             val ext = path.substringAfterLast('.')
-            if (ext == "bad") { errors.put(path); continue }
+            if (ext == "bad" || rejectImport(i)) { errors.put(path); continue }
             val video = ext != "wav"
             val m = JSONObject().put("id", newId(c)).put("name", path.substringAfterLast('/')).put("path", path).put("duration", 4.0)
                 .put("hasVideo", video).put("hasAudio", ext != "jpg").put("fps", 30.0)
                 .put("width", if (video) 1920 else 0).put("height", if (video) 1080 else 0).put("kind", if (ext == "jpg") "still" else if (video) "movie" else "audio")
+            accepted.put(path)
             shape(m)
             c.getJSONArray("media").put(m)
             items.put(m.getLong("id"))
         }
-        return JSONObject().put("items", items).put("errors", errors)
+        return JSONObject().put("items", items).put("errors", errors).apply { if (importReceipts) put("itemPaths", accepted) }.also(importReceipt)
     }
 
     /** The marked part of an item on the named tracks, over what lies there. */

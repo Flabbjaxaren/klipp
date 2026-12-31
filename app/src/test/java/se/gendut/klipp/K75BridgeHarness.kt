@@ -53,8 +53,11 @@ class K75BridgeCalls : ExternalResource() {
      * Tool [name] called on a connection's thread, as the bridge does it, while this thread runs the main looper and
      * [pump] (the controller's own queue) until the answer is there.
      */
-    internal fun remote(name: String, vararg args: Pair<String, Any?>, pump: () -> Unit = {}): K75BridgeReply {
-        val answer = FutureTask { tool(name, *args) }
+    internal fun remote(name: String, vararg args: Pair<String, Any?>, pump: () -> Unit = {}): K75BridgeReply =
+        onWorker(pump, name) { tool(name, *args) }
+
+    internal fun <T> onWorker(pump: () -> Unit, name: String = "bridge", block: () -> T): T {
+        val answer = FutureTask<T> { block() }
         Thread(answer, "k75-bridge-call").apply { isDaemon = true }.start()
         val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (!answer.isDone) {

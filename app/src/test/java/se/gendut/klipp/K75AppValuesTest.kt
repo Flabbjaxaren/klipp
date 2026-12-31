@@ -115,4 +115,81 @@ class K75AppValuesTest {
         assertEquals(Str.t(R.string.app_hlg_no_encoder), hlgWhyNot(listOf(drt), Look(exposure = 1f)))
         assertFalse(hlgReadyOf(listOf(drt), Look.NONE))
     }
+
+    @Test fun nonFiniteProjectValuesGetTheDefaults() = runBlocking {
+        for (bad in listOf<Any>("NaN", "Infinity", "-Infinity", 1e100, -1e100)) {
+            val o = JSONObject()
+            for (key in listOf("exposure", "contrast", "temp", "tint", "sat", "lutMix", "master", "norm")) o.put(key, bad)
+            val g = ColorGrade()
+            val m = AudioMix()
+            gradeFromJson(o, g, m)
+            assertEquals("$bad", LookValues(0f, 0f, 0f, 0f, 0f, null, 1f, true), LookValues.of(g))
+            assertEquals("$bad", MasterValues(0.75f, 0f, 0f), MasterValues.of(m))
+        }
+    }
+
+    @Test fun directPlaybackOfADamagedProjectMatchesTheUi() = runBlocking {
+        for (bad in listOf<Any>("NaN", "Infinity", "-Infinity", 1e100, -1e100)) {
+            val o = JSONObject()
+            for (key in listOf("exposure", "contrast", "temp", "tint", "sat", "lutMix", "master", "norm")) o.put(key, bad)
+            val g = ColorGrade()
+            val m = AudioMix()
+            gradeFromJson(o, g, m)
+            assertEquals("$bad", lookOf(g), lookFromJson(o))
+            assertEquals("$bad", mixMaster(m), masterFromJson(o), 1e-6f)
+            assertEquals("$bad", 1f, masterFromJson(o), 1e-6f)
+        }
+    }
+
+    @Test fun validValuesSurviveBesideDamagedOnes() = runBlocking {
+        val o = JSONObject()
+            .put("exposure", 0.5).put("contrast", "NaN").put("temp", "0.25")
+            .put("tint", -0.125).put("sat", 1e100).put("lutMix", 0.5)
+            .put("master", 0.375).put("norm", -6)
+        val g = ColorGrade()
+        val m = AudioMix()
+        gradeFromJson(o, g, m)
+        assertEquals(LookValues(0.5f, 0f, 0.25f, -0.125f, 0f, null, 0.5f, true), LookValues.of(g))
+        assertEquals(MasterValues(0.375f, -6f, 0f), MasterValues.of(m))
+        assertEquals(lookOf(g), lookFromJson(o))
+        assertEquals(mixMaster(m), masterFromJson(o), 1e-6f)
+    }
+
+    @Test fun aDamagedProjectCanBeSavedAndReadAgain() = runBlocking {
+        val o = JSONObject().put("exposure", "NaN").put("lutMix", "Infinity").put("master", 1e100).put("norm", -1e100)
+        val g = ColorGrade()
+        val m = AudioMix()
+        gradeFromJson(o, g, m)
+        val saved = JSONObject(gradeToJson(g, m).toString())
+        val g2 = ColorGrade()
+        val m2 = AudioMix()
+        gradeFromJson(saved, g2, m2)
+        assertEquals(LookValues.of(g), LookValues.of(g2))
+        assertEquals(MasterValues.of(m), MasterValues.of(m2))
+        assertEquals(lookOf(g2), lookFromJson(saved))
+        assertEquals(mixMaster(m2), masterFromJson(saved), 1e-6f)
+    }
+
+    @Test fun nonFiniteTargetAndRaiseKeepTheirOwnLimits() = runBlocking {
+        val g = ColorGrade()
+        val m = AudioMix()
+        for (bad in listOf<Any>("NaN", "Infinity", "-Infinity", 1e100, -1e100)) {
+            gradeFromJson(JSONObject().put("normTarget", bad), g, m)
+            assertEquals("$bad", -14f, m.normTarget, 0f)
+        }
+        assertEquals(0f, boostFromJson(JSONObject().put("normBoost", "NaN")), 0f)
+        assertEquals(0f, boostFromJson(JSONObject().put("normBoost", 1e100)), 0f)
+        assertEquals(0f, boostFromJson(JSONObject().put("normBoost", -1e100)), 0f)
+    }
+
+    @Test fun invalidNormalizationCannotOverflowPlaybackGain() = runBlocking {
+        for (db in listOf(1000f, -1000f, 40f, -40f)) {
+            val o = JSONObject().put("norm", db.toDouble())
+            val m = AudioMix()
+            gradeFromJson(o, ColorGrade(), m)
+            assertEquals(if (kotlin.math.abs(db) > 40f) 0f else db, m.normDb, 0f)
+            assertTrue(masterFromJson(o).isFinite())
+            assertEquals(mixMaster(m), masterFromJson(o), 1e-6f)
+        }
+    }
 }

@@ -18,6 +18,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.nio.ByteOrder
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 
 /**
  * F68 step 6: the preview's Media3 source over the feeder – the period's contract with the composition player (its
@@ -383,5 +389,98 @@ class MixMediaSourceTest {
         assertTrue(MixPreview.entryOf(e.uri) == null)
         try { e.attach(Any()); org.junit.Assert.fail("attached to a left mix") } catch (x: IllegalStateException) {}
         (MixMediaSource(e, e.durationUs, MediaItem.EMPTY)).releasePeriod(period)
+    }
+
+    private fun SampleStream.take(flags: Int = 0): DecoderInputBuffer {
+        val b = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+        var result = readData(FormatHolder(), b, flags)
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (result != C.RESULT_BUFFER_READ && System.nanoTime() < deadline) {
+            Thread.sleep(2)
+            result = readData(FormatHolder(), b, flags)
+        }
+        assertEquals(C.RESULT_BUFFER_READ, result)
+        return b
+    }
+
+    private fun assertSilence(b: DecoderInputBuffer, us: Long, frames: Int) {
+        assertEquals(us, b.timeUs)
+        val data = b.data!!
+        assertEquals(frames * 2 * 4, data.position())
+        val view = data.duplicate().order(ByteOrder.nativeOrder())
+        view.flip()
+        while (view.hasRemaining()) assertEquals(0f, view.float, 0f)
+    }
+
+    private fun assertPeekAndOmit(s: SampleStream, us: Long, frames: Int) {
+        val peek = SampleStream.FLAG_PEEK
+        val omit = SampleStream.FLAG_OMIT_SAMPLE_DATA
+        assertSilence(s.take(peek), us, frames)
+        for (flags in listOf(peek or omit, omit)) {
+            val b = s.take(flags)
+            assertEquals(us, b.timeUs)
+            assertEquals(0, b.data?.position() ?: 0)
+        }
+    }
+
+    @Test fun onlyTheOwnerThrowsTheFeedersFailure() {
+        val gate = CountDownLatch(1)
+        val error = IllegalStateException("broken gain")
+        val broken = MixPlan(fmt, 3000, listOf(TrackPlan(1,
+            listOf(PlannedVoice(1, 500, 2500, { from -> Clicks(emptySet(), from) })),
+            null, { check(gate.await(10, TimeUnit.SECONDS)); throw error })))
+        val e = MixPreview.prepared("p#6", 1, broken, null)
+        try {
+            val (p1, old) = period(e)
+            val firstFeeder = requireNotNull(e.ownedBy(p1)).second
+            val (p2, owner) = period(e)
+            assertNull(e.ownedBy(p1))
+            val feeder = e.ownedBy(p2)!!.second
+            assertSame(firstFeeder, feeder)
+            assertEquals(0L, p1.bufferedPositionUs)
+            gate.countDown()
+            assertTrue(feeder.awaitEnded(5_000))
+            val reported = assertThrows(IOException::class.java) { owner.maybeThrowError() }
+            assertSame(error, reported.cause)
+            old.maybeThrowError()
+        } finally {
+            gate.countDown()
+            MixPreview.leave("p#6")
+        }
+    }
+
+    @Test fun anOrphanPeeksAndOmitsWithoutShifting() {
+        val e = MixPreview.prepared("p#6", 1, plan(), null)
+        MixPreview.leave("p#6")
+        val (_, s) = period(e)
+        assertEquals(C.RESULT_FORMAT_READ,
+            s.readData(FormatHolder(), DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), 0))
+        assertPeekAndOmit(s, 0, 1024)
+        assertSilence(s.take(), 1_024_000, 1024)
+    }
+
+    @Test fun preRollPeeksAndOmitsWithoutShifting() {
+        val e = MixPreview.prepared("p#6", 1, plan(), null)
+        try {
+            val (p, s) = period(e)
+            e.starts(listOf(900_000L), 1500)
+            p.seekToUs(900_000)
+            assertEquals(C.RESULT_FORMAT_READ,
+                s.readData(FormatHolder(), DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), 0))
+            assertPeekAndOmit(s, 900_000, 600)
+            assertEquals(1_500_000L, s.take().timeUs)
+        } finally { MixPreview.leave("p#6") }
+    }
+
+    @Test fun startHereDropsSilenceEndingAtTheStart() {
+        val e = MixPreview.prepared("p#6", 1, plan(), null)
+        try {
+            e.starts(listOf(900_000L), 900)
+            assertNull(e.startHere(899))
+            assertEquals(-1L, e.startHere(900)!!.silentUntil)
+            assertNull(e.startHere(900))
+            e.starts(listOf(900_000L), 901)
+            assertEquals(901L, e.startHere(900)!!.silentUntil)
+        } finally { MixPreview.leave("p#6") }
     }
 }

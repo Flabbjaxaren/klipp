@@ -77,6 +77,12 @@ class ExportService : Service() {
      * once (Android ends the app if it doesn't stop within seconds); the job's end follows as cancelled.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        // A timeout may arrive after done(). This service has no work left, and the
+        // global job may already belong to a newer start waiting for its own service.
+        if (!running) {
+            stopSelf(startId)
+            return
+        }
         se.gendut.klipp.CrashReport.note("export service: time limit reached (type $fgsType) – the export is stopped")
         ExportJobs.cancel(ExportJobs.Reason.TIMEOUT)
         done()
@@ -265,7 +271,16 @@ object ExportGuard {
     /** Addresses this process's exports have written to: never removed as an earlier one's half file. */
     private val written: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    private fun leftOf(c: Context): org.json.JSONArray = runCatching { org.json.JSONArray(prefs(c).getString(LEFT, "[]")) }.getOrDefault(org.json.JSONArray())
+    private fun leftOf(c: Context): org.json.JSONArray {
+        val raw = runCatching { org.json.JSONArray(prefs(c).getString(LEFT, "[]")) }.getOrDefault(org.json.JSONArray())
+        return org.json.JSONArray().apply {
+            for (i in 0 until raw.length()) {
+                val o = raw.opt(i) as? org.json.JSONObject ?: continue
+                val uri = o.opt("uri") as? String ?: continue
+                if (uri.isNotEmpty()) put(o)
+            }
+        }
+    }
 
     private fun leftEntry(c: Context, uri: Uri, length: Long) =
         org.json.JSONObject().put("uri", uri.toString()).put("length", length).put("install", installId(c))
@@ -363,8 +378,10 @@ object ExportGuard {
             ?.forEach { runCatching { it.delete() } }
         return {
             if (removeLeft(c, document)) saved = true
-            if (name != null && !saved && file != null && document == null) {
-                when (runCatching { entries.pending(c, file) }.getOrNull()) {
+            if (name != null && !saved && file != null && document == null && file.toString() !in written) {
+                val pending = runCatching { entries.pending(c, file) }.getOrNull()
+                // The provider may have blocked while a new export claimed this address.
+                if (file.toString() !in written) when (pending) {
                     false -> saved = true
                     true -> runCatching { entries.delete(c, file) }.onFailure { se.gendut.klipp.CrashReport.note("export: pending entry not removed: ${it.message}") }
                     null -> Unit
@@ -383,10 +400,13 @@ object ExportGuard {
      */
     fun sweep(c: Context, before: Long): Int {
         if (prefs(c).getString("running", null) != null) return 0
-        val left = entries.ownPending(c, before)
-        left.forEach { runCatching { entries.delete(c, it) } }
-        if (left.isNotEmpty()) se.gendut.klipp.CrashReport.note("export: ${left.size} half-written file(s) removed from MediaStore")
-        return left.size
+        // A provider can reuse an address. Never hold a lock across its calls. The delete also
+        // checks IS_PENDING, though that cannot distinguish a newly inserted, unmarked pending row.
+        val removed = entries.ownPending(c, before).count { uri ->
+            uri.toString() !in written && runCatching { entries.delete(c, uri) }.isSuccess
+        }
+        if (removed > 0) se.gendut.klipp.CrashReport.note("export: $removed half-written file(s) removed from MediaStore")
+        return removed
     }
 }
 
@@ -442,6 +462,8 @@ internal object MediaStoreEntries : ExportGuard.Entries {
 
     override fun delete(c: Context, uri: Uri) {
         if (uri.authority != MediaStore.AUTHORITY) check(android.provider.DocumentsContract.deleteDocument(c.contentResolver, uri)) { "the provider kept it" }
-        else c.contentResolver.delete(uri, null, null)
+        else check(c.contentResolver.delete(uri, "${MediaStore.MediaColumns.IS_PENDING}=1", null) > 0) {
+            "pending entry not removed"
+        }
     }
 }

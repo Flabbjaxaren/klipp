@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ReframeRefusalTest {
-    @After fun tearDown() { AutoReframe.cancel(); AutoReframe.message = null }
+    @After fun tearDown() { AutoReframe.cancel(); AutoReframe.job = null; AutoReframe.message = null }
 
     /** M7: the refusal cancelled the reframe running on another clip, whose "Stopped" then took the reason's place. */
     @Test fun aRefusalLeavesAnotherClipsReframeRunning() {

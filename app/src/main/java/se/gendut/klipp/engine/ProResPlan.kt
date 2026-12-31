@@ -39,7 +39,7 @@ object ProResPlan {
     }
 
     fun outputSize(w: Int, h: Int, supported: (Int, Int) -> Boolean): Size? {
-        if (w <= 0 || h <= 0) return null
+        if (w < 2 || h < 2) return null
         val ew = w and 1.inv()
         val eh = h and 1.inv()
         if (supported(ew, eh)) return Size(ew, eh)
@@ -160,7 +160,7 @@ object ProResPlan {
      * PCM, an AAC track is copied as it is.
      */
     fun audioPlan(tracks: List<AudioTrack>): AudioPlan {
-        val pcm = tracks.filter { it.decodable && it.codec.startsWith("pcm_") && it.channels > 0 && it.rate > 0 }
+        val pcm = tracks.filter { it.decodable && it.codec.startsWith("pcm_") && it.channels in 1..MAX_CHANNELS && it.rate > 0 }
         if (pcm.isEmpty()) {
             val c = tracks.firstOrNull { it.codec in COPYABLE && it.channels > 0 } ?: return AudioPlan.None
             return AudioPlan.Copy(c.index, tracks.map { if (it === c) Slot(0, it.channels) else null })

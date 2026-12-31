@@ -3,6 +3,14 @@ package se.gendut.klipp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +25,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import se.gendut.klipp.engine.TitleAnim
 import se.gendut.klipp.engine.TitleLook
+import se.gendut.klipp.engine.TitlePlate
+import se.gendut.klipp.engine.TitleShadow
 import se.gendut.klipp.engine.TitleTemplate
 
 /** Titles from the Add sheet to the timeline and through their panel, over the real controller. */
@@ -413,5 +423,792 @@ class K75TitlesTitleFlowTest {
         assertEquals("2", shortSeconds(2.0))
         assertEquals("%.1f".format(1.5), shortSeconds(1.5))
         assertEquals(TitleTemplate.entries.size, TitleTemplate.entries.map { sizeFor(it, 1000) }.toSet().size)
+    }
+
+    @Test fun plateFollowsTheShownTitle() = followsShownTitle("plateOpacity") {
+        assertEquals(0.75f, it.plateOrDefault.opacity, 0.05f)
+    }
+
+    @Test fun shadowFollowsTheShownTitle() = followsShownTitle("shAngle") {
+        assertEquals(90f, it.shadowOrDefault.angle, 5f)
+    }
+
+    private fun followsShownTitle(slider: String, check: (TitleLook) -> Unit) {
+        f.openFilm()
+        val look = newTitleLook(TitleTemplate.FREE, TitleAnim.NONE).copy(
+            shadow = TitleShadow(angle = -90f),
+            plate = TitlePlate.default(TitleTemplate.FREE).copy(on = true, opacity = 0.2f))
+        val first = f.makeTitle("Samma", look = look)
+        val second = f.makeTitle("Samma", look = look, at = 8f)
+        val before = f.lookOf(first)
+        assertEquals(before, f.lookOf(second))
+        var shown by mutableStateOf(first)
+        ui.show { f.controller.props(shown)?.let { TitleSection(f.state, it, f.controller, 1) } }
+        ui.change { shown = second }
+        val steps = f.steps
+        ui.slide(slider)
+        ui.pause()
+        val changed = f.lookOf(second)
+        check(changed)
+        assertEquals(before, f.lookOf(first))
+        assertEquals(steps + 1, f.steps)
+        f.run { undo() }
+        ui.settle()
+        assertEquals(before, f.lookOf(second))
+        assertEquals(before, f.lookOf(first))
+        f.run { redo() }
+        ui.settle()
+        assertEquals(changed, f.lookOf(second))
+        assertEquals(before, f.lookOf(first))
+    }
+
+    private val twoFieldTemplates = listOf(TitleTemplate.LOWER_THIRD, TitleTemplate.CHAPTER)
+
+    private fun field(i: Int): String {
+        val tag = "titleField:$i"
+        return rule.onNode(hasSetTextAction() and (hasTestTag(tag) or hasAnyAncestor(hasTestTag(tag))))
+            .fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+    }
+
+    private fun template(id: Long, t: TitleTemplate) {
+        f.run { setTitle(id, look = f.lookOf(id).copy(template = t).encode()) }
+        rule.waitForIdle()
+    }
+
+    @Test fun twoFieldsInADraftKeepTheOtherLines() {
+        f.openFilm()
+        sheet()
+        for (mall in listOf("mall:namnskylt", "mall:kapitel")) {
+            ui.tap(mall)
+            f.state.titleDraft.lines = listOf("A", "B", "", "D", "")
+            rule.waitForIdle()
+            ui.type("titleField:0", "Ett")
+            assertEquals(listOf("Ett", "B", "", "D", ""), f.state.titleDraft.lines)
+            ui.type("titleField:1", "Två")
+            assertEquals(listOf("Ett", "Två", "", "D", ""), f.state.titleDraft.lines)
+            f.state.titleDraft.lines = listOf("A")
+            rule.waitForIdle()
+            ui.type("titleField:0", "Ett")
+            assertEquals(listOf("Ett"), f.state.titleDraft.lines)
+            for ((start, expected) in listOf(
+                listOf("A", "B", "", "D", "") to listOf("A", "", "", "D", ""),
+                listOf("A", "B") to listOf("A"),
+                listOf("A") to listOf("A"),
+            )) {
+                f.state.titleDraft.lines = start
+                rule.waitForIdle()
+                ui.type("titleField:1", "x")
+                ui.type("titleField:1", "")
+                assertEquals(expected, f.state.titleDraft.lines)
+            }
+            f.state.titleDraft.lines = listOf("A", "")
+            rule.waitForIdle()
+            ui.type("titleField:0", "Ett")
+            assertEquals(listOf("Ett", ""), f.state.titleDraft.lines)
+        }
+    }
+
+    @Test fun aNameKeepsItsOtherLinesThroughUndoAndRedo() = keepsLines(TitleTemplate.LOWER_THIRD)
+
+    @Test fun aChapterKeepsItsOtherLinesThroughUndoAndRedo() = keepsLines(TitleTemplate.CHAPTER)
+
+    private fun keepsLines(t: TitleTemplate) {
+        f.openFilm()
+        val before = "A\nB\n\nD\n"
+        val after = "Ett\nTvå\n\nD\n"
+        val id = f.makeTitle(before)
+        template(id, t)
+        val steps = f.steps
+        panel(id)
+        ui.type("titleField:0", "Ett")
+        ui.type("titleField:1", "Två")
+        ui.pause()
+        assertEquals(after, f.clip(id).text!!.text)
+        assertEquals(steps + 1, f.steps)
+        f.run { undo() }
+        rule.waitForIdle()
+        assertEquals(before, f.clip(id).text!!.text)
+        assertEquals("A", field(0))
+        assertEquals("B", field(1))
+        f.run { redo() }
+        rule.waitForIdle()
+        assertEquals(after, f.clip(id).text!!.text)
+        assertEquals("Ett", field(0))
+        assertEquals("Två", field(1))
+    }
+
+    @Test fun aSingleLineTakenBackOrChangedGetsNoLineBreak() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        panel(id)
+        for (t in twoFieldTemplates) {
+            template(id, t)
+            val steps = f.steps
+            ui.type("titleField:0", "Hej d")
+            ui.type("titleField:0", "Hej")
+            ui.type("titleField:1", "extra")
+            ui.type("titleField:1", "")
+            ui.pause()
+            assertEquals("Hej", f.clip(id).text!!.text)
+            assertEquals("nothing to save", steps, f.steps)
+        }
+        ui.type("titleField:0", "Hej då")
+        ui.pause()
+        assertEquals("Hej då", f.clip(id).text!!.text)
+    }
+
+    @Test fun aPendingTitleDoesNotFollowToTheSameIdInAnotherProject() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        f.write("andra", "Andra")
+        f.run { openProject("andra") }
+        assertEquals("reuse the same number in both projects", id, f.makeTitle("Andras titel"))
+        f.run { openProject("film") }
+
+        panel(id)
+        ui.type("titleField:0", "Sista ordet")
+        assertEquals("Hej", f.clip(id).text!!.text)
+        f.run { openProject("andra") }
+        ui.settle()
+        ui.pause()
+
+        assertEquals("andra", f.controller.currentId)
+        assertEquals("Andras titel", f.clip(id).text!!.text)
+        assertEquals("Andras titel", field(0))
+        assertNull(f.state.live)
+
+        f.run { openProject("film") }
+        ui.settle()
+        assertEquals("Sista ordet", f.clip(id).text!!.text)
+    }
+
+    @Test fun aPendingTitleIsSavedWhenTheNextProjectHasNoSuchTitle() {
+        f.openFilm()
+        f.write("andra", "Andra")
+        val id = f.makeTitle("Hej")
+        panel(id)
+        ui.type("titleField:0", "Sista ordet")
+        f.run { openProject("andra") }
+        ui.settle()
+        ui.pause()
+
+        assertEquals("andra", f.controller.currentId)
+        assertTrue(f.titles.isEmpty())
+        assertNull(f.state.live)
+        assertEquals("written once, before leaving", 1, f.engine.calls("graphics.setText").size)
+
+        f.run { openProject("film") }
+        ui.settle()
+        assertEquals("Sista ordet", f.clip(id).text!!.text)
+    }
+
+    @Test fun newProjectBeforeTheTimeoutKeepsTheTextInTheOldOne() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        panel(id)
+        ui.type("titleField:0", "Kvar i film")
+        f.run { newProject("Nytt") }
+        ui.settle()
+        ui.pause()
+        assertNull(f.controller.snapshot.sequence)
+        f.run { openProject("film") }
+        ui.settle()
+        assertEquals("Kvar i film", f.clip(id).text!!.text)
+    }
+
+    @Test fun deletingBeforeTheTimeoutAddsNoLateStep() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        panel(id)
+        ui.type("titleField:0", "Ändrad")
+        f.run { removeMany(listOf(id), false) }
+        ui.settle()
+        val steps = f.steps
+        assertTrue(f.engine.calls("graphics.setText").isEmpty())
+        ui.pause()
+        assertEquals(steps, f.steps)
+        assertTrue(f.titles.isEmpty())
+        f.run { undo() }
+        ui.settle()
+        assertEquals("Hej", f.clip(id).text!!.text)
+    }
+
+    @Test fun anOldQueuedFlushLeavesANewerDraftWaiting() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        val s = Any()
+        val steps = f.steps
+        f.run { val e = snapshotEpoch; stageTitle(s, id, e, "Gammal"); flushTitle(s); stageTitle(s, id, e, "Ny") }
+        assertEquals("Hej", f.clip(id).text!!.text)
+        assertEquals(steps, f.steps)
+        f.run { flushTitle(s) }
+        assertEquals("Ny", f.clip(id).text!!.text)
+    }
+
+    @Test fun withdrawingCancelsAQueuedFlush() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        val s = Any()
+        val steps = f.steps
+        f.run { val e = snapshotEpoch; stageTitle(s, id, e, "Gammal"); flushTitle(s); stageTitle(s, id, e, null) }
+        assertEquals("Hej", f.clip(id).text!!.text)
+        assertEquals(steps, f.steps)
+    }
+
+    @Test fun aSessionCanBeReusedInAnotherProject() {
+        f.openFilm()
+        f.write("andra", "Andra")
+        val old = f.makeTitle("Hej")
+        val s = Any()
+        var e = 0L
+        f.run { e = snapshotEpoch; stageTitle(s, old, e, "Film"); flushTitle(s); openProject("andra") }
+        val id = f.makeTitle("Annan")
+        f.run { stageTitle(s, id, snapshotEpoch, "Ny"); stageTitle(s, old, e, "Sen"); flushTitle(s) }
+        assertEquals("Ny", f.clip(id).text!!.text)
+        f.run { openProject("film") }
+        assertEquals("Film", f.clip(old).text!!.text)
+    }
+
+    @Test fun refusedFlushStopsSwitchAndNewThenRetries() {
+        f.openFilm()
+        f.write("andra", "Andra")
+        val id = f.makeTitle("Hej")
+        panel(id)
+        f.engine.refuse("graphics.setText", "locked")
+        ui.type("titleField:0", "Ny text")
+        f.run { openProject("andra") }
+        ui.settle()
+        assertEquals("film", f.controller.currentId)
+        f.run { newProject("Nytt") }
+        ui.settle()
+        assertEquals("film", f.controller.currentId)
+        assertEquals("Hej", f.clip(id).text!!.text)
+
+        f.engine.accept()
+        f.run { openProject("andra") }
+        ui.settle()
+        assertEquals("andra", f.controller.currentId)
+        f.run { openProject("film") }
+        ui.settle()
+        assertEquals("Ny text", f.clip(id).text!!.text)
+    }
+
+    @Test fun refusedSecondTimeoutKeepsFirstEditAndCanBeTypedBack() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        panel(id)
+        ui.type("titleField:0", "Ett"); ui.pause()
+        val steps = f.steps
+        val name = f.clip(id).name
+        f.engine.refuse("graphics.setText", "locked")
+        ui.type("titleField:0", "Ett två"); ui.pause()
+        assertEquals("Ett", f.clip(id).text!!.text)
+        assertEquals(name, f.clip(id).name)
+        assertEquals(steps, f.steps)
+
+        ui.type("titleField:0", "Ett")
+        f.engine.accept(); ui.pause()
+        assertEquals("Ett", f.clip(id).text!!.text)
+        f.run { undo() }; ui.settle()
+        assertEquals("Hej", f.clip(id).text!!.text)
+    }
+
+    @Test fun typingAfterBusyRetriesAsOneStep() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        panel(id)
+        val steps = f.steps
+        ui.type("titleField:0", "Ett"); ui.pause()
+        f.engine.refuse("graphics.setText", "locked")
+        ui.type("titleField:0", "Ett två"); ui.pause()
+        f.engine.accept()
+        ui.type("titleField:0", "Ett två tre"); ui.pause()
+        assertEquals("Ett två tre", f.clip(id).text!!.text)
+        assertEquals(steps + 1, f.steps)
+    }
+
+    @Test fun aNewerSessionDiscardsARefusedDraft() {
+        f.openFilm()
+        f.write("andra", "Andra")
+        val id = f.makeTitle("Hej")
+        val old = Any()
+        val new = Any()
+        f.engine.refuse("graphics.setText", "locked")
+        f.run { stageTitle(old, id, snapshotEpoch, "Gammal"); flushTitle(old) }
+        f.engine.accept()
+        f.run { stageTitle(new, id, snapshotEpoch, "Ny"); stageTitle(new, id, snapshotEpoch, null) }
+        f.run { openProject("andra") }
+        f.run { openProject("film") }
+        assertEquals("Hej", f.clip(id).text!!.text)
+    }
+
+    @Test fun deleteWithImmediateUndoKeepsThePendingText() {
+        f.openFilm()
+        val id = f.makeTitle("Hej")
+        panel(id)
+        ui.type("titleField:0", "Ändrad")
+        f.run { removeMany(listOf(id), false); undo() }
+        ui.settle(); ui.pause()
+        assertEquals("Ändrad", f.clip(id).text!!.text)
+    }
+
+    @Test fun retypingSavedTextReleasesSwitchDuringPersistentRefusal() {
+        f.openFilm()
+        f.write("andra", "Andra")
+        val id = f.makeTitle("Hej")
+        panel(id)
+        ui.type("titleField:0", "Ett"); ui.pause()
+        assertEquals("Ett", f.clip(id).text!!.text)
+        val steps = f.steps
+
+        f.engine.refuse("graphics.setText", "locked")
+        ui.type("titleField:0", "Ett två"); ui.pause()
+        f.run { openProject("andra") }; ui.settle()
+        assertEquals("film", f.controller.currentId)
+        assertTrue(Str.t(R.string.projectcontroller_switch_stopped_title) in f.messages)
+
+        ui.type("titleField:0", "Ett"); ui.pause()
+        assertEquals(steps, f.steps)
+        f.run { openProject("andra") }; ui.settle()
+        assertEquals("andra", f.controller.currentId)
+
+        f.run { openProject("film") }; ui.settle()
+        assertEquals("Ett", f.clip(id).text!!.text)
+    }
+
+    private fun action(tag: String): () -> Unit {
+        val a = checkNotNull(rule.onNodeWithTag(tag).fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action)
+        return { check(a()) }
+    }
+
+    // All actions are fetched before the first click, so no recomposition comes between them.
+    private fun burst(vararg tags: String) {
+        val actions = tags.map(::action)
+        ui.change { actions.forEach { it() } }
+    }
+
+    private fun titlePanel(look: TitleLook? = null): Long {
+        f.openFilm()
+        val id = if (look == null) f.makeTitle() else f.makeTitle(look = look)
+        panel(id, 1)
+        return id
+    }
+
+    @Test fun boldAndItalicInOneFrame() {
+        val id = titlePanel()
+        val before = f.lookOf(id)
+        burst("title:bold", "title:italic")
+        assertEquals(before.copy(bold = !before.bold, italic = !before.italic), f.lookOf(id))
+    }
+
+    @Test fun doubleBoldInOneFrame() {
+        val id = titlePanel()
+        val before = f.lookOf(id)
+        burst("title:bold", "title:bold")
+        assertEquals(before, f.lookOf(id))
+    }
+
+    @Test fun alignmentAndShadowInOneFrame() {
+        val id = titlePanel(newTitleLook(TitleTemplate.FREE, TitleAnim.NONE))
+        val shadowBefore = f.lookOf(id).shadowOrDefault.on
+        burst("title:align:r", "title:shadow")
+        assertEquals("r", f.lookOf(id).align)
+        assertEquals(!shadowBefore, f.lookOf(id).shadowOrDefault.on)
+    }
+
+    @Test fun plateAndAccentTogglesInOneFrame() {
+        val id = titlePanel(TitleLook(TitleTemplate.LOWER_THIRD))
+        val before = f.lookOf(id).plateOrDefault
+        burst("title:accent", "title:plate")
+        val after = f.lookOf(id).plateOrDefault
+        assertEquals(!before.accentOn, after.accentOn)
+        assertEquals(!before.on, after.on)
+    }
+
+    @Test fun plateAndAccentColorsInOneFrame() {
+        val id = titlePanel(TitleLook(TitleTemplate.LOWER_THIRD))
+        burst("plateColor:sw:4DABF7", "accentColor:sw:51CF66")
+        val plate = f.lookOf(id).plateOrDefault
+        assertEquals(0x4DABF7, plate.color)
+        assertEquals(0x51CF66, plate.accent)
+    }
+
+    @Test fun sameFrameClicksUndoAndRedoOneAtATime() {
+        val id = titlePanel()
+        val before = f.lookOf(id)
+        val first = before.copy(bold = !before.bold)
+        val both = first.copy(italic = !before.italic)
+        burst("title:bold", "title:italic")
+        assertEquals(both, f.lookOf(id))
+        ui.change { f.controller.undo() }
+        assertEquals(first, f.lookOf(id))
+        ui.change { f.controller.undo() }
+        assertEquals(before, f.lookOf(id))
+        ui.change { f.controller.redo() }
+        assertEquals(first, f.lookOf(id))
+        ui.change { f.controller.redo() }
+        assertEquals(both, f.lookOf(id))
+    }
+
+    @Test fun queuedLookCannotCrossProjectsWithMatchingTitleNumbers() {
+        f.openFilm()
+        val id = f.makeTitle()
+        f.write("andra", "Andra")
+        f.run { openProject("andra") }
+        assertEquals(id, f.makeTitle("Andras titel"))
+        val before = f.lookOf(id)
+        f.run { openProject("film") }
+        f.run {
+            openProject("andra")
+            editTitleLook(id) { it.copy(bold = !it.bold) }
+        }
+        assertEquals("andra", f.controller.currentId)
+        assertEquals(before, f.lookOf(id))
+    }
+
+    @Test fun lookChangeAfterRemovalDoesNotCreateAnUndoStep() {
+        f.openFilm()
+        val id = f.makeTitle()
+        f.run { remove(id, false) }
+        assertNull(f.controller.props(id))
+        val before = f.steps
+        f.run { editTitleLook(id) { error("deleted title") } }
+        assertEquals(before, f.steps)
+        assertNull(f.controller.props(id))
+    }
+
+    @Test fun missedReadKeepsFirstLookAndWaits() {
+        f.openFilm()
+        val id = f.makeTitle()
+        val before = f.lookOf(id)
+        f.engine.snapshotError = "läsfel"
+        f.run { editTitleLook(id) { it.copy(bold = !it.bold) } }
+        val steps = f.steps
+        var called = false
+        f.run { editTitleLook(id) { called = true; it } }
+        f.engine.snapshotError = null
+        assertFalse(called)
+        assertEquals(steps, f.steps)
+        // Vänder tillbaka bara om första ändringen syns
+        f.run { editTitleLook(id) { it.copy(bold = !it.bold) } }
+        assertEquals(before, f.lookOf(id))
+    }
+
+    @Test fun earlyReadFailureWaitsAndMissingTitleIsIgnored() {
+        f.openFilm()
+        val id = f.makeTitle()
+        f.engine.snapshotError = "läsfel"
+        f.call { refresh() }
+        var called = false
+        f.run { editTitleLook(id) { called = true; it } }
+        f.engine.snapshotError = null
+        assertFalse(called)
+        f.run { remove(id, false) }
+        f.run { editTitleLook(id) { called = true; it } }
+        assertFalse(called)
+    }
+
+    @Test fun recoveredTitleKeepsBothChanges() {
+        f.openFilm()
+        val id = f.makeTitle()
+        val before = f.lookOf(id)
+        val steps = f.steps
+        f.engine.snapshotError = "läsfel"
+        try {
+            f.run { editTitleLook(id) { it.copy(bold = !it.bold) } }
+            assertEquals(before, f.lookOf(id))
+        } finally { f.engine.snapshotError = null }
+        f.run { editTitleLook(id) { it.copy(italic = !it.italic) } }
+        assertEquals(before.copy(bold = !before.bold, italic = !before.italic), f.lookOf(id))
+        assertEquals(steps + 2, f.steps)
+    }
+
+    @Test fun recoveryCannotCrossProjects() {
+        f.openFilm()
+        val id = f.makeTitle()
+        f.write("andra", "Andra")
+        f.run { openProject("andra") }
+        assertEquals(id, f.makeTitle("Andras titel"))
+        f.run { openProject("film") }
+        f.engine.snapshotError = "läsfel"
+        f.call { refresh() }
+        f.engine.snapshotError = null
+        var called = false
+        f.run {
+            openProject("andra")
+            editTitleLook(id) { called = true; it }
+        }
+        assertEquals("andra", f.controller.currentId)
+        assertFalse(called)
+    }
+
+    private fun addAcrossProjects(simple: Boolean) {
+        f.openFilm()
+        f.write("andra", "Andra")
+        ui.show {
+            if (simple) SimpleTitleAddButton(f.state, f.controller) { edits++ }
+            else TitleAddButton(f.state, f.controller) { edits++ }
+        }
+        val button = rule.onNodeWithTag("title:add")
+        button.performTouchInput { down(center) }
+        f.run { openProject("andra") }
+        ui.change {
+            f.state.titleDraft.lines = listOf("Andra filmen")
+        }
+        button.performTouchInput { up() }
+        ui.settle()
+        assertTrue(f.titles.isEmpty())
+        assertEquals(0, edits)
+        assertEquals(listOf("Andra filmen"), f.state.titleDraft.lines)
+        button.performTouchInput { click() }
+        ui.settle()
+        assertEquals("Andra filmen", f.titles.single().text!!.text)
+        assertEquals(1, edits)
+        assertTrue(f.state.titleDraft.lines.isEmpty())
+    }
+
+    @Test fun delayedAddCannotWriteToTheNextFilm() = addAcrossProjects(false)
+    @Test fun delayedSimpleAddCannotWriteToTheNextFilm() = addAcrossProjects(true)
+
+    @Test fun delayedReceiptKeepsTheNextDraftOpen() {
+        f.openFilm()
+        var receipt: ((Long) -> Unit)? = null
+        val delayed = object : PropsBackend by f.controller {
+            override fun addTitle(text: String, at: Float, look: String, seconds: Double?, onAdded: (Long) -> Unit) {
+                assertEquals("Först", text)
+                receipt = onAdded
+            }
+        }
+        f.state.titleDraft.lines = listOf("Först")
+        ui.show { TitleAddButton(f.state, delayed) { edits++ } }
+        ui.tap("title:add")
+        ui.change {
+            f.state.titleDraft.lines = listOf("Ny rad")
+            checkNotNull(receipt)(99)
+        }
+        assertEquals(listOf("Ny rad"), f.state.titleDraft.lines)
+        assertEquals(0, edits)
+    }
+
+    @Test fun delayedListRowCannotOpenAnotherFilmsTitleWithTheSameNumber() {
+        f.openFilm()
+        val id = f.makeTitle("Första")
+        f.write("andra", "Andra")
+        f.run { openProject("andra") }
+        assertEquals(id, f.makeTitle("Andra", at = 2f))
+        f.run { openProject("film") }
+        ui.show { TitlesOnTimeline(f.state) { edits++ } }
+        val row = rule.onNodeWithTag("title:row:$id")
+        row.performTouchInput { down(center) }
+        f.run { openProject("andra") }
+        ui.change {
+            f.state.inspecting = false
+            f.state.selected = null
+            f.state.playhead = 1f
+            f.state.playing = true
+        }
+        row.performTouchInput { up() }
+        ui.settle()
+        assertTrue(f.state.playing)
+        assertNull(f.state.selected)
+        assertFalse(f.state.inspecting)
+        assertEquals(1f, f.state.playhead, 0f)
+        assertEquals(0, edits)
+        row.performTouchInput { click() }
+        ui.settle()
+        assertEquals(id, f.state.selected)
+        assertEquals(2f, f.state.playhead, 0f)
+        assertEquals(1, edits)
+    }
+
+    @Test fun delayedListRowFindsTheMovedTitleAndIgnoresItsRemoval() {
+        f.openFilm()
+        val id = f.makeTitle("Flytt")
+        ui.show { TitlesOnTimeline(f.state) { edits++ } }
+        val old = action("title:row:$id")
+        ui.change {
+            f.state.commit(f.state.clips.map { if (it.id == id) it.copy(start = 4f) else it })
+            old()
+        }
+        assertEquals(4f, f.state.playhead, 0f)
+        assertEquals(1, edits)
+        val moved = action("title:row:$id")
+        ui.change {
+            f.state.commit(f.state.clips.filterNot { it.id == id })
+            f.state.selected = null
+            moved()
+        }
+        assertNull(f.state.selected)
+        assertEquals(1, edits)
+    }
+
+    @Test fun delayedActionsBeforeRecompositionCannotReachTheNextProject() {
+        f.openFilm()
+        val id = f.makeTitle("Första")
+        f.write("andra", "Andra")
+        ui.show {
+            SimpleTitleAddButton(f.state, f.controller) { edits++ }
+            TitlesOnTimeline(f.state) { edits++ }
+        }
+        val simple = action("title:add")
+        val row = action("title:row:$id")
+        ui.change {
+            f.run { openProject("andra") }
+            assertEquals(id, f.makeTitle("Andra"))
+            f.state.selected = null
+            row()
+            simple()
+        }
+        assertNull(f.state.selected)
+        assertEquals(0, edits)
+        assertEquals("Andra", f.titles.single().text!!.text)
+    }
+
+    @Test fun delayedAdvancedAddBeforeRecompositionCannotReachTheNextProject() {
+        f.openFilm()
+        f.write("andra", "Andra")
+        ui.show { TitleAddButton(f.state, f.controller) { edits++ } }
+        val add = action("title:add")
+        ui.change {
+            f.run { openProject("andra") }
+            add()
+        }
+        assertEquals(0, edits)
+        assertTrue(f.titles.isEmpty())
+    }
+
+    private fun receiptAfterChange(simple: Boolean, change: () -> Unit) {
+        f.openFilm()
+        var receipt: ((Long) -> Unit)? = null
+        val delayed = object : PropsBackend by f.controller {
+            override fun addTitle(text: String, at: Float, look: String, seconds: Double?, onAdded: (Long) -> Unit) {
+                assertEquals("Samma text", text)
+                receipt = onAdded
+            }
+        }
+        f.state.titleDraft.lines = listOf("Samma text")
+        ui.show {
+            if (open) {
+                if (simple) SimpleTitleAddButton(f.state, delayed) { edits++ }
+                else TitleAddButton(f.state, delayed) { edits++ }
+            }
+        }
+        ui.tap("title:add")
+        val previous = checkNotNull(receipt)
+        change()
+        ui.change { previous(91) }
+        assertEquals(0, edits)
+        assertEquals(listOf("Samma text"), f.state.titleDraft.lines)
+        receipt = null
+        ui.tap("title:add")
+        ui.change { checkNotNull(receipt)(92) }
+        assertEquals(1, edits)
+        assertTrue(f.state.titleDraft.lines.isEmpty())
+    }
+
+    @Test fun delayedReceiptCannotCloseAReopenedPanel() = receiptAfterChange(false) {
+        ui.change { open = false }
+        assertFalse(ui.has("title:add"))
+        ui.change { open = true }
+    }
+
+    @Test fun delayedReceiptKeepsNewSimpleStyle() = receiptAfterChange(true) {
+        ui.change { f.state.titleDraft.simpleStyle = SimpleTitleStyle.PLAIN }
+    }
+
+    @Test fun delayedReceiptKeepsNewLength() = receiptAfterChange(true) {
+        ui.change { f.state.titleDraft.simpleLength = SimpleTitleLength.CLIP }
+    }
+
+    @Test fun delayedReceiptKeepsNewAnimation() = receiptAfterChange(false) {
+        ui.change { f.state.titleDraft.anim = TitleAnim.SLIDE }
+    }
+
+    @Test fun delayedReceiptKeepsNewTemplate() = receiptAfterChange(false) {
+        ui.change { f.state.titleDraft.template = TitleTemplate.CHAPTER }
+    }
+
+    private fun roundTripWithTitleSheet(simple: Boolean) {
+        f.openFilm()
+        f.write("andra", "Andra")
+        f.state.switchMode(simple)
+        val before = f.state.clips
+        rule.setContent {
+            KlippTheme {
+                if (open) TitleSheet(f.state) { edits++; open = false }
+            }
+        }
+        ui.settle()
+        val add = rule.onNodeWithTag("title:add")
+        val clock = rule.mainClock
+        clock.autoAdvance = false
+        try {
+            add.performTouchInput { down(center) }
+            rule.runOnUiThread {
+                f.run { openProject("andra") }
+                assertEquals("andra", f.controller.currentId)
+                assertTrue(f.titles.isEmpty())
+                f.run { openProject("film") }
+                assertEquals("film", f.controller.currentId)
+            }
+            add.performTouchInput { up() }
+        } finally {
+            clock.autoAdvance = true
+        }
+        ui.settle()
+        assertTrue(open)
+        assertEquals(0, edits)
+        assertEquals(before, f.state.clips)
+        val steps = f.steps
+        ui.type("titleField:0", "Sista scenen")
+        add.performTouchInput { click() }
+        ui.settle()
+        assertFalse(open)
+        assertFalse(ui.has("title:add"))
+        assertEquals(1, edits)
+        assertEquals("Sista scenen", f.titles.single().text!!.text)
+        assertTrue(f.state.titleDraft.lines.isEmpty())
+        assertEquals(steps + 1, f.steps)
+        f.run { undo() }
+        assertEquals(before, f.state.clips)
+        assertEquals(steps, f.steps)
+        f.run { openProject("andra") }
+        assertEquals("andra", f.controller.currentId)
+        assertTrue(f.titles.isEmpty())
+    }
+
+    @Test fun titleSheetRequiresAFreshTapAfterReturningToTheFilm() = roundTripWithTitleSheet(false)
+    @Test fun simpleSheetRequiresAFreshTapAfterReturningToTheFilm() = roundTripWithTitleSheet(true)
+
+    @Test fun aRowReusedForAVideoCannotOpenTitleProperties() {
+        f.openFilm()
+        val id = f.makeTitle("Titel")
+        ui.show { TitlesOnTimeline(f.state) { edits++ } }
+        val select = action("title:row:$id")
+        ui.change {
+            f.state.commit(f.state.clips.map { if (it.id == id) it.copy(kind = ClipKind.VIDEO) else it })
+            f.state.inspecting = false
+            f.state.selected = null
+            select()
+        }
+        assertNull(f.state.selected)
+        assertFalse(f.state.inspecting)
+        assertEquals(0, edits)
+    }
+
+    @Test fun aDetachedControllerCannotReceiveTitleCommands() {
+        f.openFilm()
+        ui.show { TitleAddButton(f.state, f.controller) { edits++ } }
+        val add = action("title:add")
+        ui.change {
+            f.state.props = FakeProps()
+            try { add() } finally { f.state.props = f.controller }
+        }
+        assertTrue(f.titles.isEmpty())
+        assertEquals(0, edits)
+        ui.tap("title:add")
+        assertEquals(1, f.titles.size)
+        assertEquals(1, edits)
     }
 }

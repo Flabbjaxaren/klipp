@@ -181,6 +181,7 @@ internal object CrawImport {
             muxer.setOrientationHint(source.rotation)
             var track = -1
             var frame = 0
+            var samples = 0
             var lastPtsUs = -1L
             encode(format, checkActive, { outputFormat ->
                 val profile = outputFormat.getInteger(MediaFormat.KEY_PROFILE, 0)
@@ -190,7 +191,9 @@ internal object CrawImport {
                 track = muxer.addTrack(outputFormat)
                 muxer.start()
             }, { data, info ->
+                if (info.flags and MediaCodec.BUFFER_FLAG_PARTIAL_FRAME != 0) throw Main10Exception("Partial video picture")
                 muxer.writeSampleData(track, data, info)
+                samples++
             }, input) { codec, index, writer ->
                 if (frame == source.frames) {
                     val end = lastPtsUs + (1_000_000 / source.fps).roundToLong()
@@ -235,15 +238,19 @@ internal object CrawImport {
                     }
                 }
             }
+            if (samples != source.frames) throw Main10Exception("Incomplete video: $samples of ${source.frames} pictures")
             // An explicit end timestamp also gives a one-frame clip its intended duration.
             val end = lastPtsUs + (1_000_000 / source.fps).roundToLong()
             muxer.writeSampleData(track, ByteBuffer.allocateDirect(0), MediaCodec.BufferInfo().apply {
                 set(0, 0, end, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             })
             muxer.stop()
-        } finally {
-            muxer.release()
+        } catch (failure: Throwable) {
+            // A release error on a failed attempt must not prevent trying the next Main10 encoder.
+            runCatching { muxer.release() }.onFailure { failure.addSuppressed(it) }
+            throw failure
         }
+        muxer.release()
     }
 
     private fun writeAudioAndCopyVideo(source: Source, video: File, out: File, checkActive: () -> Unit) {
@@ -365,7 +372,10 @@ internal object CrawImport {
                             onSample(data, info)
                         }
                         codec.releaseOutputBuffer(output, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                            if (videoInput != null && !doneFeeding) throw Main10Exception("Incomplete video: premature end of stream")
+                            return
+                        }
                         lastProgress = SystemClock.elapsedRealtime()
                     }
                 }

@@ -168,13 +168,22 @@ class ScrubHandoff {
     }
 
     /** Pick [gen] gave up and sought the place plainly (its defined fallback): the target slot's own frame is the receipt. */
-    fun pickFailed(gen: Int, nowMs: Long) {
-        if (gen != pickGen) return
-        when (phase) {
-            Phase.PICKING, Phase.FOUND -> { phase = Phase.SEEKING; foundUs = Long.MIN_VALUE; deadlineAt = nowMs + SEEK_MS }
-            Phase.UNCONFIRMED -> lateAs = Phase.SEEKING
-            else -> {}
+    fun pickFailed(gen: Int, nowMs: Long): Boolean {
+        if (gen != pickGen) return false
+        val late = phase == Phase.UNCONFIRMED
+        val previous = if (late) lateAs else phase
+        if (previous != Phase.PICKING && previous != Phase.FOUND) return false
+        // The fallback is a new seek. Its frame can have the same timestamp as one
+        // from the abandoned pick, especially when the GPU reports no presentation time.
+        early.clear()
+        drawnEarly.clear()
+        foundUs = Long.MIN_VALUE
+        if (late) lateAs = Phase.SEEKING
+        else {
+            phase = Phase.SEEKING
+            deadlineAt = nowMs + SEEK_MS
         }
+        return true
     }
 
     /**

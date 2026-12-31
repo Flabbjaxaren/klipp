@@ -84,4 +84,73 @@ class TranscriptCutTest {
         assertEquals(1.04f, c.end, 1e-4f)
         assertEquals(listOf(w.key), c.gone)
     }
+
+    private val own = trackRows(3, 3, audioIds = listOf(11L, 12L, 13L))
+
+    private fun states(locked: Int = -1) = List(6) { TrackState(locked = it == locked) }
+
+    private fun run(
+        picked: List<TxWord>, all: List<TxWord> = picked, locked: Int = -1,
+        tracks: List<TrackDef> = own, frame: Float = f,
+    ) = transcriptCut(picked, all, frame, clips, states(locked), -1, -1, emptyList(), tracks)
+
+    @Test fun movedTrackFollowsId() {
+        val moved = trackRows(3, 3, audioIds = listOf(12L, 11L, 13L))
+        val a = word("a", 1.0, 1.2, 0)
+        val b = word("b", 1.0, 1.2, 0, 1)
+        val c = run(listOf(a), listOf(a, b), locked = 3, tracks = moved)
+        assertEquals(listOf(a.clip to a.index, b.clip to b.index), c.gone)
+        assertEquals(listOf(CutWord("b", "A2")), c.otherWords)
+    }
+
+    @Test fun oldReferenceUsesPosition() {
+        val w = word("gammal", 1.0, 1.2, 1).copy(trackId = 0)
+        assertEquals(listOf(w.key), run(listOf(w), locked = 3).gone)
+        assertTrue(run(listOf(w), locked = 4).gone.isEmpty())
+    }
+
+    @Test fun missingTrackIsKept() {
+        val w = word("borta", 1.0, 1.2, 7).copy(trackId = 99)
+        val c = run(listOf(w))
+        assertTrue(c.gone.isEmpty())
+        assertEquals(listOf(CutWord("borta", "A8")), c.keptWords)
+    }
+
+    @Test fun lockedTwinIsKept() {
+        val a = word("hej", 1.0, 1.2, 0)
+        val twin = a.copy(clip = 2, track = 1, trackId = 12)
+        val c = run(listOf(a), listOf(a, twin), locked = 4)
+        assertEquals(listOf(a.key), c.gone)
+        assertEquals(listOf(CutWord("hej", "A2")), c.keptWords)
+        assertTrue(c.otherWords.isEmpty())
+    }
+
+    @Test fun reverseSelectionCoversAllWords() {
+        val words = listOf(
+            word("ett", 1.0, 1.2, 0, 0),
+            word("två", 1.3, 1.5, 0, 1),
+            word("tre", 1.6, 1.8, 0, 2),
+        )
+        val c = run(words.reversed(), words)
+        assertEquals(1.0f, c.start, 1e-4f)
+        assertEquals(1.8f, c.end, 1e-4f)
+        assertEquals(words.map { it.key }, c.gone)
+        assertTrue(c.otherWords.isEmpty())
+    }
+
+    @Test fun unusualRateWidensToWholeFrames() {
+        val w = word("långsam", 1.01, 1.19, 0)
+        val c = run(listOf(w), frame = 0.08f) // 12,5 fps
+        assertEquals(0.96f, c.start, 1e-4f)
+        assertEquals(1.20f, c.end, 1e-4f)
+    }
+
+    @Test fun fractionalRateStaysExactAfterAnHour() {
+        fun t(n: Int) = n * 1001.0 / 48000.0
+        val a = word("sista", t(172627), t(172630), 0)
+        val b = word("nästa", t(172630), t(172631), 0, 1)
+        val c = run(listOf(a), listOf(a, b), frame = 1001f / 48000f)
+        assertEquals(172630L, Math.round(c.end * 48000.0 / 1001.0))
+        assertEquals(listOf(a.key), c.gone)
+    }
 }
