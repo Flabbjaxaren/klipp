@@ -247,10 +247,22 @@ class K90AppImportTest {
     @Test fun aRefusedImportLeavesNothingAndANewTryWorks() = withDesk(false) { desk ->
         val first = pressFiles()
         film.engine.refuse("file.import", "out of handles")
+        val before = film.messages.size
+        val expected = Str.t(R.string.projectcontroller_import_failed, "out of handles")
+        fun messages() = film.messages.drop(before)
+        fun details() = "Expected $expected, got ${messages()}, media=${media().size}, busy=${film.controller.busy}"
         answer(first, listOf(desk.own("A.mp4")))
-        rule.waitUntil(10_000) { film.run {}; film.messages.isNotEmpty() || media().isNotEmpty() }
+        // The picker and the import finish asynchronously. Only the import's own result counts.
+        try {
+            rule.waitUntil(10_000) {
+                film.run {}
+                expected in messages() || media().isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError(details(), e)
+        }
         app.settle()
-        assertTrue(Str.t(R.string.projectcontroller_import_failed, "out of handles") in film.messages)
+        assertTrue(details(), expected in messages())
         film.engine.accept()
         assertEquals("nothing half-imported", 0, media().size)
 
