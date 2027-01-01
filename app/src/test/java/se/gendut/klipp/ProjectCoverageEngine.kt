@@ -225,6 +225,7 @@ class ProjectCoverageMemoryEngine {
                 content = o.getJSONObject(ProjectCoverageFilm.CONTENT)
                 playhead = o.getLong("playhead")
                 clearHistory()
+                if (o.has("legacySchema")) return JSONObject().put("migrated", true).put("schemaVersion", o.getInt("legacySchema"))
             }
             "history.clear" -> clearHistory()
             "playhead.set" -> playhead = p.getLong("time").coerceAtLeast(0)

@@ -151,6 +151,69 @@ internal object ProjectCopy {
 }
 
 /**
+ * The side file's reserved version mark: [KEY], a whole number, is the oldest reader that may open and write the project.
+ * Absent (every project so far) means 1. A later format that this reader would lose data from sets a higher number, and
+ * must write it in every save – [READER] and below open as before. A mark that is higher, or no whole number from 1,
+ * leaves the project closed and its files as they are. Copies pass the side file's JSON on, mark and all. (Builds from
+ * before the mark don't know it.)
+ */
+internal object ProjectFormat {
+    const val KEY = "minReader"
+    const val READER = 1
+
+    enum class Status { OK, NEWER, INVALID }
+
+    fun status(side: org.json.JSONObject): Status {
+        if (!side.has(KEY)) return Status.OK
+        val v = side.opt(KEY)
+        val n = if (v is Int || v is Long) (v as Number).toLong() else return Status.INVALID
+        return when {
+            n < 1 -> Status.INVALID
+            n > READER -> Status.NEWER
+            else -> Status.OK
+        }
+    }
+}
+
+/**
+ * The two files of a project saved in an older engine format, kept as they were before the first save writes the new one:
+ * `original-v<schema>-<hash>.fcproj` and `.media.json` in the project's versions folder. Not numbered as the versions
+ * are, so they are neither listed nor pruned; they go with the project when it is deleted (recovery by hand).
+ */
+internal object MigrationOriginal {
+    /** Both full digests in the shared name identify one generation. Never overwrite an existing original. */
+    fun keep(dir: java.io.File, pf: java.io.File, mf: java.io.File, schema: Int, io: PairIo = DiskPairIo) {
+        val side = when (SideFile.read(mf).second) {
+            SideFile.Read.OK -> mf
+            SideFile.Read.BACKUP -> SideFile.bakOf(mf)
+            SideFile.Read.ABSENT -> null
+            SideFile.Read.BROKEN -> throw java.io.IOException("Unreadable project metadata")
+        }
+        val projectHash = io.hash(pf)
+        val sideHash = side?.let { io.hash(it) }
+        val name = "original-v$schema-$projectHash-${sideHash ?: "none"}"
+        if (!dir.isDirectory && !dir.mkdirs()) throw java.io.IOException("Cannot create original directory")
+        fun preserve(source: java.io.File, suffix: String, expected: String) {
+            val target = java.io.File(dir, name + suffix)
+            fun verify(file: java.io.File) {
+                if (io.hash(file) != expected) throw java.io.IOException("Original checksum mismatch")
+            }
+            if (io.exists(target)) return verify(target)
+            val staged = java.io.File(dir, "$name.part$suffix")
+            try {
+                io.copy(source, staged)
+                verify(staged)
+                java.nio.file.Files.move(staged.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                staged.delete()
+            }
+        }
+        if (side != null) preserve(side, ".media.json", checkNotNull(sideHash))
+        preserve(pf, ".fcproj", projectHash)
+    }
+}
+
+/**
  * A saved project is two files: the engine's project file (`<id>.fcproj`, the timeline) and the app's side file
  * (`<id>.media.json`: the media's addresses, grades and the rest, keyed by the timeline's ids). They are written one
  * after the other, so an app stopped between the two left a new timeline beside the old side file – media without
@@ -204,13 +267,18 @@ internal object ProjectPair {
      * A damaged side file (not JSON) or none at all has nothing to stamp and is kept as it is, as before.
      */
     fun beforeSave(pf: java.io.File, mf: java.io.File, io: PairIo = DiskPairIo): Prepared {
-        if (!io.exists(pf)) return Prepared.NOTHING
-        val side = try {
-            if (!io.exists(mf)) null
-            else io.readText(mf).let { t -> try { org.json.JSONObject(t) } catch (e: org.json.JSONException) { null } }
+        fun parsed(f: java.io.File): org.json.JSONObject? = if (!io.exists(f)) null
+            else io.readText(f).let { t -> try { org.json.JSONObject(t) } catch (e: org.json.JSONException) { null } }
+        val side: org.json.JSONObject?
+        try {
+            side = parsed(mf)
+            // a side file for a newer Klipp (the backup, when it is the one an opening would read): nothing is written
+            val read = side ?: parsed(SideFile.bakOf(mf))
+            if (read != null && ProjectFormat.status(read) != ProjectFormat.Status.OK) return Prepared.FAILED
         } catch (e: Exception) {
             return Prepared.FAILED
         }
+        if (!io.exists(pf)) return Prepared.NOTHING
         val stamp = stampOf(side)
         if (stamp != null) {
             val h = try { io.hash(pf) } catch (e: Exception) { return Prepared.FAILED }

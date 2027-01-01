@@ -50,6 +50,9 @@
     <string name="projectcontroller_side_backup_used">mediafilen var trasig – reservkopian användes</string>
     <string name="projectcontroller_side_broken">mediafilen är trasig – klippen kunde inte länkas; en kopia av den finns kvar, och tidigare versioner finns i projektets meny</string>
     <string name="projectcontroller_side_refused">mediafilen är trasig och kan inte läsas</string>
+    <string name="projectcontroller_format_newer">projektet har sparats av en nyare version av Klipp – uppdatera Klipp för att öppna det; projektet är oförändrat</string>
+    <string name="projectcontroller_format_invalid">projektets versionsmärkning går inte att tolka, så det öppnas inte; projektet är oförändrat</string>
+    <string name="projectcontroller_original_keep_failed">en kopia av projektet i det gamla formatet kunde inte sparas: %1$s</string>
     <string name="projectcontroller_default_project_name">Projekt %1$s</string>
     <string name="projectcontroller_restore_last_failed">Kunde inte öppna senaste projektet: %1$s. Inget sparas förrän du öppnar eller skapar ett projekt.</string>
     <string name="projectcontroller_my_project">Mitt projekt</string>

@@ -2610,7 +2610,7 @@ class ProjectController(
         val meta = JSONObject().put("name", currentName.ifBlank { defaultName() }).put("modified", System.currentTimeMillis())
             .put("duration", q?.duration ?: 0.0).put("width", q?.width ?: 0).put("height", q?.height ?: 0).put("fps", snap.fps)
             .put("clips", (q?.video?.sumOf { it.clips.size } ?: 0) + (q?.audio?.sumOf { it.clips.size } ?: 0))
-        val side = JSONObject().put("media", arr).put("extra", extraSave()).put("meta", meta)
+        val side = JSONObject().put(ProjectFormat.KEY, ProjectFormat.READER).put("media", arr).put("extra", extraSave()).put("meta", meta)
         if (q != null) q.captionWords.toJson(q.captions + q.hiddenCaptions)?.let { side.put(CaptionWordTimes.KEY, it) }
         // a project without a sequence yet keeps the choices its sequence will be made with
         // (as does one whose sequence was made for sound: its first video decides the format)
@@ -2706,6 +2706,7 @@ class ProjectController(
      */
     private fun readSide(f: File): Pair<JSONObject, String?> {
         val (o, how) = SideFile.read(f)
+        requireReadable(o)
         return o to when (how) {
             SideFile.Read.OK, SideFile.Read.ABSENT -> null
             SideFile.Read.BACKUP -> Str.t(R.string.projectcontroller_side_backup_used)
@@ -2726,7 +2727,17 @@ class ProjectController(
     private fun wholeSide(f: File): JSONObject {
         val (o, how) = SideFile.read(f)
         if (how == SideFile.Read.BROKEN) throw java.io.IOException(Str.t(R.string.projectcontroller_side_refused))
+        requireReadable(o)
         return o
+    }
+
+    /** Throws, saying why, for a side file this version must not open or make anything of ([ProjectFormat]). */
+    private fun requireReadable(side: JSONObject) {
+        when (ProjectFormat.status(side)) {
+            ProjectFormat.Status.OK -> Unit
+            ProjectFormat.Status.NEWER -> throw java.io.IOException(Str.t(R.string.projectcontroller_format_newer))
+            ProjectFormat.Status.INVALID -> throw java.io.IOException(Str.t(R.string.projectcontroller_format_invalid))
+        }
     }
 
     private fun defaultName() = Str.t(R.string.projectcontroller_default_project_name, java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
@@ -2851,7 +2862,19 @@ class ProjectController(
         }
         if (settled == ProjectPair.Settled.PREVIOUS) se.gendut.klipp.CrashReport.note("open: project file put back to the side file's pair ($currentId)")
         val sideNote = listOfNotNull(sideNote0, Str.t(R.string.projectcontroller_pair_previous).takeIf { settled == ProjectPair.Settled.PREVIOUS }).joinToString("; ").ifEmpty { null }
-        engine.exec("file.open", JSONObject().put("path", projectFile.absolutePath))
+        val loaded = engine.exec("file.open", JSONObject().put("path", projectFile.absolutePath))
+        // an older format: both files are kept as they are before a save writes the new one – if they can't be, the
+        // project isn't opened
+        if (loaded.optBoolean("migrated")) {
+            val dir = versionDir(currentId)
+            val pf = projectFile
+            val mf = mediaFile
+            try {
+                withContext(Dispatchers.IO) { MigrationOriginal.keep(dir, pf, mf, loaded.optInt("schemaVersion")) }
+            } catch (e: java.io.IOException) {
+                throw java.io.IOException(Str.t(R.string.projectcontroller_original_keep_failed, e.message.orEmpty()), e)
+            }
+        }
         var missing = 0
         currentName = side.optJSONObject("meta")?.optString("name").orEmpty().ifBlank { if (currentId == "aktuellt") Str.t(R.string.projectcontroller_my_project) else defaultName() }
         val m = side.optJSONArray("media") ?: JSONArray()
@@ -3677,6 +3700,8 @@ class ProjectController(
                         ProjectPackage.read(it, dir, check = { job?.ensureActive() }, resDir = resDir,
                             progress = { n -> shown(n); if (n >= 1L shl 20) SaveFaults.killIf(SaveFaults.At.KILL_IN_UNPACK) })
                     }
+                // (a package from a newer Klipp: refused before anything of it is put in place)
+                requireReadable(u.side)
                 // the LUTs and fonts, before the project's files: never over a different file of the same name – the
                 // project then names the one it got
                 val inst = ProjectResources.install(u.resources, File(context.filesDir, "luts"), File(context.filesDir, "fonts"), ProjectResources::valid)
