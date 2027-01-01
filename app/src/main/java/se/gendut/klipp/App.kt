@@ -262,6 +262,21 @@ private object PagesColumn : androidx.compose.ui.graphics.Shape {
         androidx.compose.ui.graphics.Outline.Rectangle(androidx.compose.ui.geometry.Rect(0f, -OPEN_UP, size.width, size.height))
 }
 
+/**
+ * The screen stays on while an export is starting or running, then the view's earlier value is back. A window matter
+ * only: no wake lock. After utalpt/klipp 38f0acec (thanks, utalpt).
+ */
+@Composable
+internal fun KeepScreenOnWhileExporting(job: se.gendut.klipp.engine.ExportJobs.Status?) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val active = job?.active == true
+    androidx.compose.runtime.DisposableEffect(view, active) {
+        val before = view.keepScreenOn
+        if (active) view.keepScreenOn = true
+        onDispose { if (active) view.keepScreenOn = before }
+    }
+}
+
 @OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun KlippApp(
@@ -352,6 +367,7 @@ private fun KlippAppContent(
     }
     /** The export job (it belongs to the export service, not to this screen: a new screen finds it running). */
     val exportJob = se.gendut.klipp.engine.ExportJobs.status
+    KeepScreenOnWhileExporting(exportJob)
     var confirmNew by remember { mutableStateOf(false) }
     var showProjects by remember { mutableStateOf(false) }
     var showSettings by remember(controller, controller?.snapshotEpoch) { mutableStateOf(false) }
