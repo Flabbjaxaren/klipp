@@ -78,6 +78,8 @@ CENTRAL = {8, 9}
 # R6: a dark and a light plain picture (make_clips.sh): the push between them has a reference of its own (push_errors)
 PUSH_FILES = ("push_dark.mp4", "push_light.mp4")
 CAMERA = []                # the camera clips of test A1 (--apv): file names, slowest frame rate first
+MESSAGE_WAIT_S = 6.0       # the app's message bar stays at most 5 s and then animates out: gone by now, or the run fails
+MESSAGE_EXIT_S = 0.5       # (what may still be fading once its node has left)
 
 
 # ------------------------------------------------------------------ phone and bridge
@@ -117,6 +119,39 @@ class Phone:
 
     def screencap(self, path):
         open(path, "wb").write(self.adb("exec-out", "screencap", "-p", binary=True))
+
+    def message_up(self, timeout=MESSAGE_WAIT_S):
+        """Whether the app's message bar is in the UI tree. Only "nothing matches" says it isn't."""
+        return self.call("ui_nodes", {"filter": "#message"}, timeout=min(timeout, MESSAGE_WAIT_S)).strip() != "nothing matches"
+
+    def clear_screencap(self, path):
+        """A screenshot at [path] with no message over the app, asked for before and after it. With a message up, that
+        first picture is kept beside it (its path is returned, otherwise None) and one new one is taken once the message
+        has gone; a message that stays, or one over the new picture, is an error. The pixels play no part."""
+        before = self.message_up()
+        self.screencap(path)
+        after = self.message_up()
+        if not (before or after):
+            return None
+        root, ext = os.path.splitext(path)
+        covered = f"{root}_message{ext}"
+        os.replace(path, covered)
+        deadline = time.monotonic() + MESSAGE_WAIT_S
+        while True:
+            left = deadline - time.monotonic()
+            up = left <= 0 or self.message_up(left)        # no budget left counts as still up: no call with a zero timeout
+            if time.monotonic() > deadline or left <= 0:
+                raise RuntimeError(f"a message stayed over the app for {MESSAGE_WAIT_S:g} s (see {os.path.basename(covered)})")
+            if not up:
+                break
+            time.sleep(0.2)
+        time.sleep(MESSAGE_EXIT_S)
+        before = self.message_up()
+        self.screencap(path)
+        after = self.message_up()
+        if before or after:
+            raise RuntimeError(f"a new message covered the second screenshot too (see {os.path.basename(path)})")
+        return covered
 
     def node_bounds(self, tag):
         for line in self.call("ui_nodes", {"filter": tag}).splitlines():
@@ -596,7 +631,9 @@ class Run:
         return r
 
     def shot_code(self, p, r, central):
-        self.ph.screencap(p)
+        covered = self.ph.clear_screencap(p)
+        if covered:
+            self.log(f"a message was up: first screenshot kept as {os.path.basename(covered)}, judged on a second one")
         w = int(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0", p], capture_output=True, text=True).stdout.split()[0])
         k_ = w / (r[0] + r[2])                # the program view is centred: its left + right edge = the window's width
         return decode(png_gray(p, tuple(round(v * k_) for v in r)), central)
@@ -611,12 +648,6 @@ class Run:
             time.sleep(2.2)
             p = os.path.join(self.out, f"{test}_paused_{label}_{k}.png".replace(" ", "_"))
             code = self.shot_code(p, r, exp[k] // 2048 in CENTRAL)
-            if code != exp[k]:
-                # (a notification banner can cover the picture: the paused picture stays, the banner goes)
-                time.sleep(6)
-                code = self.shot_code(p, r, exp[k] // 2048 in CENTRAL)
-                if code == exp[k]:
-                    self.log(f"{test}: paused {k} right on a second screenshot (the first was covered)")
             n += 1
             if code != exp[k]:
                 bad.append({"slot": k, "t": round(k / FPS, 3), "want": describe(exp[k]), "got": describe(code), "image": os.path.basename(p)})
@@ -684,21 +715,15 @@ class Run:
             self.ph.call("set_playhead", {"seconds": k / FPS})
             time.sleep(2.5)
             p = os.path.join(self.out, f"{test}_look_{label}_{k}.png".replace(" ", "_"))
-            def judge():
-                self.ph.screencap(p)
-                w = int(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0", p], capture_output=True, text=True).stdout.split()[0])
-                k_ = w / (r[0] + r[2])
-                shot = png_gray(p, tuple(round(v * k_) for v in r)).astype(np.int16)
-                d = {j: float(np.abs(shot - refs[j]).mean()) for j in range(k - 3, k + 4) if j in refs}
-                best = min(d, key=d.get)
-                return d, best, best == k or d[k] <= d[best] * 1.03 + 0.2
-            d, best, same = judge()
-            if not same or d[k] > tol:
-                # (a notification banner can cover the picture: the paused picture stays, the banner goes)
-                time.sleep(6)
-                d, best, same = judge()
-                if same and d[k] <= tol:
-                    self.log(f"{test}: paused {k} matches on a second screenshot (the first was covered)")
+            covered = self.ph.clear_screencap(p)
+            if covered:
+                self.log(f"{test}: a message was up at {k}: first screenshot kept as {os.path.basename(covered)}, judged on a second one")
+            w = int(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0", p], capture_output=True, text=True).stdout.split()[0])
+            k_ = w / (r[0] + r[2])
+            shot = png_gray(p, tuple(round(v * k_) for v in r)).astype(np.int16)
+            d = {j: float(np.abs(shot - refs[j]).mean()) for j in range(k - 3, k + 4) if j in refs}
+            best = min(d, key=d.get)
+            same = best == k or d[k] <= d[best] * 1.03 + 0.2
             row = {"slot": k, "t": round(k / FPS, 3), "diff": round(d[k], 2), "closest": best, "closest_diff": round(d[best], 2), "image": os.path.basename(p)}
             rows.append(row)
             if not same or d[k] > tol:

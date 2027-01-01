@@ -161,6 +161,52 @@ class Sink(r.Run):
         os.makedirs(out, exist_ok=True)
 
 
+class _MessagePhone(r.Phone):
+    """The real clear_screencap against a scripted message bar and a simulated clock: nothing leaves this machine."""
+    def __init__(self, up):
+        self.up, self.now, self.asked, self.shots = up, 0.0, 0, []
+
+    def call(self, tool, args=None, timeout=300):
+        self.asked += 1
+        return '#message "Projektet återställt" [0,0,10,10]' if self.up(self) else "nothing matches"
+
+    def screencap(self, path):
+        self.shots.append(self.now)
+        with open(path, "w") as f:
+            f.write(f"shot {len(self.shots)}")
+
+
+def message_cases(work):
+    cases = []
+
+    def check(name, up, shots, covered, fails=False):
+        ph = _MessagePhone(up)
+        p = os.path.join(work, f"message_{len(cases)}.png")
+        real = r.time.monotonic, r.time.sleep
+        r.time.monotonic = lambda: ph.now
+        r.time.sleep = lambda s: setattr(ph, "now", ph.now + s)
+        got, error = None, None
+        try:
+            got = ph.clear_screencap(p)
+        except RuntimeError as e:
+            error = str(e)
+        finally:
+            r.time.monotonic, r.time.sleep = real
+        ok = len(ph.shots) == shots and (error is not None) == fails and ph.now <= r.MESSAGE_WAIT_S + 1.0
+        if not fails:
+            ok &= (got is not None) == covered and open(p).read() == f"shot {shots}"
+            ok &= not covered or (got != p and open(got).read() == "shot 1")
+        cases.append((name, True, {"ok": ok, "summary": f"{len(ph.shots)} screenshots, {ph.now:.1f} s" + (f", {error}" if error else "")}))
+
+    check("no message: one screenshot, no wait", lambda ph: False, 1, False)
+    check("a message up, then gone: kept, one new screenshot", lambda ph: ph.now < 3.0, 2, True)
+    check("a message appearing during the screenshot", lambda ph: ph.asked == 2, 2, True)
+    check("a message leaving during the screenshot", lambda ph: ph.asked == 1, 2, True)
+    check("a message that stays is an error", lambda ph: True, 1, True, fails=True)
+    check("a new message over the second screenshot is an error", lambda ph: ph.asked in (1, 2) or len(ph.shots) == 2, 2, True, fails=True)
+    return cases
+
+
 def main():
     src = ARGS[0] if ARGS else os.path.join(HERE, "fixtures")
     work = tempfile.mkdtemp(prefix="selftest_")
@@ -225,6 +271,9 @@ def main():
 
     # R5: the freeze frames
     cases += freeze_cases(run, work)
+
+    # a message over the app: waited out before the picture is judged, never retried because of its pixels
+    cases += message_cases(work)
 
     # a file that can't be decoded: a fail, never a pass
     broken = os.path.join(work, "broken.mp4")
