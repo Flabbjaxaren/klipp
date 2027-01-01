@@ -36,6 +36,9 @@ final class KlippWarmCodec {
   @Nullable private MediaCodecAdapter outgoing;
   @Nullable private KlippCodecSwitch transfer;
   @Nullable private Surface target;
+  private long eosMs;
+  private long deadlineMs;
+  private boolean awaiting;
   private long blockedMs;
   private boolean timeoutLogged;
 
@@ -76,24 +79,28 @@ final class KlippWarmCodec {
   // At EOS only. Keep the old surface connected until we have the actual init configuration.
   boolean deferRelease(MediaCodecAdapter codec) {
     Job job = pending;
-    pending = null;
     if (job == null) {
       return false;
     }
-    if (!enabled() || !slot.claim(job)) {
+    if (!enabled() || !slot.active(job)) {
+      pending = null;
       job.discard("late");
       return false;
     }
-    claimed = job;
+    eosMs = SystemClock.elapsedRealtime();
+    deadlineMs = KlippCodecSlot.deadline(job.startMs, eosMs);
     outgoing = codec;
     return true;
   }
 
   boolean switching() {
-    return transfer != null;
+    return awaiting || transfer != null;
   }
 
   boolean waiting() {
+    if (awaiting) {
+      return enabled() && slot.preparing(pending, SystemClock.elapsedRealtime(), deadlineMs);
+    }
     if (transfer == null || !transfer.pending()) {
       return false;
     }
@@ -105,13 +112,15 @@ final class KlippWarmCodec {
   }
 
   boolean readyDuringSwitch() {
-    return transfer != null && transfer.ready(SystemClock.elapsedRealtime());
+    return awaiting
+        ? slot.holdsReady(pending, SystemClock.elapsedRealtime(), deadlineMs)
+        : transfer != null && transfer.ready(SystemClock.elapsedRealtime());
   }
 
   // Called at the ordinary factory site, first at EOS and again after the worker wakes us.
   @Nullable
   MediaCodecAdapter take(Configuration actual, Runnable wakeup) {
-    Job job = claimed;
+    Job job = claimed != null ? claimed : pending;
     MediaCodecAdapter old = outgoing;
     if (job == null || old == null) {
       return null;
@@ -122,6 +131,23 @@ final class KlippWarmCodec {
       if (!enabled() || surface == null || !surface.isValid() || !job.matches(actual)) {
         finish("mismatch");
         return null;
+      }
+      if (claimed == null) {
+        KlippCodecSlot.State state = slot.poll(job, before, deadlineMs, wakeup);
+        if (state == KlippCodecSlot.State.PREPARING) {
+          awaiting = true;
+          return null;
+        }
+        if (state != KlippCodecSlot.State.CLAIMED) {
+          finish(state == KlippCodecSlot.State.EXPIRED ? "grace timeout waitedMs=" + (before - eosMs) : "gone");
+          return null;
+        }
+        if (awaiting) {
+          job.log("claimed graceMs=" + (before - eosMs));
+        }
+        awaiting = false;
+        claimed = job;
+        pending = null;
       }
       if (transfer == null) {
         KlippCodecSwitch task = new KlippCodecSwitch(before);
@@ -186,8 +212,8 @@ final class KlippWarmCodec {
 
   // The caller must fence even a timed-out transfer before reusing or destroying the surface.
   void finish(String reason) {
-    Job job = claimed;
-    if (job == null) {
+    MediaCodecAdapter old = outgoing;
+    if (old == null) {
       return;
     }
     long before = SystemClock.elapsedRealtime();
@@ -197,7 +223,10 @@ final class KlippWarmCodec {
       transfer = null;
       target = null;
     }
-    MediaCodecAdapter old = outgoing;
+    boolean owned = claimed != null;
+    Job job = owned ? claimed : pending;
+    awaiting = false;
+    pending = null;
     claimed = null;
     outgoing = null;
     try {
@@ -205,7 +234,12 @@ final class KlippWarmCodec {
     } catch (RuntimeException ignored) {
       // stop can fail on a reclaimed codec. Both adapters release it in finally.
     } finally {
-      job.close(job.next);
+      if (owned) {
+        job.close(job.next);
+      } else {
+        // prepare() can still be inside the factory. Only the worker may close it.
+        job.discard(reason);
+      }
       job.log("discarded " + reason + " blockedMs="
           + ((switching ? blockedMs : 0) + SystemClock.elapsedRealtime() - before));
     }

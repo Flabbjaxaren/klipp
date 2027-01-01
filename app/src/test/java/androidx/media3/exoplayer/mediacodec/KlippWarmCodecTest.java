@@ -15,6 +15,78 @@ public class KlippWarmCodecTest {
   private final Object second = new Object();
 
   @Test
+  public void preparationBudgetAccountsForTimeSpentDraining() {
+    assertEquals(110, KlippCodecSlot.deadline(0, 10));
+    assertEquals(150, KlippCodecSlot.deadline(0, 80));
+    assertEquals(170, KlippCodecSlot.deadline(0, 130));
+    assertEquals(1170, KlippCodecSlot.deadline(1000, 1130));
+  }
+
+  @Test
+  public void publicationBetweenTimeoutAndRetirementDoesNotLeakTheSlot() {
+    assertTrue(slot.reserve(first));
+    assertFalse(slot.holdsReady(first, 150, 150));
+    assertEquals(KlippCodecSlot.State.EXPIRED, slot.poll(first, 150, 150, () -> {}));
+    assertTrue(slot.publish(first));
+    assertTrue(slot.cancel(first));
+    assertFalse(slot.cancel(first));
+    assertFalse(slot.reserve(second));
+    slot.finish(first);
+    assertTrue(slot.reserve(second));
+  }
+
+  @Test
+  public void shortDrainKeepsTheSameDecoderAndWakesOutsideTheLock() {
+    int[] wakes = {0};
+    assertTrue(slot.reserve(first));
+    Runnable listener = () -> {
+      assertFalse(Thread.holdsLock(slot));
+      wakes[0]++;
+    };
+    assertEquals(KlippCodecSlot.State.PREPARING, slot.poll(first, 100, 140, listener));
+    assertTrue(slot.preparing(first, 139, 140));
+    assertFalse(slot.reserve(second));
+    assertTrue(slot.publish(first));
+    assertTrue(slot.holdsReady(first, 141, 140));
+    assertFalse(slot.preparing(first, 139, 140));
+    assertEquals(1, wakes[0]);
+    assertEquals(KlippCodecSlot.State.CLAIMED, slot.poll(first, 141, 140, listener));
+    assertFalse(slot.cancel(first));
+    assertEquals(1, wakes[0]);
+  }
+
+  @Test
+  public void expiredPreparationRetiresOnWorkerBeforeAnotherReservation() {
+    assertTrue(slot.reserve(first));
+    Runnable unexpected = () -> { throw new AssertionError(); };
+    assertEquals(KlippCodecSlot.State.PREPARING, slot.poll(first, 139, 140, unexpected));
+    assertFalse(slot.preparing(first, 140, 140));
+    assertEquals(KlippCodecSlot.State.EXPIRED, slot.poll(first, 140, 140, unexpected));
+    assertTrue(slot.cancel(first));
+    assertFalse(slot.reserve(second));
+    assertFalse(slot.publish(first));
+    slot.finish(first);
+    assertTrue(slot.reserve(second));
+  }
+
+  @Test
+  public void cancelledPreparationWakesOnceAndCannotClaimTheReplacement() {
+    int[] wakes = {0};
+    assertTrue(slot.reserve(first));
+    assertEquals(KlippCodecSlot.State.PREPARING, slot.poll(first, 1, 40, () -> wakes[0]++));
+    assertTrue(slot.cancel(first));
+    assertFalse(slot.cancel(first));
+    assertFalse(slot.publish(first));
+    assertEquals(1, wakes[0]);
+    slot.finish(first);
+    assertTrue(slot.reserve(second));
+    assertTrue(slot.publish(second));
+    assertEquals(KlippCodecSlot.State.GONE, slot.poll(first, 2, 40, () -> {}));
+    assertEquals(KlippCodecSlot.State.CLAIMED, slot.poll(second, 2, 40, () -> wakes[0]++));
+    assertEquals(1, wakes[0]);
+  }
+
+  @Test
   public void pauseAfterSuccessfulAttachDoesNotExpireResult() {
     KlippCodecSwitch task = new KlippCodecSwitch(10);
     assertTrue(task.ready(100));
@@ -83,16 +155,16 @@ public class KlippWarmCodecTest {
     assertFalse(slot.cancel(first));
     slot.finish(first);
     assertTrue(slot.publish(second));
-    assertTrue(slot.claim(second));
+    assertEquals(KlippCodecSlot.State.CLAIMED, slot.poll(second, 0, 40, () -> {}));
   }
 
   @Test
   public void lateAtEndOfDrainCannotBeTakenEvenIfReadyJustBeforeCancel() {
     assertTrue(slot.reserve(first));
-    assertFalse(slot.claim(first));
+    assertEquals(KlippCodecSlot.State.PREPARING, slot.poll(first, 0, 40, () -> {}));
     assertTrue(slot.publish(first));
     assertTrue(slot.cancel(first));
-    assertFalse(slot.claim(first));
+    assertEquals(KlippCodecSlot.State.GONE, slot.poll(first, 0, 40, () -> {}));
     assertFalse(slot.cancel(first));
     assertFalse(slot.reserve(second));
     slot.finish(first);
@@ -103,8 +175,8 @@ public class KlippWarmCodecTest {
   public void timeoutCannotReleaseHandedOverCodecOrStartAnotherDuringRetirement() {
     assertTrue(slot.reserve(first));
     assertTrue(slot.publish(first));
-    assertTrue(slot.claim(first));
-    assertFalse(slot.claim(first));
+    assertEquals(KlippCodecSlot.State.CLAIMED, slot.poll(first, 0, 40, () -> {}));
+    assertEquals(KlippCodecSlot.State.GONE, slot.poll(first, 0, 40, () -> {}));
     assertFalse(slot.cancel(first));
     assertFalse(slot.reserve(second));
     slot.finish(first);
