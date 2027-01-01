@@ -244,8 +244,8 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
 }
 
 /**
- * The preview player's MediaSource factory: the continuous mix for a `klippmix://` item, Media3's own default (as the
- * composition player makes it) for everything else.
+ * The preview player's MediaSource factory: the continuous mix for a `klippmix://` item, Media3 with Klipp's fast
+ * video preroll for everything else. Export uses a separate factory.
  */
 @OptIn(UnstableApi::class)
 internal class MixSourceFactory(context: Context) : MediaSource.Factory {
@@ -254,7 +254,7 @@ internal class MixSourceFactory(context: Context) : MediaSource.Factory {
         DefaultExtractorsFactory()
             .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
             .setAmrExtractorFlags(AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING),
-    ).setEnableClippingInMediaPeriod(true)
+    ).setKlippPreview().setEnableClippingInMediaPeriod(true)
 
     override fun setDrmSessionManagerProvider(p: DrmSessionManagerProvider): MediaSource.Factory = apply { default.setDrmSessionManagerProvider(p) }
     override fun setLoadErrorHandlingPolicy(p: LoadErrorHandlingPolicy): MediaSource.Factory = apply { default.setLoadErrorHandlingPolicy(p) }

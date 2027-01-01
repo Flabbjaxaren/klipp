@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Modified for Klipp: see third_party/media3-exoplayer/KLIPP.md.
 package androidx.media3.exoplayer.source;
 
 import static androidx.media3.common.util.Util.castNonNull;
@@ -128,6 +129,13 @@ public final class DefaultMediaSourceFactory implements MediaSourceFactory {
   private boolean parseSubtitlesDuringExtraction;
   private boolean loadOnlySelectedTracks;
   private boolean enableClippingInMediaPeriod;
+  private boolean klippPreview;
+
+  /** Klipp: opt in only from the preview player, never from an export asset loader. */
+  public DefaultMediaSourceFactory setKlippPreview() {
+    klippPreview = true;
+    return this;
+  }
 
   /**
    * Creates a new instance.
@@ -582,6 +590,9 @@ public final class DefaultMediaSourceFactory implements MediaSourceFactory {
     }
 
     MediaSource mediaSource = mediaSourceFactory.createMediaSource(mediaItem);
+    if (klippPreview && mediaSource instanceof ProgressiveMediaSource) {
+      ((ProgressiveMediaSource) mediaSource).klippPreview = true;
+    }
 
     List<MediaItem.SubtitleConfiguration> subtitleConfigurations =
         castNonNull(mediaItem.localConfiguration).subtitleConfigurations;

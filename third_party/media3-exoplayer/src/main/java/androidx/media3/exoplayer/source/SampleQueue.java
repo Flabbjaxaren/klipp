@@ -107,6 +107,8 @@ public class SampleQueue implements TrackOutput {
   private int readPosition;
 
   private long startTimeUs;
+  boolean klippProgressive;
+  private boolean klippCheckPreroll;
   private long readEndTimeUs;
   private long largestDiscardedTimestampUs;
   private long largestQueuedTimestampUs;
@@ -195,6 +197,7 @@ public class SampleQueue implements TrackOutput {
     sharedSampleMetadata =
         new SpannedData<>(/* removeCallback= */ metadata -> metadata.drmSessionReference.release());
     startTimeUs = Long.MIN_VALUE;
+    klippCheckPreroll = false;
     largestDiscardedTimestampUs = Long.MIN_VALUE;
     largestQueuedTimestampUs = Long.MIN_VALUE;
     upstreamFormatRequired = true;
@@ -238,6 +241,7 @@ public class SampleQueue implements TrackOutput {
     readEndTimeAbsoluteIndexCandidate = C.INDEX_UNSET;
     upstreamKeyframeRequired = true;
     startTimeUs = Long.MIN_VALUE;
+    klippCheckPreroll = false;
     largestDiscardedTimestampUs = Long.MIN_VALUE;
     largestQueuedTimestampUs = Long.MIN_VALUE;
     isLastSampleQueued = false;
@@ -259,6 +263,7 @@ public class SampleQueue implements TrackOutput {
    */
   public final void setStartTimeUs(long startTimeUs) {
     this.startTimeUs = startTimeUs;
+    klippCheckPreroll = klippProgressive;
   }
 
   /**
@@ -520,6 +525,7 @@ public class SampleQueue implements TrackOutput {
       return false;
     }
     startTimeUs = Long.MIN_VALUE;
+    klippCheckPreroll = false;
     readPosition = sampleIndex - absoluteFirstIndex;
     return true;
   }
@@ -557,6 +563,7 @@ public class SampleQueue implements TrackOutput {
       return false;
     }
     startTimeUs = timeUs;
+    klippCheckPreroll = klippProgressive;
     readPosition += offset;
     return true;
   }
@@ -756,6 +763,41 @@ public class SampleQueue implements TrackOutput {
     sampleDataQueue.rewind();
   }
 
+  // Klipp reads video 1 ms early to tolerate rounding. Just before an IDR this can
+  // enqueue an entire preceding GOP. Skip only proven invisible samples, once per
+  // seek. Never wait for more data: loading may be suspended until we consume it.
+  private void klippSkipPreroll(Format format) {
+    klippCheckPreroll = false;
+    if (startTimeUs <= 0 || readEndTimeUs == C.TIME_END_OF_SOURCE
+        || !MimeTypes.VIDEO_H264.equals(format.sampleMimeType) || format.drmInitData != null) {
+      return;
+    }
+    for (int i = readPosition; i < length && i - readPosition <= 512; i++) {
+      int r = getRelativeIndex(i);
+      if ((readEndTimeAbsoluteIndex != C.INDEX_UNSET && absoluteFirstIndex + i >= readEndTimeAbsoluteIndex)
+          || sharedSampleMetadata.get(absoluteFirstIndex + i).format != format
+          || cryptoDatas[r] != null
+          || (flags[r] & (C.BUFFER_FLAG_ENCRYPTED | C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA)) != 0) {
+        return;
+      }
+      if (timesUs[r] < startTimeUs) {
+        continue;
+      }
+      if (i > readPosition && timesUs[r] - startTimeUs <= 1000 && timesUs[r] < readEndTimeUs
+          && (flags[r] & C.BUFFER_FLAG_KEY_FRAME) != 0
+          && sampleDataQueue.klippStartsWithIdr(offsets[r], sizes[r])
+          && sampleDataQueue.klippCanDiscard(offsets[getRelativeIndex(readPosition)], offsets[r])) {
+        androidx.media3.exoplayer.KlippPeriodTrace.Listener trace =
+            androidx.media3.exoplayer.KlippPeriodTrace.listener;
+        if (trace != null) {
+          trace.log("preroll skipped=" + (i - readPosition) + " firstUs=" + timesUs[r]);
+        }
+        readPosition = i;
+      }
+      return;
+    }
+  }
+
   @SuppressWarnings("ReferenceEquality") // See comments in setUpstreamFormat.
   private synchronized int peekSampleMetadata(
       FormatHolder formatHolder,
@@ -786,6 +828,9 @@ public class SampleQueue implements TrackOutput {
       return C.RESULT_FORMAT_READ;
     }
 
+    if (klippCheckPreroll) {
+      klippSkipPreroll(format);
+    }
     int relativeReadIndex = getRelativeIndex(readPosition);
     if (!mayReadSample(relativeReadIndex)) {
       buffer.waitingForKeys = true;

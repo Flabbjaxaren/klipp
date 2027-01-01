@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Modified for Klipp: see third_party/media3-exoplayer/KLIPP.md.
 package androidx.media3.exoplayer.source;
 
 import static com.google.common.base.Preconditions.checkNotNull;
@@ -92,6 +93,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
         Loader.Callback<ProgressiveMediaPeriod.ExtractingLoadable>,
         Loader.ReleaseCallback,
         UpstreamFormatChangedListener {
+
+  boolean klippPreview;
 
   /** Listener for information about the period. */
   interface Listener {
@@ -946,6 +949,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     SampleQueue sampleQueue =
         SampleQueue.createWithDrm(allocator, drmSessionManager, drmEventDispatcher);
     ControlledTrackOutput trackOutput = new ControlledTrackOutput(sampleQueue);
+    sampleQueue.klippProgressive = klippPreview;
     sampleQueue.setUpstreamFormatChangeListener(this);
     @NullableType
     TrackId[] sampleQueueTrackIds = Arrays.copyOf(this.sampleQueueTrackIds, trackCount + 1);

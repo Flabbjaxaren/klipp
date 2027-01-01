@@ -195,3 +195,9 @@ is cancelled. If the count has not gone down for 2 s (a frame that never arrives
 happens anyway, as it did before, and a warning is logged. Image and gap inputs report 0 and
 switch at once, and so does an audio-only sequence. The last item never switches and is not
 affected. Check this again on a Media3 upgrade if the input surface or the pending count changes.
+
+- `SequenceRenderersFactory.SequenceVideoRenderer` gives the single renderer an 8 ms soft
+  codec work budget only while playing and queuing invisible preroll. Long batches
+  yield to the previous stream's presentation. Visible input, pause, reset and
+  disable clear the budget. This does not apply to export.
+  The app's `MixSourceFactory` opts into progressive AVC preroll trimming for preview only.

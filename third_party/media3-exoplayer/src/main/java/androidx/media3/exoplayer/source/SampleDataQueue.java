@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Modified for Klipp: see third_party/media3-exoplayer/KLIPP.md.
 package androidx.media3.exoplayer.source;
 
 import static com.google.common.base.Preconditions.checkArgument;
@@ -144,6 +145,78 @@ import java.util.Arrays;
    */
   public void peekToBuffer(DecoderInputBuffer buffer, SampleExtrasHolder extrasHolder) {
     readSampleData(readAllocationNode, buffer, extrasHolder, scratch);
+  }
+
+  // avc3 may update its parameter sets in-band. Media3 normalizes the codec
+  // string, so check the actual discarded bytes, carrying start codes across nodes.
+  boolean klippCanDiscard(long start, long end) {
+    if (start < readAllocationNode.startPosition || end <= start || end > totalBytesWritten) {
+      return false;
+    }
+    if (end - start > 2 * 1024 * 1024) {
+      androidx.media3.exoplayer.KlippPeriodTrace.Listener trace =
+          androidx.media3.exoplayer.KlippPeriodTrace.listener;
+      if (trace != null) {
+        trace.log("preroll over byte budget=" + (end - start));
+      }
+      return false;
+    }
+    AllocationNode node = getNodeContainingPosition(readAllocationNode, start);
+    int zeros = 0;
+    boolean header = false;
+    while (start < end) {
+      if (node == null || node.allocation == null) {
+        return false;
+      }
+      byte[] data = node.allocation.data;
+      int i = node.translateOffset(start);
+      int limit = i + (int) (min(node.endPosition, end) - start);
+      for (; i < limit; i++) {
+        int b = data[i] & 0xff;
+        if (header) {
+          int type = b & 31;
+          if (type == 7 || type == 8) {
+            return false;
+          }
+          header = false;
+        } else if (zeros >= 2 && b == 1) {
+          header = true;
+        }
+        zeros = b == 0 ? zeros + 1 : 0;
+      }
+      start = node.endPosition;
+      node = node.next;
+    }
+    return !header;
+  }
+
+  // Klipp: inspect only the first AVC slice header. Never move the reader or copy the full frame.
+  boolean klippStartsWithIdr(long offset, int size) {
+    byte[] prefix = new byte[min(size, 4096)];
+    readData(readAllocationNode, offset, prefix, prefix.length);
+    int zeros = 0;
+    boolean first = true;
+    for (int i = 0; i + 1 < prefix.length; i++) {
+      if (prefix[i] == 0) {
+        zeros++;
+        continue;
+      }
+      if (zeros >= 2 && prefix[i] == 1) {
+        int type = prefix[++i] & 0x9f;
+        if (type == 5) {
+          return true;
+        }
+        // Only allow AUD, SEI and parameter sets before the IDR.
+        if (type < 6 || type > 9) {
+          return false;
+        }
+        first = false;
+      } else if (first) {
+        return false;
+      }
+      zeros = 0;
+    }
+    return false;
   }
 
   /**

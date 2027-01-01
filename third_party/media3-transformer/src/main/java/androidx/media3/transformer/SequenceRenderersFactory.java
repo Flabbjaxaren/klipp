@@ -453,7 +453,14 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     }
 
     @Override
+    protected void onStopped() {
+      setRenderTimeLimitMs(C.TIME_UNSET);
+      super.onStopped();
+    }
+
+    @Override
     protected void onDisabled() {
+      setRenderTimeLimitMs(C.TIME_UNSET);
       super.onDisabled();
       // Klipp (test builds' prototype, KlippFrameTimes): none of the renderer's frames come any more
       @Nullable KlippFrameTimes.Sink frameTimes = KlippFrameTimes.sink;
@@ -489,6 +496,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       if (trace != null) {
         trace.log("decoder reset begin renderer=" + klippTraceId + " position=" + positionUs);
       }
+      setRenderTimeLimitMs(C.TIME_UNSET);
       super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame);
       klippAwaitFirstOutput = trace != null;
       if (trace != null) {
@@ -577,6 +585,15 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
     private void klippNoteQueued(DecoderInputBuffer buffer) {
       java.util.Map.Entry<Long, KlippStream> input = klippStreams.lastEntry();
+      @Nullable KlippStream s = input == null ? null : input.getValue();
+      boolean preroll = s != null && !buffer.isEndOfStream()
+          && s.prerollStartUs != C.TIME_UNSET
+          && buffer.timeUs + s.offsetToCompositionTimeUs < s.prerollStartUs;
+      // Yield to the playback clock and sink while decoding invisible frames of the
+      // next GOP. Leave visible high-rate input unrestricted. This is a soft budget
+      // per drainAndFeed pass: an individual codec call can still take longer.
+      setRenderTimeLimitMs(
+          !videoPrewarmingEnabled && getState() == STATE_STARTED && preroll ? 8 : C.TIME_UNSET);
       if (input == null || buffer.isEndOfStream()) {
         return;
       }
@@ -586,8 +603,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
         queued.clear();
       }
       queued.add(buffer.timeUs);
-      KlippStream s = input.getValue();
-      if (s.prerollStartUs != C.TIME_UNSET && buffer.timeUs + s.offsetToCompositionTimeUs < s.prerollStartUs) {
+      if (preroll) {
         java.util.HashSet<Long> pre = klippPreroll.computeIfAbsent(key, k -> new java.util.HashSet<>());
         if (pre.size() > 4096) {
           pre.clear();

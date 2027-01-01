@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Modified for Klipp: see third_party/media3-exoplayer/KLIPP.md.
 package androidx.media3.exoplayer.source;
 
 import static com.google.common.base.Preconditions.checkNotNull;
@@ -350,6 +351,7 @@ public final class ProgressiveMediaSource extends BaseMediaSource
 
   @GuardedBy("this")
   private MediaItem mediaItem;
+  boolean klippPreview;
 
   @Nullable private Listener listener;
 
@@ -419,7 +421,7 @@ public final class ProgressiveMediaSource extends BaseMediaSource
       dataSource.addTransferListener(transferListener);
     }
     MediaItem.LocalConfiguration localConfiguration = getLocalConfiguration();
-    return new ProgressiveMediaPeriod(
+    ProgressiveMediaPeriod period = new ProgressiveMediaPeriod(
         localConfiguration.uri,
         dataSource,
         progressiveMediaExtractorFactory.createProgressiveMediaExtractor(getPlayerId()),
@@ -436,6 +438,8 @@ public final class ProgressiveMediaSource extends BaseMediaSource
         singleTrackFormat,
         Util.msToUs(localConfiguration.imageDurationMs),
         downloadExecutorSupplier != null ? downloadExecutorSupplier.get() : null);
+    period.klippPreview = klippPreview;
+    return period;
   }
 
   @Override

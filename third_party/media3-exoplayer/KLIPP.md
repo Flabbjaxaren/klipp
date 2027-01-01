@@ -57,3 +57,11 @@ upgrade: take the new version's sources (the `-sources.jar` of the same version)
   blocking on it (see `third_party/media3-effect/KLIPP.md`, 2026-12-28).
 
 The resources (`res/`) and the manifest come from the AAR file of the same version.
+
+- Klipp progressive clip preroll in `source/ProgressiveMediaPeriod.java`, `source/SampleQueue.java`
+  and `source/SampleDataQueue.java`: the 1 ms video lead can put the extractor one full GOP
+  before the cut. For clear AVC with a buffered sync IDR at the first visible sample, bypass
+  only earlier, invisible samples of the same format. Never wait for more data or change timestamps.
+  Only the preview opts in via `source/DefaultMediaSourceFactory.java` and
+  `source/ProgressiveMediaSource.java`. In-band AVC parameter sets in the skipped bytes
+  or a span larger than 2 MiB disable the shortcut.
