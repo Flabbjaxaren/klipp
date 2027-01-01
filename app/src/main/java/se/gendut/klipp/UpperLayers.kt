@@ -598,6 +598,10 @@ private fun LayerVideo(
             TRACE.log("base", "layer=${layer.name} restart idx=$idx ms=$ms base=${clock.baseUs}")
         } else player.seekTo(idx, ms)
     }
+    // the loop below outlives a plan: an edit on another track or a new frame size leaves this layer's segments as they
+    // are, and a restart would drop the HandBack and the recovery mid-play. It reads the newest plan once per frame
+    val syncPlan = remember(plan, planName, handoff) { SyncPlan(plan, planName, handoff) }
+    val latestPlan by androidx.compose.runtime.rememberUpdatedState(syncPlan)
     // Follow the main player. Both play at normal speed from the same starting point, so they don't drift apart
     // (no time stretch). The layer only starts once the main player's position actually begins to advance –
     // otherwise it ends up ahead by the main player's startup delay. The drift is measured continuously (diagnostics view)
@@ -629,10 +633,6 @@ private fun LayerVideo(
         // (frames released since this time (ns) and for this segment count for it)
         var rateFromNs = 0L; var rateSeg = -1
         val hand = HandBack(se.gendut.klipp.engine.Occlusion::mainFrames, se.gendut.klipp.engine.Occlusion::filmedFrames, se.gendut.klipp.engine.Occlusion::showMain, TRACE::log)
-        // the main player's layer (the one the edit point layer covers)
-        val mainLayer = plan.layers.lastOrNull()
-        // the layers above it (see starting)
-        val uppers = if (handoff) plan.layers.dropLast(1) else emptyList()
         var seenSeg = -1
         var seenTexture = 0L
         val clocks = segs.map { sg -> (sg.src as? SegSrc.Media)?.let { LayerClock.SegTime(sg.start, it.srcIn, it.speed, sg.end, sg.cut) } }
@@ -640,9 +640,6 @@ private fun LayerVideo(
         var prerollAt = 0L
         // since when playback runs (frame time ms; 0 = paused)
         var playingSince = 0L
-        // the layers below this one (their clips are hidden while this one covers the frame, see Occlusion)
-        val canvas = se.gendut.klipp.engine.Occlusion.Box(0.0, 0.0, plan.width.toDouble(), plan.height.toDouble())
-        val below = plan.layers.indexOfFirst { it.name == planName }.let { k -> if (k < 0 || handoff) emptyList() else plan.layers.drop(k + 1) }
         // paused and done seeking: sleep until playback starts or the playhead moves (no needless frame loop)
         suspend fun idle() {
             val ph = state.playhead
@@ -692,6 +689,7 @@ private fun LayerVideo(
         try { while (true) {
             val now = withFrameNanos { it } / 1_000_000
             if (itemsFor[0] == null) continue
+            val planned = latestPlan
             if (state.playing) paused.clear()
             // a step from a standing picture, no still over it: the main player is sought once the playhead has rested
             // (PlaybackSync) – the layer with it, not ahead of it (it changed up to 0.1 s before the clip under it, measured)
@@ -765,7 +763,7 @@ private fun LayerVideo(
                 val calm = android.os.SystemClock.uptimeMillis() - androidx.media3.effect.KlippPrecision.lastLateAt >= HANDOFF_CALM_MS
                 // … and no other layer is just starting (a dissolve's second half begins at the edit point – the main
                 // player's film coming back then made three pictures to compute at once while that one got going)
-                val starting = uppers.any { l -> l.segs.any { it.start > t - HANDOFF_STARTING_S && it.start <= t + 0.05 } }
+                val starting = planned.uppers.any { l -> l.segs.any { it.start > t - HANDOFF_STARTING_S && it.start <= t + 0.05 } }
                 if (!hand.plays(i, segs[i].clip?.id, t - segs[i].start, now, calm, starting)) i = -1
             }
             // (in a segment's pre-roll the layer plays unseen)
@@ -836,31 +834,30 @@ private fun LayerVideo(
             if (handoff && se.gendut.klipp.engine.CutTrace.mode != 2 && i >= 0 && !preRolling && hand.readyAt == 0L && state.playing && drawnIndex == i && player.isPlaying) {
                 val sg = segs[i]
                 val ahead = t + se.gendut.klipp.engine.Occlusion.LEAD_S
-                val full = se.gendut.klipp.engine.Occlusion.Box(0.0, 0.0, plan.width.toDouble(), plan.height.toDouble())
                 val shown = shownSize(sg)
-                if (se.gendut.klipp.engine.Occlusion.stable(sg, t, ahead) && coverBox(sg, t, plan, shown, gradeOf)?.contains(full) == true) {
-                    mainLayer?.at(t)?.clip?.id?.let { c -> se.gendut.klipp.engine.Occlusion.hideMain(c); hand.covers(c) }
+                if (se.gendut.klipp.engine.Occlusion.stable(sg, t, ahead) && coverBox(sg, t, planned.plan, shown, gradeOf)?.contains(planned.canvas) == true) {
+                    planned.mainLayer?.at(t)?.clip?.id?.let { c -> se.gendut.klipp.engine.Occlusion.hideMain(c); hand.covers(c) }
                 }
             }
             // covering the whole frame, opaque, while playing: the clips below aren't seen – their film is skipped
             // (marked until LEAD before this one ends, so they are graded again before they show)
-            if (i >= 0 && !preRolling && below.isNotEmpty() && state.playing && drawnIndex == i && player.isPlaying) {
+            if (i >= 0 && !preRolling && planned.below.isNotEmpty() && state.playing && drawnIndex == i && player.isPlaying) {
                 val sg = segs[i]
                 val ahead = t + se.gendut.klipp.engine.Occlusion.LEAD_S
                 val shown = shownSize(sg)
                 // (not one whose blend mode is being tried out: the clip below can be seen at the next press, film and all)
                 val cover = if (sg.clip?.id?.let { it in playback?.planApart.orEmpty() } != true &&
-                    se.gendut.klipp.engine.Occlusion.stable(sg, t, ahead)) coverBox(sg, t, plan, shown, gradeOf) else null
+                    se.gendut.klipp.engine.Occlusion.stable(sg, t, ahead)) coverBox(sg, t, planned.plan, shown, gradeOf) else null
                 if (cover != null) {
                     val nowMs = android.os.SystemClock.uptimeMillis()
-                    for (l in below) {
+                    for (l in planned.below) {
                         val bs = l.at(t) ?: continue
                         val id = bs.clip?.id ?: continue
                         val size = controller.uriOf(bs.src.item)?.let { se.gendut.klipp.engine.Occlusion.Sizes.of(ctx, it) } ?: continue
-                        val inside = se.gendut.klipp.engine.Occlusion.stableBelow(bs, t, ahead, cover.contains(canvas), repeatedIds) &&
-                            clipBox(bs, t, plan, size)?.let { cover.contains(it) } == true
+                        val inside = se.gendut.klipp.engine.Occlusion.stableBelow(bs, t, ahead, cover.contains(planned.canvas), repeatedIds) &&
+                            clipBox(bs, t, planned.plan, size)?.let { cover.contains(it) } == true
                         if (TRACE.on) TRACE.log("cover", "layer=${layer.name} t=${"%.3f".format(t)} shown=${shown.width}x${shown.height} video=${videoSize.width}x${videoSize.height} " +
-                            "cover=$cover below=${bs.clip?.id} size=$size box=${clipBox(bs, t, plan, size)} inside=$inside")
+                            "cover=$cover below=${bs.clip?.id} size=$size box=${clipBox(bs, t, planned.plan, size)} inside=$inside")
                         if (inside) se.gendut.klipp.engine.Occlusion.hide(id, nowMs)
                     }
                 }
@@ -1557,6 +1554,17 @@ private val TRACE = se.gendut.klipp.engine.CutTrace
  * there, the layer showed the frame before (measured on the vivo with frame-coded clips).
  */
 private const val UPPER_ITEM_TAIL_S = 0.2
+
+/** What a layer's sync loop reads from one plan. */
+private class SyncPlan(val plan: LayerPlan, planName: String, handoff: Boolean) {
+    /** The main player's layer (the one the edit point layer covers). */
+    val mainLayer = plan.layers.lastOrNull()
+    /** The layers above it (the edit point layer waits while one of them is just starting). */
+    val uppers = if (handoff) plan.layers.dropLast(1) else emptyList()
+    val canvas = se.gendut.klipp.engine.Occlusion.Box(0.0, 0.0, plan.width.toDouble(), plan.height.toDouble())
+    /** The layers below this one (their clips are hidden while this one covers the frame, see Occlusion). */
+    val below = plan.layers.indexOfFirst { it.name == planName }.let { k -> if (k < 0 || handoff) emptyList() else plan.layers.drop(k + 1) }
+}
 
 /** Turned off for the session when the main player was late during a pre-roll (see HANDOFF_PREROLL_S). */
 internal object Preroll { @Volatile var off = false }

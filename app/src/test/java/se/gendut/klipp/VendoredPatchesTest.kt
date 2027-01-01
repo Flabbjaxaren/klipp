@@ -160,4 +160,15 @@ class VendoredPatchesTest {
             .flatMap { d -> file(d).walkTopDown().filter { it.isFile && "setKlippReplaceWaitingStream(true)" in it.readText() }.map { it.name } }
         assertEquals(listOf("UpperLayers.kt"), users)
     }
+
+    /**
+     * The player gets a turn when a stream's effects are ready (a clip's first frame waited for the next scheduled one):
+     * the renderer's end of it, which needs a whole player to run. The sink's end: KlippInputReadyTest.
+     */
+    @Test fun theRendererWakesThePlayerWhenTheEffectsAreReady() {
+        val path = "third_party/media3-exoplayer/src/main/java/androidx/media3/exoplayer/video/MediaCodecVideoRenderer.java"
+        val renderer = listOf("../$path", path).map(::File).first { it.exists() }.readText()
+        val ready = renderer.substringAfter("public void klippOnInputReady() {", "").substringBefore("@Override")
+        assertTrue("wakes the player", ready.contains("getWakeupListener()") && ready.contains("wakeupListener.onWakeup();"))
+    }
 }

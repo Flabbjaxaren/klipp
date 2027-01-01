@@ -82,13 +82,14 @@ private data class GradeReq(
 )
 
 /**
- * A graded still: the image, its source time, when it was asked for, and what it shows: the clip's grade ([own]), or a
+ * A graded still: the image, its source time, when it was asked for, and what it shows: the clip's grade ([own]) with
+ * the timeline look baked into it ([look]; none while the screen draws that over the whole picture), or a
  * node's key ([key]), of which [file]: a relinked clip keeps its id, its grade and its times. (Not the picture it was
  * graded from: that held the source still – up to a 16 MB deep one, outside [Frames]' budget – for as long as the graded
  * one was kept, and nothing read it.)
  */
 private class GradedStill(val img: ImageBitmap, val at: Double, val near: Boolean, val askedMs: Long,
-                          val own: se.gendut.klipp.engine.ClipGrade?, val key: Boolean, val file: String?,
+                          val own: se.gendut.klipp.engine.ClipGrade?, val look: se.gendut.klipp.engine.Look, val key: Boolean, val file: String?,
                           val sourceWidth: Int, val sourceHeight: Int, val keySample: ImageBitmap?)
 
 /** One draw only. The grade cache never retains the source bitmap. */
@@ -544,6 +545,9 @@ private fun LivePreviewOf(
     // the player's picture from before the drag showed meanwhile.
     val exactCut = atCut != null && !state.scrubbing
     val inspectingOut = edge != null && edge.slot < slotNow
+    // the timeline look as a still has it baked in: none while the screen draws it over the whole composite
+    val onScreen = screenLook && !look.isNeutral && gs?.shownKey == null && android.os.Build.VERSION.SDK_INT >= 33
+    val layerLook = if (onScreen) se.gendut.klipp.engine.Look.NONE else look
     // (not with a still in sight already, a drag's: it has the new grade, and under it is the one before)
     val leaveSurface = surfaceWaits && !playerShowing && state.landing == null && !state.previewCovers && !hasScene[0]
     if (live == null && !state.scrubbing && !state.holdStill && gs?.live == null && gs?.shownKey == null && (!force || leaveSurface) && atCut == null) {
@@ -555,8 +559,11 @@ private fun LivePreviewOf(
         // it is made): a still kept from the grade before is forgotten. Of the same frame, it went over the player's
         // picture at the next rebuild (a finished pre-render swapped in) until the new one was graded – the old log
         // profile for a moment. Only here, with the player in sight: a preview that covers it keeps the old still up
-        // until the next is ready
-        SideEffect { retainedGrades.filter { (id, still) -> still.key || still.own != gs?.pictureGrade(id) }.keys.forEach { retainedGrades.remove(it) } }
+        // until the next is ready. The same for another timeline look, or one moved to or from the screen's effect
+        SideEffect {
+            retainedGrades.filter { (id, still) -> still.key || still.own != gs?.pictureGrade(id) || still.look != layerLook }
+                .keys.forEach { retainedGrades.remove(it) }
+        }
         return
     }
     // Keep the child graphics layer alive too: the recorded scene references it.
@@ -564,7 +571,7 @@ private fun LivePreviewOf(
     // CPU at half resolution. A dedicated thread: only the latest request waits, nothing queues up.
     // Match ProgramStack: the timeline look belongs to the composite. Keep
     // text and the matte outside the effect and leave key inspection alone.
-    val effect = if (screenLook && !look.isNeutral && gs?.shownKey == null && android.os.Build.VERSION.SDK_INT >= 33)
+    val effect = if (onScreen && android.os.Build.VERSION.SDK_INT >= 33)
         remember(look) { se.gendut.klipp.engine.GpuGrade.lookRenderEffect(look).asComposeRenderEffect() } else null
     val composite = if (effect != null) androidx.compose.ui.graphics.rememberGraphicsLayer() else null
     if (gs != null) androidx.compose.runtime.DisposableEffect(gs) { onDispose { gs.stillTimes = emptyMap() } }
@@ -655,7 +662,7 @@ private fun LivePreviewOf(
         if (se.gendut.klipp.engine.Stills.isStillFile(media)) {
             pictures += original.id
             Frames.cachedPicture(media)?.let { hits[original.id] = 0.0 to it }
-            LaunchedEffect(file, fallback, batch, revision) { Frames.loadPicture(ctx, media)?.let { frames[original.id] = 0.0 to it } }
+            LaunchedEffect(original.id, file, fallback, batch, revision) { Frames.loadPicture(ctx, media)?.let { frames[original.id] = 0.0 to it } }
             continue
         }
         // the proxy when there is one: 1080p with dense keyframes = much faster stills while scrubbing
@@ -731,7 +738,6 @@ private fun LivePreviewOf(
             if (deep && !chainFirst) Frames.loadDeep(ctx, uri, sec, if (inspectingOut && hi > lo) lo..hi else null)?.let { frames[c.id] = it }
         }
     }
-    val layerLook = if (effect == null) look else se.gendut.klipp.engine.Look.NONE
     val ungraded = HashSet<Long>()
     for (c in layers) if (c.text == null) {
         val (srcTime, src) = hits[c.id] ?: frames[c.id] ?: continue
@@ -790,7 +796,7 @@ private fun LivePreviewOf(
                         // Keep only the small colour sample needed to re-key these pixels during a drag.
                         val sample = if (r.own?.layer?.key == null) null else
                             LayerAlpha.tryTwice { LayerAlpha.sample(r.src) } ?: return@hinted null
-                        GradedStill(out, r.at, r.near, asked, r.own, r.keyNode != null, r.file, r.src.width, r.src.height, sample)
+                        GradedStill(out, r.at, r.near, asked, r.own, r.look, r.keyNode != null, r.file, r.src.width, r.src.height, sample)
                     } }
                     if (result != null) graded[c.id] = result
                 }

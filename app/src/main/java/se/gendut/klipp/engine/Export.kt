@@ -330,8 +330,12 @@ class FrameRateEffect(
         return if (output === FrameHook.monitor) pending else null
     }
 
+    // The frames passed on only to end their item (Streams.endOnly), by their time out, until the last stage asks.
+    private val endOnly: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    override fun takeEndOnly(ptsUs: Long): Boolean = endOnly.remove(ptsUs)
+
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram =
-        Program(Streams(fps, startsUs, originUs, nominalUs, itemEnds && startsUs.isNotEmpty(), cutAtStart, cutsUs), pick, traceLabel, originUs, timeMap)
+        Program(Streams(fps, startsUs, originUs, nominalUs, itemEnds && startsUs.isNotEmpty(), cutAtStart, cutsUs), pick, traceLabel, originUs, timeMap, endOnly)
 
     /**
      * Frames that aren't needed are handed back at once – as Media3's own frame dropping does: the input texture is
@@ -339,7 +343,7 @@ class FrameRateEffect(
      * holds nothing). The others pass through unchanged (only the timestamp changes).
      */
     private class Program(private val rule: Streams, private val pick: PausedPick?, private val label: String = "", private val originUs: Long = 0L,
-                          private val timeMap: TimeMap.Run? = null) : androidx.media3.effect.PassthroughShaderProgram() {
+                          private val timeMap: TimeMap.Run? = null, private val endOnly: MutableSet<Long>) : androidx.media3.effect.PassthroughShaderProgram() {
         override fun queueInputFrame(gl: androidx.media3.common.GlObjectsProvider, tex: androidx.media3.common.GlTextureInfo, presentationTimeUs: Long) {
             // (the prototype: the time the frame is chosen at – its own unless the run maps; a prototype run's frame without
             // its mapping makes the run invalid, and none of its frames is passed on from then: handed back as dropped)
@@ -366,6 +370,8 @@ class FrameRateEffect(
                 inputListener.onReadyToAcceptInputFrame()
                 return
             }
+            // (a paused seek's pick shows the frame it chose, whatever the rule calls it)
+            if (rule.endOnly && (pick == null || !pick.active)) endOnly.add(out)
             super.queueInputFrame(gl, tex, out)
         }
 
@@ -376,6 +382,7 @@ class FrameRateEffect(
 
         override fun flush() {
             rule.reset()
+            endOnly.clear()
             pick?.onFlush()
             // (the prototype: every frame queued before the flush is dropped by it – their entries go, a new generation)
             timeMap?.takeIf { it.prototype }?.let { m -> m.onChainFlush(); if (TauTrace.on) TauTrace.log("map ${m.label}#${m.id} flush rule") }
@@ -405,7 +412,14 @@ class FrameRateEffect(
         private var prevIn = Long.MIN_VALUE
         private var lastOut = Long.MIN_VALUE
 
-        fun reset() { sampler.reset(); seg = Int.MIN_VALUE; prevIn = Long.MIN_VALUE; lastOut = Long.MIN_VALUE }
+        /**
+         * The last frame given a time is there for Media3's end of item only: the rule shows it on no slot (the export
+         * drops it), and its time lies within the read-ahead of the next item's start, whose first frame has the slot.
+         */
+        var endOnly = false
+            private set
+
+        fun reset() { sampler.reset(); seg = Int.MIN_VALUE; prevIn = Long.MIN_VALUE; lastOut = Long.MIN_VALUE; endOnly = false }
 
         /** [TauTrace]: the segment the last frame was counted in (−1 before the first start), its start (µs), and its slot. */
         val segForTrace: Int get() = seg
@@ -434,6 +448,7 @@ class FrameRateEffect(
             val end = if (i + 1 < startsUs.size) startsUs[i + 1] else Long.MAX_VALUE
             val out = sampler.next(cUs + originUs)?.let { it - originUs }
             val at = if (itemEnds && step > 0 && FrameGrid.nearEnd(tUs, end, step)) FrameGrid.lastFrameAt(tUs, out, end, lastOut, grid.stepUs, originUs) else out
+            endOnly = out == null && at != null && at >= end - FrameGrid.LEAD_US
             if (at != null) lastOut = at
             return at
         }

@@ -1059,6 +1059,80 @@ class PlaybackCoverageProgramTest {
         assertFalse(p.wantsPlayback)
     }
 
+    private val pausedSec get() = org.robolectric.util.ReflectionHelpers.getField<Double?>(p, "pausedSec")
+
+    /** At 25 fps the pick for 1.44 s leaves the player in its pre-roll, at 1319 ms. */
+    private fun pickInPreRoll() {
+        assertNull(p.update(film, uriOf, 1.0))
+        p.seek(1.44)
+        assertEquals(1319L, p.player.currentPosition)
+        assertEquals(1.44, pausedSec!!, 0.0)
+    }
+
+    @Test fun pausedRetriesKeepThePlayheadInsteadOfThePickPreRoll() {
+        pickInPreRoll()
+        repeat(3) {
+            val old = p.player
+            fail(PlaybackException.ERROR_CODE_TIMEOUT)
+            deliver("pendingReload")
+            assertNotSame(old, p.player)
+            assertEquals(1.44, pausedSec!!, 0.0)
+            assertEquals(1319L, p.player.currentPosition)
+            assertFalse(p.wantsPlayback)
+            p.onStableProgress()
+        }
+        assertTrue(errors.isEmpty())
+    }
+
+    /** An error inside setComposition: update() has cleared the pick and asks for it again only after the error. */
+    private fun failDuringSwap() {
+        pickInPreRoll()
+        org.robolectric.util.ReflectionHelpers.setField(p, "pausedSec", null)
+        fail(PlaybackException.ERROR_CODE_TIMEOUT)
+    }
+
+    @Test fun errorDuringASwapReloadsAtThePickAskedForAfterIt() {
+        failDuringSwap()
+        val old = p.player
+        p.seek(1.44, moves = false)
+        deliver("pendingReload")
+        assertNotSame(old, p.player)
+        assertEquals(1.44, pausedSec!!, 0.0)
+        assertEquals(1319L, p.player.currentPosition)
+        assertFalse(p.wantsPlayback)
+    }
+
+    @Test fun aNewerPausedSeekBeforeTheRetryWins() {
+        failDuringSwap()
+        p.seek(1.44, moves = false)
+        p.seek(3.0)
+        deliver("pendingReload")
+        assertEquals(3.0, pausedSec!!, 0.0)
+    }
+
+    @Test fun pausedRetryWithoutAPickKeepsThePlayersPosition() {
+        pickInPreRoll()
+        deliver("pickTimeout")
+        assertNull(pausedSec)
+        assertEquals(1440L, p.player.currentPosition)
+        fail(PlaybackException.ERROR_CODE_TIMEOUT)
+        deliver("pendingReload")
+        assertEquals(1.44, pausedSec!!, 0.0)
+    }
+
+    @Test fun retryWhilePlayingKeepsThePlayersPosition() {
+        assertNull(p.update(film, uriOf, 1.0))
+        listener.onRenderedFirstFrame()
+        assertNull(p.start(1.0))
+        p.player.seekTo(1319)
+        // a playhead left over from a pause must not win over where playback is
+        org.robolectric.util.ReflectionHelpers.setField(p, "pausedSec", 1.44)
+        fail(PlaybackException.ERROR_CODE_TIMEOUT)
+        deliver("pendingReload")
+        assertEquals(1319L, p.player.currentPosition)
+        assertTrue(p.wantsPlayback)
+    }
+
     @Test fun retryPreservesARequestedStartUntilTheReplacementGetsAFrame() {
         waitingToPlay()
         val old = listener

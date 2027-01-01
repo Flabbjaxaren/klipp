@@ -120,6 +120,14 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   /** Klipp: matrices set for the next stream while frames of the old one wait (applied after them). */
   @Nullable private List<GlMatrixTransformation> klippPendingMatrices;
   @Nullable private List<RgbMatrix> klippPendingRgb;
+  /**
+   * Klipp: the frames of {@link #availableFrames} that only end their item. Their textures are already handed back; the
+   * entry stays so that every announced frame is still released once, in order and at its time.
+   */
+  private final java.util.Set<TimedGlTextureInfo> klippEndOnly =
+      java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+  /** Klipp: a frame with a picture has come since the last flush or new surface (only then may an end frame go undrawn). */
+  private boolean klippHasPicture;
   private final TexturePool outputTexturePool;
   private final LongArrayQueue outputTextureTimestamps; // Synchronized with outputTexturePool.
   private final LongArrayQueue syncObjects;
@@ -243,8 +251,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     if (availableFrames.isEmpty()) {
       checkNotNull(listener).onInputStreamProcessed();
       isInputStreamEndedWithPendingAvailableFrames = false;
-    } else if (checkNotNull(listener).klippReleaseEarly()) {
-      // Klipp: the frames wait for their release, the next stream's effects are set up meanwhile
+    } else if (klippPendingMatrices == null && checkNotNull(listener).klippReleaseEarly()) {
+      // Klipp: the frames wait for their release, the next stream's effects are set up meanwhile. Not while this
+      // stream's own matrices still wait for the one before it (a very short clip): the next stream's would replace
+      // them, and this stream's frames would be drawn without them.
       checkState(!renderFramesAutomatically);
       klippOldFrames = availableFrames.size();
       isInputStreamEndedWithPendingAvailableFrames = false;
@@ -302,8 +312,19 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
             /* renderTimeNs= */ presentationTimeUs * 1000,
             inputListener);
       } else {
-        availableFrames.add(new TimedGlTextureInfo(inputTexture, presentationTimeUs));
+        TimedGlTextureInfo frame = new TimedGlTextureInfo(inputTexture, presentationTimeUs);
+        boolean endOnly = klippTakeEndOnly(presentationTimeUs);
+        availableFrames.add(frame);
         klippFrom.add(inputListener);
+        if (endOnly) {
+          // Klipp: held until its release, its texture kept the item's end – and the next item's effects – waiting
+          klippEndOnly.add(frame);
+          KlippPrecision.composite("fsw end-only queued pts=" + presentationTimeUs);
+          inputListener.onInputFrameProcessed(inputTexture);
+        } else if (outputSurfaceInfo != null) {
+          // (without a surface nothing is drawn: the next surface starts without a picture)
+          klippHasPicture = true;
+        }
         if (isWaitingForRedrawFrame()) {
           if (presentationTimeUs == redrawFramePresentationTimeUs) {
             redrawFramePresentationTimeUs = C.TIME_UNSET;
@@ -319,6 +340,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
                 inputListener);
             availableFrames.clear();
             klippFrom.clear();
+            klippEndOnly.clear();
           } else {
             // Skip other frames when waiting for the replay frame to arrive, so that the producer
             // can continue processing, but keep it in the availableFrames for the player to call
@@ -351,6 +373,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     // Drops all frames that aren't rendered yet.
     availableFrames.clear();
     klippFrom.clear();
+    klippEndOnly.clear();
+    klippHasPicture = false;
     isInputStreamEndedWithPendingAvailableFrames = false;
     if (klippOldFrames > 0) {
       klippOldDone();
@@ -435,11 +459,32 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       klippPendingRgb = new ArrayList<>(rgbMatrices);
       return;
     }
+    if (klippKeepsEmptyMatrices(matrixTransformations, rgbMatrices)) {
+      return;
+    }
     this.matrixTransformations.clear();
     this.matrixTransformations.addAll(matrixTransformations);
     this.rgbMatrices.clear();
     this.rgbMatrices.addAll(rgbMatrices);
     matrixTransformationsChanged = true;
+  }
+
+  /**
+   * Klipp: playback to a screen had no final matrices and gets none: the shader stays valid. It was deleted and built
+   * again in the first frame drawn after every clip change. A change already noted stays noted (the flag isn't touched),
+   * and size and surface changes have flags of their own. Encoders and texture output rebuild as before.
+   */
+  private boolean klippKeepsEmptyMatrices(
+      List<GlMatrixTransformation> newMatrices, List<RgbMatrix> newRgb) {
+    return textureOutputListener == null
+        && !renderFramesAutomatically
+        && outputSurfaceInfo != null
+        && !outputSurfaceInfo.isEncoderInputSurface
+        && klippPendingMatrices == null
+        && matrixTransformations.isEmpty()
+        && rgbMatrices.isEmpty()
+        && newMatrices.isEmpty()
+        && newRgb.isEmpty();
   }
 
   public void renderOutputFrame(GlObjectsProvider glObjectsProvider, long renderTimeNs) {
@@ -457,12 +502,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
     TimedGlTextureInfo oldestAvailableFrame = availableFrames.remove();
     InputListener from = klippFrom.remove();
-    renderFrame(
-        glObjectsProvider,
-        oldestAvailableFrame.glTextureInfo,
-        oldestAvailableFrame.presentationTimeUs,
-        renderTimeNs,
-        from);
+    if (klippEndOnly.remove(oldestAvailableFrame)) {
+      // Klipp: no swap – it filled the surface's queue, and the GL thread waited there with the next item's first frame
+      KlippPrecision.composite("fsw end-only released pts=" + oldestAvailableFrame.presentationTimeUs);
+      checkNotNull(listener).onFrameRendered(oldestAvailableFrame.presentationTimeUs);
+    } else {
+      renderFrame(
+          glObjectsProvider,
+          oldestAvailableFrame.glTextureInfo,
+          oldestAvailableFrame.presentationTimeUs,
+          renderTimeNs,
+          from);
+    }
     klippOldFrameLeft();
     if (isInputStreamEndedWithPendingAvailableFrames) {
       KlippPrecision.composite("fsw rendered left=" + availableFrames.size());
@@ -493,7 +544,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     this.redrawFramePresentationTimeUs = redrawFramePresentationTimeUs;
     while (!availableFrames.isEmpty()) {
       TimedGlTextureInfo availableFrame = availableFrames.remove();
-      klippFrom.remove().onInputFrameProcessed(availableFrame.glTextureInfo);
+      InputListener from = klippFrom.remove();
+      if (!klippEndOnly.remove(availableFrame)) { // Klipp: an end frame's texture has already gone back
+        from.onInputFrameProcessed(availableFrame.glTextureInfo);
+      }
     }
     if (klippOldFrames > 0) {
       klippOldDone();
@@ -520,6 +574,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       // to dequeue a new buffer from the released BufferQueue. This probably
       // happens when the previously queued back buffer is ready for display.
       destroyOutputEglSurface();
+      klippHasPicture = false;
     }
     outputSurfaceInfoChanged =
         this.outputSurfaceInfo == null
@@ -563,8 +618,23 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     } catch (VideoFrameProcessingException e) {
       videoFrameProcessorListenerExecutor.execute(() -> videoFrameProcessorListener.onError(e));
     } finally {
+      // Klipp: also when its release failed – a later clip change no longer replaces a deleted program
+      defaultShaderProgram = null;
       this.outputEglSurface = null;
     }
+  }
+
+  /**
+   * Klipp: whether the frame just queued may go undrawn: its rule says it only ends its item, and nothing waits for a
+   * picture – not a seek (its first frame, or a receipt), not a redraw, not a new surface.
+   */
+  private boolean klippTakeEndOnly(long presentationTimeUs) {
+    return frameOwner != null
+        && frameOwner.takeEndOnly(presentationTimeUs)
+        && klippHasPicture
+        && outputSurfaceInfo != null
+        && !isWaitingForRedrawFrame()
+        && frameOwner.receiptFor(outputSurfaceInfo.surface) == null;
   }
 
   private boolean isWaitingForRedrawFrame() {

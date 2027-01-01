@@ -294,6 +294,33 @@ class FrameGridTest {
         assertTrue(outs.last() >= src.last() && outs.last() < end)
     }
 
+    @Test fun onlyFramesTheExportDropsAreMarkedAsEndOfItemOnly() {
+        // measured on the phones (M1): 30 fps to a cut on the grid (2.0 s), 120 fps to one between two slots (2.781 s)
+        val edges = longArrayOf(1_360_000L, 2_000_000L, 2_781_002L)
+        val ins = (0 until 20).map { 1_361_000L + Math.round(it * 1e6 / 30) } +
+            (0 until 94).map { 2_001_000L + Math.round(it * 1e6 / 120) } +
+            (0 until 6).map { 2_794_333L + Math.round(it * 1e6 / 30) }
+        val play = FrameRateEffect.Streams(25.0, edges)
+        val export = FrameRateEffect.Streams(25.0, edges, itemEnds = false)
+        val ends = ArrayList<Long>(); val shown = ArrayList<Long>(); val exported = ArrayList<Long>()
+        for (t in ins) {
+            play.next(t)?.let { if (play.endOnly) ends += it else shown += Math.round(it / 40_000.0) }
+            export.next(t)?.let { exported += Math.round(it / 40_000.0) }
+            assertEquals("the export has none", false, export.endOnly)
+        }
+        assertEquals(listOf(1_999_998L, 2_781_000L, 2_781_001L), ends)
+        // every slot the export fills is still shown, by the same number of frames
+        assertEquals(exported, shown)
+        // a last frame with a slot of its own (9.4412 s, a little after its slot) is no end frame
+        val own = FrameRateEffect.Streams(25.0, longArrayOf(9_480_000L))
+        own.next(9_401_000L)
+        assertEquals(9_441_200L, own.next(9_441_200L))
+        assertEquals(false, own.endOnly)
+        // a seek forgets it
+        play.reset()
+        assertEquals(false, play.endOnly)
+    }
+
     @Test fun aChunkStartingBetweenSlotsKeepsTheTimelinesGrid() {
         // a 60 fps timeline whose cut lies at 6.56 s (made at 25 fps): the chunk [6.56, 6.8333) is rendered with its
         // composition starting there – its frames must sit on the timeline's slots (6.5667 …), one per slot, not on a grid

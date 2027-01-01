@@ -56,6 +56,15 @@ upgrade: take the new version's sources (the `-sources.jar` of the same version)
   video graph and keep the wrapper's other settings. The layer players use it to replace a waiting stream instead of
   blocking on it (see `third_party/media3-effect/KLIPP.md`, 2026-12-28).
 
+- `PlaybackVideoGraphWrapper.java`, `MediaCodecVideoRenderer.java`, new `KlippInputReadyListener.java` (package-private):
+  the player gets a turn as soon as a stream's effects are configured (2027-01-01). Until then the graph takes no frames,
+  and nothing told the player when the GL thread was done: a clip's first frame waited 6–9 ms for the next scheduled
+  turn. It uses Media3's own `VideoGraph.setOnInputSurfaceReadyListener` (one call per registered stream), posts to the
+  playback thread and wakes the renderer. It is a signal of its own, not `onFrameAvailableForRendering`: no frame exists
+  yet. Dropped after a release and during a flush. If two streams are registered so close that the call comes early, the
+  player finds the graph closed and tries again at its next turn, as before. The renderers of stills are unchanged.
+  Guarded by `KlippInputReadyTest` and `VendoredPatchesTest`.
+
 The resources (`res/`) and the manifest come from the AAR file of the same version.
 
 - Klipp progressive clip preroll in `source/ProgressiveMediaPeriod.java`, `source/SampleQueue.java`

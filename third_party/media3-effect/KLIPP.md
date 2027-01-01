@@ -205,6 +205,37 @@ layer players turn it on (`LayerVideoRenderer`, through `MediaCodecVideoRenderer
 pre-rendering and the main player configure every stream in order, as before. Guarded by `WaitingStreamTest` (on a
 device) and `VendoredPatchesTest`.
 
+## Frames that only end their item are not drawn (2027-01-01)
+
+`FinalShaderProgramWrapper.java`, `KlippPrecision.FrameOwner.takeEndOnly` (default: false): playback keeps an item's last
+decoded frames for Media3's end of item even when no slot is left for them (1–2 µs before the cut; the export drops them).
+They were drawn and swapped like any other. Two of them for the same refresh filled the surface's queue and the GL thread
+stood in `eglSwapBuffers` for up to about 30 ms, and the first one's texture, held until its release, kept the end of the
+stream – and so the next clip's effects – waiting. Such a frame is still announced and released in its turn, but its
+texture goes back when it arrives and nothing is swapped: the picture before it stays, as in the export. It is drawn as
+before when it is the first frame after a flush or on a new surface, while a receipt is awaited, and in a redraw. Texture
+output and encoders are not touched. Guarded by `KlippEndFrameTest` and `FrameGridTest`.
+
+A stream doesn't count as processed early while its own final matrices still wait for the frames of the stream before it
+(`klippPendingMatrices`; a clip so short that two stream ends overlap): the third stream's matrices replaced them. It then
+ends with its last frame, as in Media3. Klipp's playback chain ends in an effect of its own and has no final matrices, so
+its timing is the same. Guarded by `KlippEndFrameTest`.
+
+A frame that comes while there is no output surface doesn't count as a picture (`klippHasPicture`), so an end frame on
+the surface that follows is drawn. All of this state is used on the GL thread only. Guarded by `KlippEndFrameTest`.
+
+## The last shader is kept when there are no final matrices (2027-01-01)
+
+`FinalShaderProgramWrapper.java` (`klippKeepsEmptyMatrices`): every new set of effects marked the last stage's matrices as
+changed, also from none to none (Klipp's playback chain). The next frame drawn – the old clip's last one if it still
+waited, otherwise the new clip's first – then deleted the shader and built the same one again on the GL thread. In a
+Samsung trace those frames took 6–18 ms from release to swap against about 2–5 ms for most others; how much of that is
+the rebuild is not measured by itself. Now none to none changes nothing. A change already noted stays noted, waiting
+matrices are still applied, and a new size, rotation or surface rebuilds as before. Only manual rendering to a screen:
+encoders (also those with manual rendering, `VideoSampleExporter`), automatic rendering and texture output are as
+before, and so are matrices that are not empty, even equal ones. If releasing the shader fails when the surface goes
+away, the reference is dropped too: the next clip change would no longer replace it. Guarded by `KlippEndFrameTest`.
+
 ## EGL failures at the output surface are logged (2026-12-28)
 
 `FinalShaderProgramWrapper.java` (`klippLogEglFailure`): Media3 ignores the results of `eglPresentationTimeANDROID` and

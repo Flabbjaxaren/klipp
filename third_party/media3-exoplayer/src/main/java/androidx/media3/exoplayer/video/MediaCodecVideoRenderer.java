@@ -1001,10 +1001,18 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer
   @RequiresNonNull("videoSink")
   private void configureVideoSink() {
     videoSink.setListener(
-        new VideoSink.Listener() {
+        new KlippInputReadyListener() {
 
           @Override
           public void onFrameAvailableForRendering() {
+            @Nullable WakeupListener wakeupListener = getWakeupListener();
+            if (wakeupListener != null) {
+              wakeupListener.onWakeup();
+            }
+          }
+
+          @Override
+          public void klippOnInputReady() {
             @Nullable WakeupListener wakeupListener = getWakeupListener();
             if (wakeupListener != null) {
               wakeupListener.onWakeup();

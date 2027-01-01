@@ -1198,6 +1198,25 @@ public final class PlaybackVideoGraphWrapper implements VideoGraph.Listener {
               adjustedInputFormat,
               videoEffects,
               /* offsetToAddUs= */ 0);
+      // Klipp: no frame is taken until the GL thread has configured the stream. Nothing told the player when it was
+      // done, so the first frame of a clip waited for the player's next turn (up to 10 ms). One call per stream, from
+      // the GL thread, or at once if the stream is configured already.
+      HandlerWrapper playbackHandler = checkNotNull(handler);
+      checkNotNull(videoGraph)
+          .setOnInputSurfaceReadyListener(
+              inputIndex, () -> playbackHandler.post(this::klippInputReady));
+    }
+
+    /** Klipp: on the playback thread. Carries no frame and no time: a stale call only costs one turn of the player. */
+    private void klippInputReady() {
+      if (state != STATE_INITIALIZED || pendingFlushCount > 0) {
+        // Released, or configured by a flush: the seek behind the flush gives the player its turn
+        return;
+      }
+      VideoSink.Listener currentListener = listener;
+      if (currentListener instanceof KlippInputReadyListener) {
+        listenerExecutor.execute(((KlippInputReadyListener) currentListener)::klippOnInputReady);
+      }
     }
   }
 

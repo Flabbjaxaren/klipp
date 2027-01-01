@@ -1,8 +1,11 @@
 package se.gendut.klipp
 
 import android.opengl.GLES20
+import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.effect.BaseGlShaderProgram
+import androidx.media3.effect.DefaultGlObjectsProvider
+import androidx.media3.effect.GlShaderProgram
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -83,6 +86,69 @@ class K90MonitorProbeTest {
         assertEquals("KPRB", String(ByteArray(4).also { b.get(it) }))
         val head = listOf(b.getInt().toLong(), b.getInt().toLong(), b.getInt().toLong(), b.getLong())
         return head to ByteArray(b.remaining()).also { b.get(it) }
+    }
+
+    /** What the stages on both sides of [p] see: textures handed back and on, and how often a new frame is asked for. */
+    private class Sides(p: BaseGlShaderProgram) {
+        val back = mutableListOf<Int>(); val on = mutableListOf<Pair<Int, Long>>()
+        var asked = 0; var flushed = 0
+        init {
+            p.setInputListener(object : GlShaderProgram.InputListener {
+                override fun onReadyToAcceptInputFrame() { asked++ }
+                override fun onInputFrameProcessed(inputTexture: GlTextureInfo) { back += inputTexture.texId }
+                override fun onFlush() { flushed++ }
+            })
+            p.setOutputListener(object : GlShaderProgram.OutputListener {
+                override fun onOutputFrameAvailable(outputTexture: GlTextureInfo, presentationTimeUs: Long) { on += outputTexture.texId to presentationTimeUs }
+            })
+        }
+    }
+
+    private fun tex(id: Int) = GlTextureInfo(id, -1, -1, 4, 2)
+
+    /** Not armed: no shader is made and nothing is drawn (either would leave the error here), the texture itself goes on. */
+    @Test fun anUnarmedProbePassesTheTextureItselfOn() {
+        val p = FrameProbe.Effect().toGlShaderProgram(ctx, false) as BaseGlShaderProgram
+        val s = Sides(p)
+        val gl = DefaultGlObjectsProvider()
+        K90MonitorGlShadow.failing = "draw"
+        p.queueInputFrame(gl, tex(7), 1000)
+        assertEquals(listOf(7 to 1000L), s.on)
+        assertEquals("held until the next stage is done with it", emptyList<Int>(), s.back)
+        assertEquals(1, s.asked)
+        // (armed and read out while the frame is under way: it still goes back)
+        FrameProbe.arm()
+        p.releaseOutputFrame(tex(7))
+        assertEquals(listOf(7), s.back)
+        assertEquals(2, s.asked)
+        assertNull(FrameProbe.save(dir, "under-way"))
+        p.queueInputFrame(gl, tex(8), 2000)
+        assertEquals(listOf(7 to 1000L, 8 to 2000L), s.on)
+        K90MonitorGlShadow.failing = "delete"
+        p.release() // (no shader was made: none to delete)
+        assertEquals(0, FrameProbe.frames)
+    }
+
+    @Test fun aFlushAndAReleaseLoseNoTextureOfAnUnarmedProbe() {
+        val p = FrameProbe.Effect().toGlShaderProgram(ctx, false) as BaseGlShaderProgram
+        val s = Sides(p)
+        val gl = DefaultGlObjectsProvider()
+        p.queueInputFrame(gl, tex(7), 1000)
+        p.flush()
+        assertEquals(1, s.flushed)
+        assertEquals("one new frame is asked for", 2, s.asked)
+        p.releaseOutputFrame(tex(7))
+        assertEquals("a frame from before the flush is nobody's", emptyList<Int>(), s.back)
+        assertEquals(2, s.asked)
+        // an old clip's effects are released while the last stage still holds its frame
+        p.queueInputFrame(gl, tex(8), 2000)
+        p.release()
+        p.releaseOutputFrame(tex(8))
+        assertEquals(listOf(8), s.back)
+        // a frame that comes after the release goes straight back
+        p.queueInputFrame(gl, tex(9), 3000)
+        assertEquals(listOf(8, 9), s.back)
+        assertEquals(listOf(7 to 1000L, 8 to 2000L), s.on)
     }
 
     @Test fun onlyAnArmedProbeKeepsAFrame() {

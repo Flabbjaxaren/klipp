@@ -2,6 +2,8 @@ package se.gendut.klipp.engine
 
 import android.content.Context
 import android.opengl.GLES20
+import androidx.media3.common.GlObjectsProvider
+import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
@@ -17,6 +19,9 @@ import java.nio.ByteOrder
  * Test builds only (TEST_HOOKS): the player's output frame as the chain hands it on – after every effect, before the
  * screen's scaling (Media3's last pass to the surface). The last frame drawn while armed is kept as read from the GPU
  * (floats from a half-float target, bytes from an 8-bit one), with its size and time; [save] writes it to a file.
+ *
+ * Not armed it costs the chain nothing to speak of: frames go through as they are, with no shader, texture or copy, so a
+ * test build's timing is close to the release build's. It can be armed at any time, also long after the player was made.
  */
 object FrameProbe {
     @Volatile var armed = false
@@ -48,16 +53,53 @@ object FrameProbe {
         override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(useHdr)
     }
 
+    /**
+     * Armed: every frame is copied and read back. Not armed: the frame's own texture is passed on and goes back to the
+     * stage before when it is released, as in Media3's PassthroughShaderProgram. Which of the two is settled per frame.
+     * Both hold one frame at a time, so a frame under way when the probe is armed or read out still goes back its own way.
+     */
     private class Program(useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
-        private val program = GlProgram(TetraShaders.VERTEX, COPY).apply {
-            setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
-        }
+        /** Made with the first armed frame (by [configure], which only the copying path calls). */
+        private var program: GlProgram? = null
         private var w = 0; private var h = 0
+        /** The texture passed on and not yet released. Kept in [release]: the last stage can still hold an old clip's frame. */
+        private var passed: GlTextureInfo? = null
+        private var released = false
 
-        override fun configure(inputWidth: Int, inputHeight: Int): Size { w = inputWidth; h = inputHeight; return Size(inputWidth, inputHeight) }
+        override fun queueInputFrame(glObjectsProvider: GlObjectsProvider, inputTexture: GlTextureInfo, presentationTimeUs: Long) {
+            // (after the release the base class hands the frame back undrawn)
+            if (armed || released) { super.queueInputFrame(glObjectsProvider, inputTexture, presentationTimeUs); return }
+            passed = inputTexture
+            outputListener.onOutputFrameAvailable(inputTexture, presentationTimeUs)
+        }
+
+        override fun releaseOutputFrame(outputTexture: GlTextureInfo) {
+            if (passed?.texId != outputTexture.texId) { super.releaseOutputFrame(outputTexture); return }
+            passed = null
+            inputListener.onInputFrameProcessed(outputTexture)
+            inputListener.onReadyToAcceptInputFrame()
+        }
+
+        override fun flush() {
+            passed = null
+            super.flush()
+        }
+
+        override fun configure(inputWidth: Int, inputHeight: Int): Size {
+            if (program == null) program = try {
+                GlProgram(TetraShaders.VERTEX, COPY).apply {
+                    setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+                }
+            } catch (e: GlUtil.GlException) {
+                throw VideoFrameProcessingException(e)
+            }
+            w = inputWidth; h = inputHeight
+            return Size(inputWidth, inputHeight)
+        }
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
             try {
+                val program = checkNotNull(program)
                 program.use()
                 program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
                 program.bindAttributesAndUniforms()
@@ -82,8 +124,9 @@ object FrameProbe {
         }
 
         override fun release() {
+            released = true
             super.release()
-            try { program.delete() } catch (e: Exception) { throw VideoFrameProcessingException(e) }
+            try { program?.delete() } catch (e: Exception) { throw VideoFrameProcessingException(e) }
         }
     }
 

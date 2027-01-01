@@ -87,6 +87,14 @@ public final class KlippPrecision {
    */
   public interface FrameOwner {
     @androidx.annotation.Nullable FrameReceipt receiptFor(android.view.Surface output);
+
+    /**
+     * Whether the frame at [ptsUs] only ends its item for Media3 and has no slot of its own (asked once per frame, on
+     * the GL thread): the monitor's last stage counts it without drawing it.
+     */
+    default boolean takeEndOnly(long ptsUs) {
+      return false;
+    }
   }
 
   public interface FrameReceipt {
