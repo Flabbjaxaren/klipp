@@ -53,8 +53,9 @@ object AudioStreams {
      * or a late stream's – plays silence instead of a clip end the stand-in doesn't reach), and named by the file's size
      * and change time (a file replaced under the same address gets its own).
      * 5: the first stream decoded by the player's reading (Media3's extractor), the times the player plays the file by.
+     * 6: a reading that stops early fails (a stand-in made before could be silent from where its reading stopped).
      */
-    const val VERSION = 5
+    const val VERSION = 6
 
     /** Increments when a stand-in is ready (playback is then rebuilt). */
     var revision by mutableIntStateOf(0)
@@ -924,6 +925,9 @@ object AudioStreams {
     /** Space left over after a stand-in. */
     private const val SPARE = 64L * 1_000_000
 
+    /** How far short of its sound track's length a stand-in's reading may end (beyond: an error). */
+    private const val EARLY_END_US = 500_000L
+
     /** Whether the phone has any decoder for [mime] (one that is only busy is another matter: trying again helps). */
     private fun hasDecoder(mime: String): Boolean = runCatching {
         android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
@@ -967,6 +971,8 @@ object AudioStreams {
             val feed = CodecInput(codec)
             var inDone = false
             var idle = 0
+            // where the decoded sound reached (µs) - a reading that stops early is an error, not silence
+            var reachedUs = 0L
             RandomAccessFile(out, "rw").use { raf ->
                 raf.setLength(0)
                 raf.write(ByteArray(44))
@@ -1008,12 +1014,20 @@ object AudioStreams {
                             s
                         } else ByteArray(info.size).also { ob.get(it) }
                         placer.put(info.presentationTimeUs, rate, 2 * channels, pcm)
+                        reachedUs = maxOf(reachedUs, info.presentationTimeUs + pcm.size / (2L * channels) * 1_000_000L / rate)
                         if (fileUs > 0) { val pct = (info.presentationTimeUs * 100 / fileUs).toInt().coerceIn(0, 99); if (pct != lastPct) { lastPct = pct; onProgress(pct) } }
                     }
                     codec.releaseOutputBuffer(o, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                 }
                 if (idle >= 1000) error("the decoder stopped")
+                // the file's reading ended well before its sound track does (a 6 GB 4K APV file's extractor
+                // once gave up at 14.5 s of 26 s): the padding below made the rest silent and the stand-in was taken as
+                // whole - the export's sound stopped there (the preview's other stand-in was fine). Failed instead: the
+                // stand-in is made again (the export tries once more) or the export says so
+                val trackUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+                if (trackUs > 0 && reachedUs < trackUs - EARLY_END_US)
+                    throw java.io.IOException("the file's sound stopped being read at %.1f s of %.1f s".format(java.util.Locale.ROOT, reachedUs / 1e6, trackUs / 1e6))
                 placer.padTo(Math.floorDiv(fileUs * rate + 999_999L, 1_000_000L).coerceAtMost(PcmPlacer.MAX_DATA / (2 * channels)), 2 * channels)
                 os.flush()
                 val h = placer.header(rate, channels)

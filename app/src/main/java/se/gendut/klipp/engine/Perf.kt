@@ -106,12 +106,50 @@ object Perf {
      */
     const val MAX_BUFFER_BYTES = 32 * 1024 * 1024
 
-    /** Buffer for the source monitor and Transformer (export, proxy, node cache): at least 0.5 s, then at most [MAX_BUFFER_BYTES]. */
-    fun boundedLoadControl(): LoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(/* min */ 500, /* max */ 4_000, /* for start */ 250, /* after rebuffer */ 500)
-        .setTargetBufferBytes(MAX_BUFFER_BYTES)
-        .setPrioritizeTimeOverSizeThresholds(true)
-        .build()
+    /** Buffer for the source monitor and Transformer (export, proxy, node cache): at least 0.5 s, then at most [MAX_BUFFER_BYTES] - see [ExportLoadControl]. */
+    fun boundedLoadControl(): LoadControl = ExportLoadControl()
+
+    /**
+     * [boundedLoadControl] with a guard for several 4K APV streams at once. Its 0.5 s minimum is always read,
+     * whatever it weighs: APV at ~1.7 Gbit/s is ~110 MB per half second, and an export with four picture sequences (a
+     * split screen over a clip) queued ~440 MB within seconds of starting - the 512 MB Java heap ran out
+     * (OutOfMemoryError on ExoPlayer:Playback). A reader of pictures only (no sound on its track selection) stops at
+     * [EXPORT_PICTURE_BYTES] once it holds [EXPORT_FLOOR_US] (more than it needs to start: [EXPORT_START_MS]); any reader
+     * stops there while the Java heap is three quarters full. A reader with sound keeps Media3's rule (the camera's MP4
+     * has its sound after a second of video: stopped by bytes it locked up, see [MAX_BUFFER_BYTES]).
+     */
+    private class ExportLoadControl(private val queue: DefaultAllocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)) :
+        DefaultLoadControl(queue, /* min */ 500, 500, /* max */ 4_000, 4_000, /* for start */ EXPORT_START_MS, EXPORT_START_MS,
+            /* after rebuffer */ 500, 500, MAX_BUFFER_BYTES, true, true, 0, false) {
+        private val picturesOnly = java.util.concurrent.ConcurrentHashMap<androidx.media3.exoplayer.analytics.PlayerId, Boolean>()
+
+        override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+            val base = super.shouldContinueLoading(parameters)
+            if (!base || parameters.bufferedDurationUs < EXPORT_FLOOR_US) return base
+            val mine = runCatching { getAllocator(parameters.playerId).totalBytesAllocated }.getOrDefault(queue.totalBytesAllocated)
+            val rt = Runtime.getRuntime(); val heap = rt.totalMemory() - rt.freeMemory()
+            if (heap > rt.maxMemory() / 4 * 3) return false
+            return !(picturesOnly[parameters.playerId] == true && mine >= EXPORT_PICTURE_BYTES)
+        }
+
+        override fun onTracksSelected(parameters: LoadControl.Parameters, trackGroups: androidx.media3.exoplayer.source.TrackGroupArray, trackSelections: Array<out androidx.media3.exoplayer.trackselection.ExoTrackSelection?>) {
+            super.onTracksSelected(parameters, trackGroups, trackSelections)
+            val chosen = trackSelections.filterNotNull().map { it.trackGroup.type }
+            picturesOnly[parameters.playerId] = chosen.isNotEmpty() && chosen.none { it == C.TRACK_TYPE_AUDIO }
+        }
+
+        override fun onStopped(playerId: androidx.media3.exoplayer.analytics.PlayerId) { super.onStopped(playerId); picturesOnly.remove(playerId) }
+        override fun onReleased(playerId: androidx.media3.exoplayer.analytics.PlayerId) { super.onReleased(playerId); picturesOnly.remove(playerId) }
+    }
+
+    /** An export reader's start: a tenth of a second read (Media3's 250 ms is ~55 MB of 4K APV per reader). */
+    const val EXPORT_START_MS = 100
+
+    /** Below this an export reader always reads on (it has to start and keep its decoder fed). */
+    const val EXPORT_FLOOR_US = 150_000L
+
+    /** A pictures-only export reader's queue beyond [EXPORT_FLOOR_US]: ~0.15 s of 4K APV. */
+    const val EXPORT_PICTURE_BYTES = 32 * 1024 * 1024
 
     /**
      * Transformer's asset loading with [boundedLoadControl] (Media3's own has 128 MB for video). Still images work as
